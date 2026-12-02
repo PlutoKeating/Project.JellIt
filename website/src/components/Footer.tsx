@@ -34,7 +34,7 @@ export default function Footer() {
         <p className="mt-6 flex flex-wrap items-center gap-2 text-[11px] text-mute">
           <span>{t('footer.opensource', lang)}</span>
           <span aria-hidden="true">·</span>
-          <span>&copy; {year} J-nify</span>
+          <span>&copy; {year} JellIt</span>
         </p>
       </div>
     </footer>

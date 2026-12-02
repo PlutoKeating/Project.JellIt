@@ -4,7 +4,7 @@ export type Messages = Record<string, { zh: string; en: string }>;
 
 export const messages: Messages = {
   // 全局
-  'brand.name': { zh: 'J-nify', en: 'J-nify' },
+  'brand.name': { zh: 'JellIt', en: 'JellIt' },
   'brand.jennifer': { zh: 'Jennifer', en: 'Jennifer' },
   'brand.tag': { zh: '懂 P 人的 J 人助理', en: 'a J-person assistant who understands P people' },
   'brand.slogan': { zh: '不急，但我帮您盯着。', en: 'Not urgent — but I’ll keep an eye on it.' },
@@ -16,7 +16,7 @@ export const messages: Messages = {
   'nav.lang': { zh: 'EN', en: '中' },
 
   // Hero
-  'hero.eyebrow': { zh: 'J-nify', en: 'J-nify' },
+  'hero.eyebrow': { zh: 'JellIt', en: 'JellIt' },
   'hero.title': { zh: 'Jennifer 说：「不急，但我帮您盯着。」', en: 'Jennifer says: “Not urgent — but I’ll keep an eye on it.”' },
   'hero.sub': {
     zh: '把「不急、但会忘」的小事交给她，她会在真正顺手的那一刻，轻轻提醒你。',
@@ -119,11 +119,11 @@ export const messages: Messages = {
     en: 'Mom said last week: “air the winter quilt when you can” — no deadline, pure indefinite procrastination. Jennifer notes it, then: “Forecast says Wednesday and Thursday: clear and breezy. Want those days? I’ll remind you the night before — just answer ‘air it’ or ‘later.’” She won’t ask weekly; she waits for the next perfect weather window.',
   },
 
-  // 为什么叫 J-nify
-  'why.title': { zh: '为什么叫 J-nify？', en: 'Why “J-nify”?' },
+  // 为什么叫 JellIt
+  'why.title': { zh: '为什么叫 JellIt？', en: 'Why “JellIt”?' },
   'why.body': {
-    zh: 'J-nify 是产品的名字，直白地说就是「P 人变 J」——把计划感偏弱、容易拖延的人，变成更有秩序感的人。而 Jennifer 是这款 App 里的智能体，也是品牌吉祥物，名字取自 J-nify 对应的「J-nifier」（把 P 人变成 J 的那个人）的谐音。她是一位真正懂 P 人的 J 人助理：不替你逼出纪律，而是把 J 人的秩序感，翻译成 P 人也能舒服接受的「时机提醒」。',
-    en: 'J-nify is the product’s name — literally “make a P person into a J”: turn someone who plans weakly and tends to procrastinate into someone with more order. Jennifer is the in-app agent and the brand mascot; her name is a near-homophone of “J-nifier,” the one who turns a P person into a J. She’s a J-person assistant who truly understands P people: she doesn’t force discipline on you, but translates J-type order into the “timing nudges” a P person can comfortably accept.',
+    zh: 'JellIt 是产品的名字。jell 表示事情与计划逐渐清晰、成形、变得有组织；J 保留「P 人一点一点变 J」的意思；It 与 SayIt / GleanIt 构成 eWave 产品系列。J-nify 是旧名，只保留在仓库名、工程标识与历史档案里。Jennifer 是这款 App 里的智能体，也是品牌吉祥物：不替你逼出纪律，而是把 J 人的秩序感，翻译成 P 人也能舒服接受的「时机提醒」。',
+    en: 'JellIt is the product’s name. To jell is for plans and ideas to gradually take shape, become clear and organized. The J keeps the “a P person turning a little more J” meaning, and It ties it to SayIt and GleanIt in the eWave product family. J-nify is the former name, kept only in the repository name, engineering identifiers and historical records. Jennifer is the in-app agent and brand mascot: she doesn’t force discipline on you, but translates J-type order into the “timing nudges” a P person can comfortably accept.',
   },
 
   // 最终 CTA
@@ -133,11 +133,11 @@ export const messages: Messages = {
   'cta.secondary': { zh: '先看看怎么用', en: 'See how it works first' },
 
   // 页脚 / About
-  'footer.about': { zh: '关于 J-nify', en: 'About J-nify' },
+  'footer.about': { zh: '关于 JellIt', en: 'About JellIt' },
   'footer.domain': { zh: '官网', en: 'Website' },
   'footer.opensource': { zh: '开源 · AGPL-3.0', en: 'Open source · AGPL-3.0' },
-  'footer.slogan': { zh: '不急，但我帮您盯着。', en: 'Not urgent — but I’ll keep an eye on it.' },
-  'footer.rights': { zh: 'J-nify · Jennifer 懂 P 人的 J 人助理', en: 'J-nify · Jennifer — a J-person assistant who understands P people' },
+  'footer.slogan': { zh: '让事情慢慢成形，多一点 J。', en: 'Let things jell. A little more J.' },
+  'footer.rights': { zh: 'JellIt · Jennifer 懂 P 人的 J 人助理', en: 'JellIt · Jennifer — a J-person assistant who understands P people' },
   'footer.attribution': { zh: '天气数据：Weather by OpenWeather', en: 'Weather by OpenWeather' },
   'footer.privacy': { zh: '隐私政策', en: 'Privacy' },
 
@@ -158,12 +158,12 @@ export const messages: Messages = {
     en: 'Raw signals (screen usage, calendar content, precise location, weather context) are processed on your device and never uploaded. Location is rounded to about 1 km before use; only city/region-level info is used.',
   },
   'privacy.body2': {
-    zh: '事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文。只有 J-nify 的后端持有访问它的密钥，每个请求都会核对是您本人的账号；App 不直接连数据库。没有做成服务器看不到内容，是因为 Jennifer 用模型帮您拆解、写草稿时要看到事项内容，您授权 Quetzal 之后它也要能读。',
-    en: 'Items, decisions, memories and reminder rhythms are stored in a database on a server run by the author in Shenzhen, China — sent over HTTPS, stored in plain text. Only the J-nify backend holds the key to it, and every request is checked against your own account; the app never connects to the database directly. The server can read this content because Jennifer needs to see your items when she uses a model to break them down or draft replies, and Quetzal needs to read them once you authorize it.',
+    zh: '事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文。只有 JellIt 的后端持有访问它的密钥，每个请求都会核对是您本人的账号；App 不直接连数据库。没有做成服务器看不到内容，是因为 Jennifer 用模型帮您拆解、写草稿时要看到事项内容，您授权 Quetzal 之后它也要能读。',
+    en: 'Items, decisions, memories and reminder rhythms are stored in a database on a server run by the author in Shenzhen, China — sent over HTTPS, stored in plain text. Only the JellIt backend holds the key to it, and every request is checked against your own account; the app never connects to the database directly. The server can read this content because Jennifer needs to see your items when she uses a model to break them down or draft replies, and Quetzal needs to read them once you authorize it.',
   },
   'privacy.body3': {
-    zh: '登录用 PlutoKeating 账号：账号服务保存您的邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 J-nify 的全部数据；账号本身在 PlutoKeating 账号设置里管理。',
-    en: 'You sign in with a PlutoKeating account: the account service keeps your email, sign-in methods (no password; only the public key of a passkey) and sign-in records. “Delete my data” in Settings deletes all your J-nify data; the account itself is managed in PlutoKeating account settings.',
+    zh: '登录用 PlutoKeating 账号：账号服务保存您的邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号本身在 PlutoKeating 账号设置里管理。',
+    en: 'You sign in with a PlutoKeating account: the account service keeps your email, sign-in methods (no password; only the public key of a passkey) and sign-in records. “Delete my data” in Settings deletes all your JellIt data; the account itself is managed in PlutoKeating account settings.',
   },
   'privacy.body4': {
     zh: '天气数据由 OpenWeather 提供（免费商用许可，署名义务）。',
@@ -173,8 +173,8 @@ export const messages: Messages = {
   // 深链回退页
   'verify.title': { zh: '这个链接已不再使用', en: 'This link is no longer used' },
   'verify.body': {
-    zh: 'J-nify 现在用 PlutoKeating 账号登录，不再通过邮件链接确认邮箱或重置密码。请打开 J-nify App 直接登录。',
-    en: 'J-nify now uses a PlutoKeating account to sign in and no longer sends email links to confirm addresses or reset passwords. Open the J-nify app and sign in there.',
+    zh: 'JellIt 现在用 PlutoKeating 账号登录，不再通过邮件链接确认邮箱或重置密码。请打开 JellIt App 直接登录。',
+    en: 'JellIt now uses a PlutoKeating account to sign in and no longer sends email links to confirm addresses or reset passwords. Open the JellIt app and sign in there.',
   },
 
   // 功能详解页
@@ -225,12 +225,12 @@ export const messages: Messages = {
   'features.m3d': { zh: '100–300 种子用户招募 + 指标看板（进行中）', en: '100–300 seed users + metrics dashboard (in progress)' },
   'features.status.now': { zh: '已发布', en: 'Shipped' },
   'features.opensource.body': {
-    zh: 'J-nify 开源，遵循 AGPL-3.0。官网与 App 的每一次「时机提醒」都由确定性规则驱动，智能只用于解析、拆解、话术与兜底草稿。',
-    en: 'J-nify is open source under AGPL-3.0. Every timing nudge is driven by deterministic rules; intelligence is used only for parsing, splitting, phrasing and rescue drafts.',
+    zh: 'JellIt 开源，遵循 AGPL-3.0。官网与 App 的每一次「时机提醒」都由确定性规则驱动，智能只用于解析、拆解、话术与兜底草稿。',
+    en: 'JellIt is open source under AGPL-3.0. Every timing nudge is driven by deterministic rules; intelligence is used only for parsing, splitting, phrasing and rescue drafts.',
   },
 
   // 下载页
-  'download.hero.title': { zh: '下载 J-nify', en: 'Download J-nify' },
+  'download.hero.title': { zh: '下载 JellIt', en: 'Download JellIt' },
   'download.hero.sub': { zh: '最新版本与发布说明，实时同步 GitHub Release，无需跳转。', en: 'Latest version & release notes, synced live from GitHub Release — no jumping away.' },
   'download.latest': { zh: '最新版本', en: 'Latest version' },
   'download.published': { zh: '发布于', en: 'Published' },

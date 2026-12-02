@@ -16,13 +16,21 @@ function renderApp(path = '/') {
 
 describe('App routing', () => {
   beforeEach(() => {
+    localStorage.clear();
     // 下载页会触发 GitHub fetch；jsdom/Node 下避免真实网络请求
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
   });
 
   it('renders header wordmark on all routes', () => {
     renderApp('/');
-    expect(screen.getByLabelText('J-nify')).toBeInTheDocument();
+    expect(screen.getByLabelText('JellIt')).toBeInTheDocument();
+  });
+
+  it('uses the JellIt public name and English tagline in English', () => {
+    localStorage.setItem('jnify-lang', 'en');
+    renderApp('/');
+    expect(screen.getByLabelText('JellIt')).toBeInTheDocument();
+    expect(screen.getByText('Let things jell. A little more J.')).toBeInTheDocument();
   });
 
   it('renders home hero on /', () => {
@@ -37,6 +45,12 @@ describe('App routing', () => {
 
   it('resolves the download route', () => {
     renderApp('/download');
-    expect(screen.getByText(/下载 J-nify/)).toBeInTheDocument();
+    expect(screen.getByText(/下载 JellIt/)).toBeInTheDocument();
+  });
+
+  it('explains the JellIt name story', () => {
+    renderApp('/');
+    expect(screen.getByRole('heading', { name: '为什么叫 JellIt？' })).toBeInTheDocument();
+    expect(screen.getByText(/jell/)).toBeInTheDocument();
   });
 });

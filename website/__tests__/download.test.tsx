@@ -21,7 +21,7 @@ const release = {
 };
 
 function mockFetch(data: unknown) {
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => data } as Response);
+  return vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => data } as Response);
 }
 
 function renderDownload() {
@@ -41,10 +41,20 @@ describe('Download page', () => {
     mockFetch(release);
     renderDownload();
     await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: '下载 JellIt' })).toBeInTheDocument();
     const link = screen.getByRole('link', { name: /app-release\.apk/ });
     expect(link).toHaveAttribute(
       'href',
       'https://github.com/PlutoKeating/Project.J-nify/releases/download/v0.1.2/app-release.apk',
+    );
+  });
+
+  it('keeps release lookup on the Project.J-nify repository', async () => {
+    const spy = mockFetch(release);
+    renderDownload();
+    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+    expect(spy).toHaveBeenCalledWith(
+      'https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest',
     );
   });
 
