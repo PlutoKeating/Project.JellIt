@@ -239,10 +239,31 @@ export async function recordDeletion(
       )
       .bind(hash, sub, jti, 'pending', now),
   ];
-  if (options.receiptKind) {
+  if (options.receiptKind === 'account_purged') {
+    // 账号清除是更强的删除：升级先前 user_data_delete 回执的时间与 kind；
+    // 同一 account_purged 重放保留第一次删除时间。purge 完成前 state 回到 scheduled。
     statements.push(
       db
-        .prepare('INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+        .prepare(
+          `INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version, state)
+           VALUES (?, ?, 'account_purged', ?, 'scheduled')
+           ON CONFLICT(sub_hash) DO UPDATE SET
+             deleted_at = CASE
+               WHEN deletion_receipts.kind = 'account_purged' THEN deletion_receipts.deleted_at
+               ELSE excluded.deleted_at
+             END,
+             kind = 'account_purged',
+             version = MAX(deletion_receipts.version, excluded.version),
+             state = 'scheduled'`,
+        )
+        .bind(hash, now, options.receiptVersion ?? 1),
+    );
+  } else if (options.receiptKind) {
+    statements.push(
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, ?, ?, 'scheduled')",
+        )
         .bind(hash, now, options.receiptKind, options.receiptVersion ?? 1),
     );
   }

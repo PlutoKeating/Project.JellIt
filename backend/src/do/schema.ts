@@ -3,7 +3,7 @@
 // 表名与计划一致：items、item_steps、windows、nudges、nudge_options、decisions、feedback、
 // guardrails、rhythm、signals、context_snapshots、agent_memories、agent_action_logs、
 // agent_call_logs、source_links、behavior_events、behavior_aggregates、behavior_cursors、
-// deletion_receipts、outbox、meta。
+// outbox、meta；deletion_receipts 仅为已存在 DO 保留的废弃表（Task 7 起删除 capability 在 D1）。
 import type { SqlDb } from './tx';
 
 export const SCHEMA_VERSION = 1;
@@ -268,6 +268,8 @@ const STATEMENTS: string[] = [
     updated_at TEXT NOT NULL
   )`,
 
+  // DEPRECATED：删除 capability 已迁到 D1 `deletion_receipts`（Task 7）。保留旧表只为不破坏
+  // 已存在的 DO；新代码不写入，也不在 deleteAllData 中依赖它。
   `CREATE TABLE IF NOT EXISTS deletion_receipts (
     receipt_hash TEXT PRIMARY KEY,
     connection_id TEXT,

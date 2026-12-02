@@ -673,7 +673,17 @@ export async function revertAction(
       break;
     }
     case 'items_delete': {
-      if (before?.id) await hub.restoreItem(before as unknown as Item);
+      if (before?.id) {
+        try {
+          await hub.restoreItem(before as unknown as Item);
+        } catch (err) {
+          return {
+            ok: false,
+            tool: row.tool,
+            message: err instanceof Error ? err.message : 'restore refused',
+          };
+        }
+      }
       break;
     }
     case 'rhythm_set': {

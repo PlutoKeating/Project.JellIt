@@ -55,5 +55,6 @@ behavior.get('/deletion/:receipt', async (c) => {
     deleted_at: Number(found.deleted_at),
     kind: found.kind,
     version: Number(found.version),
+    state: found.state,
   });
 });

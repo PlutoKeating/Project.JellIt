@@ -75,7 +75,8 @@
       "deleted",
       "deleted_at",
       "kind",
-      "version"
+      "version",
+      "state"
     ]
   },
   "forbidden_by_default": [
@@ -102,7 +103,7 @@
     "events": { "method": "GET", "path": "/v1/behavior/events?after=&limit=", "scope": "jellit.behavior.read" },
     "delivery": { "method": "POST", "path": "/v1/behavior/delivery", "scope": "jellit.behavior.write" },
     "feedback": { "method": "POST", "path": "/v1/feedback", "scope": "jellit.feedback.write" },
-    "deletion": { "method": "GET", "path": "/v1/behavior/deletion/{receipt}", "auth": "none", "credential": "sub_hash" }
+    "deletion": { "method": "GET", "path": "/v1/behavior/deletion/{sub_hash}", "auth": "none", "credential": "sub_hash" }
   },
   "write_scopes": {
     "delivery": "jellit.behavior.write",
@@ -121,6 +122,7 @@
     "jennifer_private_content_excluded": true,
     "deletion_receipt_survives_token_invalidation_and_purge": true,
     "deletion_receipt_is_d1_capability": true,
+    "deletion_receipt_state_is_scheduled_until_purge_completes": true,
     "item_updated_payload_has_no_content": true
   }
 }

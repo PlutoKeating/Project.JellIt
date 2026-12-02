@@ -536,7 +536,7 @@ describe('真实 Task 7 行为路由', () => {
 
       const res = await app.request(`${ORIGIN}/v1/behavior/deletion/${hash}`, {}, testEnv);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ deleted: true, deleted_at: now, kind: 'account_purged', version: 1 });
+      expect(await res.json()).toEqual({ deleted: true, deleted_at: now, kind: 'account_purged', version: 1, state: 'scheduled' });
 
       const unknown = await app.request(`${ORIGIN}/v1/behavior/deletion/${'b'.repeat(64)}`, {}, testEnv);
       expect(unknown.status).toBe(404);

@@ -115,6 +115,7 @@ export interface DeletionReceiptRow {
   deleted_at: number;
   kind: string;
   version: number;
+  state: 'scheduled' | 'complete';
 }
 
 /**
@@ -125,17 +126,28 @@ export async function putDeletionReceipt(
   db: MetaDb,
   sub: string,
   input: { kind: string; version?: number; now?: number },
-): Promise<{ receipt: string; deletedAt: number; kind: string; version: number }> {
+): Promise<{ receipt: string; deletedAt: number; kind: string; version: number; state: 'scheduled' }> {
   const hash = await hashedSub(sub);
   const kind = required(input.kind, 'kind');
   const version = input.version ?? 1;
   if (!Number.isInteger(version) || version < 1) throw new MetaError('version must be a positive integer');
   const now = input.now ?? Date.now();
   await db
-    .prepare('INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+    .prepare(
+      "INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, ?, ?, 'scheduled')",
+    )
     .bind(hash, now, kind, version)
     .run();
-  return { receipt: hash, deletedAt: now, kind, version };
+  return { receipt: hash, deletedAt: now, kind, version, state: 'scheduled' };
+}
+
+/** 清理成功后把回执推进到 complete；失败路径不调用，保持 scheduled。 */
+export async function markDeletionReceiptComplete(db: MetaDb, sub: string): Promise<void> {
+  const hash = await hashedSub(sub);
+  await db
+    .prepare("UPDATE deletion_receipts SET state = 'complete' WHERE sub_hash = ?")
+    .bind(hash)
+    .run();
 }
 
 /** 只读 capability 回执；非法/未知一律返回 null，路由统一 404，避免把格式错误与存在性分开。 */
@@ -143,7 +155,7 @@ export async function getDeletionReceipt(db: MetaDb, receipt: string): Promise<D
   const hash = receipt.trim().toLowerCase();
   if (!SHA256_HEX.test(hash)) return null;
   return db
-    .prepare('SELECT sub_hash, deleted_at, kind, version FROM deletion_receipts WHERE sub_hash = ?')
+    .prepare('SELECT sub_hash, deleted_at, kind, version, state FROM deletion_receipts WHERE sub_hash = ?')
     .bind(hash)
     .first<DeletionReceiptRow>();
 }

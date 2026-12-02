@@ -8,9 +8,11 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
 import { subHash } from '../src/lib/causally';
+import { ConflictError } from '../src/do/tx';
+import { revertAction } from '../src/services/agent';
 import type { UserData } from '../src/store/user-data';
 import { UserStore } from '../src/store/user-store';
-import { MemoryBucket } from './helpers/memory-r2';
+import { FailingDeleteBucket, MemoryBucket } from './helpers/memory-r2';
 import { openNodeStorage } from './helpers/node-storage';
 import { openMigratedD1 } from './helpers/sqlite-d1';
 
@@ -407,7 +409,7 @@ describe('Task 7 行为流与行动合同', () => {
       const deletedAt = Date.now();
       sqlite.prepare('INSERT INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').run(hash, deletedAt);
       sqlite
-        .prepare('INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+        .prepare("INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, ?, ?, 'scheduled')")
         .run(hash, deletedAt, 'account_purged', 1);
 
       expect((await call('/v1/behavior/snapshot', behaviorToken)).status).toBe(410);
@@ -415,22 +417,30 @@ describe('Task 7 行为流与行动合同', () => {
       const res = await app.request(`/v1/behavior/deletion/${hash}`, {}, env as never);
       expect(res.status).toBe(200);
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toEqual({ deleted: true, deleted_at: deletedAt, kind: 'account_purged', version: 1 });
-      expect(Object.keys(body).sort()).toEqual(['deleted', 'deleted_at', 'kind', 'version']);
+      expect(body).toEqual({
+        deleted: true,
+        deleted_at: deletedAt,
+        kind: 'account_purged',
+        version: 1,
+        state: 'scheduled',
+      });
+      expect(Object.keys(body).sort()).toEqual(['deleted', 'deleted_at', 'kind', 'state', 'version']);
       expect(JSON.stringify(body)).not.toContain(SUB);
       expect(JSON.stringify(body)).not.toContain('nickname');
       expect(JSON.stringify(body)).not.toContain('title');
     });
 
-    it('DELETE /v1/me/data 在清理前写 D1 回执，清理后仍可读；未知 404', async () => {
+    it('DELETE /v1/me/data 清理成功后回执为 complete；未知/非法 capability 404', async () => {
       const deleted = await call('/v1/me/data', itemsToken, { method: 'DELETE' });
       expect(deleted.status).toBe(200);
 
       const hash = await subHash(SUB);
       const row = sqlite
-        .prepare('SELECT sub_hash, deleted_at, kind, version FROM deletion_receipts WHERE sub_hash = ?')
-        .get(hash) as { sub_hash: string; deleted_at: number; kind: string; version: number } | undefined;
-      expect(row).toMatchObject({ sub_hash: hash, kind: 'user_data_delete', version: 1 });
+        .prepare('SELECT sub_hash, deleted_at, kind, version, state FROM deletion_receipts WHERE sub_hash = ?')
+        .get(hash) as
+        | { sub_hash: string; deleted_at: number; kind: string; version: number; state: string }
+        | undefined;
+      expect(row).toMatchObject({ sub_hash: hash, kind: 'user_data_delete', version: 1, state: 'complete' });
 
       const res = await app.request(`/v1/behavior/deletion/${hash}`, {}, env as never);
       expect(res.status).toBe(200);
@@ -439,10 +449,61 @@ describe('Task 7 行为流与行动合同', () => {
         deleted_at: row!.deleted_at,
         kind: 'user_data_delete',
         version: 1,
+        state: 'complete',
       });
 
-      const unknown = await app.request(`/v1/behavior/deletion/${'a'.repeat(64)}`, {}, env as never);
-      expect(unknown.status).toBe(404);
+      expect((await app.request(`/v1/behavior/deletion/${'a'.repeat(64)}`, {}, env as never)).status).toBe(404);
+      expect((await app.request('/v1/behavior/deletion/not-a-hash', {}, env as never)).status).toBe(404);
+    });
+
+    it('回执写入失败时 503 且不清除 DO 数据', async () => {
+      const captured = store.capture({ eventId: 'evt-receipt-fail', rawText: '还在' });
+      sqlite.exec('DROP TABLE deletion_receipts');
+
+      const deleted = await call('/v1/me/data', itemsToken, { method: 'DELETE' });
+      expect(deleted.status).toBe(503);
+      expect(store.getItem(captured.item!.id)?.title).toBe('还在');
+    });
+
+    it('清理失败时回执保持 scheduled，不谎报 complete', async () => {
+      store.capture({ eventId: 'evt-purge-fail', rawText: '会被 DO 清掉' });
+      const failingEnv = {
+        ...env,
+        JELLIT_OBJECTS: new FailingDeleteBucket() as unknown as R2Bucket,
+      } as Env;
+      const failingApp = makeApp(failingEnv);
+      const upload = await failingApp.request(
+        '/v1/attachments',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${itemsToken}`, 'content-type': 'text/plain' },
+          body: new Uint8Array([1]),
+        },
+        failingEnv,
+      );
+      expect(upload.status).toBe(201);
+      const deleted = await failingApp.request(
+        '/v1/me/data',
+        { method: 'DELETE', headers: { Authorization: `Bearer ${itemsToken}` } },
+        failingEnv,
+      );
+      expect(deleted.status).toBe(503);
+      const hash = await subHash(SUB);
+      const row = sqlite
+        .prepare('SELECT state FROM deletion_receipts WHERE sub_hash = ?')
+        .get(hash) as { state: string } | undefined;
+      expect(row?.state).toBe('scheduled');
+    });
+
+    it('公开回执按来源 IP 限流，超过 60 次 429', async () => {
+      const ip = '198.51.100.77';
+      const path = `/v1/behavior/deletion/${'c'.repeat(64)}`;
+      for (let i = 0; i < 60; i += 1) {
+        const res = await app.request(path, { headers: { 'cf-connecting-ip': ip } }, env as never);
+        expect(res.status).toBe(404);
+      }
+      const limited = await app.request(path, { headers: { 'cf-connecting-ip': ip } }, env as never);
+      expect(limited.status).toBe(429);
     });
   });
 
@@ -478,6 +539,77 @@ describe('Task 7 行为流与行动合同', () => {
       expect(count(db, 'items')).toBe(1);
       expect(count(db, 'behavior_events')).toBe(1);
       expect(count(db, 'source_links')).toBe(1);
+    });
+
+    it('隐私删除在相同/更旧/省略 source_revision 时都能删除，不因单调检查 409', async () => {
+      const cases = [
+        { source: 'record-equal', create: 1, delete: 1, key: 'delete-equal' },
+        { source: 'record-lower', create: 3, delete: 1, key: 'delete-lower' },
+        { source: 'record-omit', create: 2, delete: undefined, key: 'delete-omit' },
+      ];
+      for (const item of cases) {
+        const created = (await (
+          await call('/v1/handoffs', handoffWriteToken, {
+            method: 'POST',
+            body: JSON.stringify(
+              handoffBody({
+                idempotency_key: `handoff-${item.source}`,
+                source_item_id: item.source,
+                source_revision: item.create,
+              }),
+            ),
+          })
+        ).json()) as { item_id: string };
+
+        const body: Record<string, unknown> = {
+          schema_version: 'jellit.action.v1',
+          idempotency_key: item.key,
+          source_product: 'sayit',
+          source_item_id: item.source,
+        };
+        if (item.delete !== undefined) body.source_revision = item.delete;
+        const deleted = await call('/v1/handoffs/delete', handoffWriteToken, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        expect(deleted.status).toBe(200);
+        expect((await deleted.json()) as { state: string }).toMatchObject({ state: 'deleted', tombstone: true });
+        expect(store.getItem(created.item_id)).toBeNull();
+
+        const replay = await call('/v1/handoffs/delete', handoffWriteToken, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        expect(replay.status).toBe(200);
+      }
+    });
+
+    it('隐私删除后的来源墓碑不能被 restoreItem / revertAction 复活', async () => {
+      const created = (await (
+        await call('/v1/handoffs', handoffWriteToken, { method: 'POST', body: JSON.stringify(handoffBody()) })
+      ).json()) as { item_id: string };
+      const snapshot = store.getItem(created.item_id)!;
+      const actionId = store.recordAction({
+        tool: 'items_delete',
+        args: { id: created.item_id, confirm: true },
+        before: snapshot,
+        after: { deleted: true, id: created.item_id },
+      });
+
+      store.deleteItem({ eventId: 'evt-delete-before-privacy', itemId: created.item_id });
+      store.privacyDeleteHandoff({
+        idempotencyKey: 'evt-privacy-delete-restore',
+        sourceProduct: 'sayit',
+        sourceItemId: 'record-42',
+        sourceRevision: 1,
+      });
+
+      expect(() => store.restoreItem(snapshot)).toThrow(ConflictError);
+      const undone = await revertAction(store as unknown as UserData, actionId);
+      expect(undone).toMatchObject({ ok: false, tool: 'items_delete' });
+      expect(undone.message).toMatch(/deleted|refused/);
+      expect(store.getItem(created.item_id)).toBeNull();
+      expect(count(db, 'items')).toBe(0);
     });
 
     it('来源新修订更新派生标题与期限，但只保留一个事项和稳定来源 ID', async () => {
@@ -654,6 +786,23 @@ describe('Task 7 行为流与行动合同', () => {
         await call('/v1/handoffs', handoffWriteToken, { method: 'POST', body: JSON.stringify(handoffBody()) })
       ).json()) as { item_id: string };
       const title = '退掉这双鞋';
+      const opened = store.openWindow({
+        eventId: 'evt-privacy-window',
+        itemId: created.item_id,
+        windowStart: '2026-12-02T09:00:00.000Z',
+        windowEnd: '2026-12-02T11:00:00.000Z',
+        reasonCode: 'manual_window',
+        reasonText: '现在顺手',
+      });
+      store.createNudge({
+        eventId: 'evt-privacy-nudge',
+        itemId: created.item_id,
+        windowId: opened.window!.id,
+        channel: 'push',
+        title: '提醒',
+        body: '正文',
+        options: [{ code: 'later', label: '晚点', actionType: 'none' }],
+      });
 
       const deleted = await call('/v1/handoffs/delete', handoffWriteToken, {
         method: 'POST',
@@ -676,6 +825,8 @@ describe('Task 7 行为流与行动合同', () => {
       expect(store.getItem(created.item_id)).toBeNull();
       expect(count(db, 'items')).toBe(0);
       expect(count(db, 'source_links')).toBe(0);
+      expect(count(db, 'windows')).toBe(0);
+      expect(count(db, 'nudges')).toBe(0);
       const metaRows = db.prepare("SELECT key, value FROM meta WHERE key LIKE 'handoff.%'").all() as {
         key: string;
         value: string;

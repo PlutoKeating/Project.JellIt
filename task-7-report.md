@@ -2,7 +2,7 @@
 
 ## 状态
 
-完成。工作树 `/home/pluto/Project.J-nify.edge`，分支 `feature/edge`，基线 `3d067ab`，首版 `f06306d`；本轮修复 REJECT 复审项。
+完成。工作树 `/home/pluto/Project.J-nify.edge`，分支 `feature/edge`，基线 `3d067ab`，首版 `f06306d`，二轮复审 `e00da02`；本轮修复 re-review blockers。
 
 ## RED
 
@@ -14,9 +14,24 @@
 - `contracts.test.ts`：`Error: Cannot find module '../src/do/behavior' imported from .../test/contracts.test.ts`。
 - 两个套件均 `0 test`，实现模块尚不存在。
 
-### 复审 RED（本轮）
+### 二轮复审 RED（REJECT）
 
-更新测试后、实现前：
+更新测试后、实现前（对 `e00da02` 源码运行）：
+
+```text
+$ npx vitest run test/behavior-api.test.ts test/contracts.test.ts test/account-delete.test.ts
+Test Files  2 failed | 1 passed (3)
+     Tests  6 failed | 43 passed (49)
+```
+
+失败集合覆盖：
+
+- 隐私删除使用相同/更旧 `source_revision` 被 `appendEvent` 单调检查拒绝为 409。
+- 隐私删除后的 `restoreItem` 会把事项与标题复活。
+- `DELETE /v1/me/data` 回执没有 `state`；失败清理仍返回 200，无法区分 scheduled/complete。
+- `user_data_delete` 后再 account-purged，回执仍是旧 kind/时间。
+
+### 首轮复审 RED
 
 ```text
 $ npx vitest run test/behavior-api.test.ts test/contracts.test.ts
@@ -24,21 +39,14 @@ Test Files  2 failed (2)
      Tests  11 failed | 15 passed (26)
 ```
 
-失败集合覆盖：
-
-- 读 scope 仍可 POST delivery/feedback；写 scope token 401。
-- 删除回执仍是 DO 行，D1 `deletion_receipts` 不存在；账号 410 后无法读取。
-- `item.updated` payload 仍带标题。
-- 来源修订不更新未编辑的 `category`。
-- `/v1/handoffs/delete` 不存在。
-- 合同夹具仍未声明 capability / category / privacy-delete 规则。
+覆盖：读 scope 可写；删除回执仍是 DO 行；`item.updated` 带标题；category 不更新；无 `/v1/handoffs/delete`；夹具未声明新规则。
 
 ## GREEN
 
 ```text
-$ npx vitest run test/behavior-api.test.ts test/contracts.test.ts
-Test Files  2 passed (2)
-     Tests  26 passed (26)
+$ npx vitest run test/behavior-api.test.ts test/contracts.test.ts test/d1-index.test.ts
+Test Files  3 passed (3)
+     Tests  69 passed (69)
 
 $ npm run test:workers
 Test Files  1 passed (1)
@@ -46,7 +54,7 @@ Test Files  1 passed (1)
 
 $ npm test
 Test Files  31 passed (31)
-     Tests  280 passed (280)
+     Tests  286 passed (286)
 
 $ npm run typecheck
 > tsc --noEmit
@@ -72,8 +80,11 @@ exit 0
 - `item.updated` 只带 `item_id`、`changed_fields` 与安全状态（`status/due_at/category/...`），不复制标题、正文或用户输入内容。
 - 投递回执 `authority = delivery_receipt`，响应固定 `completion: false`；投递不写 `decisions`，不改事项状态。投递 `event_id` 必填。
 - 读 scope `jellit.behavior.read`；投递写 `jellit.behavior.write`；反馈写 `jellit.feedback.write`。只读消费者不能伪造写事件。
-- 删除回执是 D1 capability：`{ deleted: true, deleted_at, kind, version }`；`sub_hash` 是凭证，公开只读、不需要访问令牌、不经过 DO，未知/格式不合法 404，按来源 IP 限流。`deleted_at` 为 epoch 毫秒，`kind ∈ account_purged/user_data_delete`。
+- 删除回执是 D1 capability：`{ deleted: true, deleted_at, kind, version, state }`；`sub_hash` 是凭证，公开只读、不需要访问令牌、不经过 DO，未知/格式不合法 404，按来源 IP 限流。`deleted_at` 为 epoch 毫秒，`kind ∈ account_purged/user_data_delete`。`state` 两阶段：清理前 `scheduled`，清理成功后 `complete`；失败保持 `scheduled`。
 - 回执在账号/数据清理之前写入；`deleted_subs`、DO 数据与 R2 对象删除后仍保留。
+- account-purged 是升级写：若已有 `user_data_delete` 回执，升级 `kind=account_purged` 并刷新 `deleted_at`；同一 account-purged 重放保留第一次账号删除时间，`state` 回到 `scheduled` 等 Task 8 完成清理。
+- 来源隐私删除的墓碑事件不携带 `source.revision`，因此相同/更旧/省略 `source_revision` 都是合法删除；事件幂等仍由 `idempotency_key` 与内容摘要保证。
+- 隐私删除产生来源墓碑后，`restoreItem` 拒绝恢复该来源的事项，`revertAction` 返回 `ok:false` 并保留墓碑，避免 agent undo 复活已删除正文。
 
 ### `docs/contracts/jellit.action.v1.json`
 
@@ -90,6 +101,11 @@ exit 0
 
 ## 实现要点
 
+- `privacyDeleteEnvelope` 的 `source.revision` 明确为 `undefined`，墓碑元数据保留 `record.source_revision`；`appendEvent` 对 NULL source revision 跳过单调检查。
+- `handoffRestoreBlocked` 读取 `behavior_source` 对应的来源记录，墓碑存在时 `restoreItem` 抛 409；`revertAction` 捕获并返回失败消息。
+- `deletion_receipts` 增加 `state`；`DELETE /v1/me/data` 成功后调用 `markDeletionReceiptComplete`，失败/中途错误保持 `scheduled`。
+- `recordDeletion` 的 account-purged 回执使用 `ON CONFLICT` 升级 kind 与时间；user_data_delete 仍为 `INSERT OR IGNORE`，不会降级账号回执。
+- DO 旧 `deletion_receipts` 表标记 DEPRECATED，保留建表兼容旧 DO，但 `deleteAllData` 不再处理它；D1 是唯一 capability 来源。
 - `migrations/0005_deletion_receipts.sql`：D1 `deletion_receipts(sub_hash PRIMARY KEY, deleted_at, kind, version)`，无内容列。
 - `src/meta/d1.ts`：`putDeletionReceipt`（`INSERT OR IGNORE` 幂等）与 `getDeletionReceipt`（只读 capability）。
 - `src/routes/auth-events.ts`：CausallyID account-purged 校验通过后先写回执，再写墓碑与 pending 删除任务。
@@ -105,8 +121,8 @@ exit 0
 
 - **部署前置**：生产 Luwu 客户端需要在 CausallyID 登记新增 scope `jellit.behavior.write`、`jellit.feedback.write`；未登记前投递/反馈会 401。未修改 Luwu 仓库。
 - **D1 迁移**：生产必须先应用 `0005_deletion_receipts.sql` 再部署 Worker；未迁移时删除回执读写会失败关闭（DELETE 返回 503，回执查询返回 503）。local migration 不代表生产已就绪。
-- **删除顺序**：account-purged 路径先写 D1 回执再写 `deleted_subs/pending_deletions`。回执写入成功但删除任务写入失败时返回 503，平台重试会幂等补齐；不会提前清理数据。
-- **Task 8 分工**：来源驱动的隐私删除已由 `/v1/handoffs/delete` 处理；账号级 DO/R2/D1 清理仍由 Task 8 消费者执行。Task 8 的 export/import 必须覆盖 DO `meta`，否则 `handoff.*` 绑定与墓碑会丢。
+- **删除顺序**：account-purged 的 `deletion_receipts` 回执与 `deleted_subs/pending_deletions` 在同一个 D1 batch 提交，不会出现“有回执没有删除任务”；batch 失败返回 503，平台重试幂等补齐。
+- **Task 8 分工**：来源驱动的隐私删除已由 `/v1/handoffs/delete` 处理；账号级 DO/R2/D1 清理仍由 Task 8 消费者执行。Task 8 必须在清理成功后调用 `markDeletionReceiptComplete` 把账号回执推进到 `complete`，失败保持 `scheduled`；export/import 必须覆盖 DO `meta`，否则 `handoff.*` 绑定与墓碑会丢。
 - **增长/保留**：活跃托付固定两个 `meta` 键；隐私删除后保留一个墓碑键用于回执与删除对账。账号删除会清空 DO `meta`，D1 capability 回执独立保留。
 - **跨仓库夹具**：当前合同夹具与测试只有 JellIt 侧；GleanIt 消费者按同一 `docs/contracts/*.json` 运行的测试是行动/行为链上线的门禁，尚未在本仓库验证。
-- **真实运行时覆盖**：workerd 套件已覆盖 cursor 410 与删除 capability；投递/反馈写 scope 与隐私删除仍在 Node `node:sqlite` 适配器下覆盖。
+- **真实运行时覆盖**：workerd 套件已覆盖 cursor 410 与删除 capability；投递/反馈写 scope、隐私删除与 restore 拒绝仍在 Node `node:sqlite` 适配器下覆盖。

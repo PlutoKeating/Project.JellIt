@@ -6,6 +6,7 @@ import {
   countObjectIndexes,
   finishAccountDeletion,
   markAccountDeletionFailed,
+  markDeletionReceiptComplete,
   purgeObjectIndexes,
   putDeletionReceipt,
 } from '../meta/d1';
@@ -112,6 +113,7 @@ me.delete('/data', async (c) => {
       }
       indexRows += await asD1(() => purgeObjectIndexes(db, userId, result.keys));
       if ((await asD1(() => countObjectIndexes(db, userId))) === 0) {
+        await asD1(() => markDeletionReceiptComplete(db, userId));
         await asD1(() => finishAccountDeletion(db, userId, token));
         return c.json({
           deleted_commitments: out.deleted_commitments,

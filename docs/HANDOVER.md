@@ -159,7 +159,7 @@ curl -sS -b "jnify_admin=<cookie>" -X POST \
 
 ### 6.2 部署前置：先应用 D1 迁移
 
-`DELETE /v1/me/data` 的删除屏障在 `migrations/0003_account_deletion_barriers.sql`，并发删除 token 在 `0004_account_deletion_barrier_tokens.sql`。部署顺序必须是：
+`DELETE /v1/me/data` 的删除屏障在 `migrations/0003_account_deletion_barriers.sql`，并发删除 token 在 `0004_account_deletion_barrier_tokens.sql`，删除 capability 回执在 `0005_deletion_receipts.sql`。部署顺序必须是：
 
 ```bash
 cd backend
@@ -167,7 +167,7 @@ npx wrangler d1 migrations apply jellit --remote
 npx wrangler deploy
 ```
 
-`.github/workflows/deploy-backend.yml` 已在生产 `environment: production` 下加入 `wrangler d1 migrations apply jellit --remote`，先迁移再 deploy。手工部署时同样先迁移；没有 0003 时上传/删除会因缺表失败关闭，不要跳过。
+`.github/workflows/deploy-backend.yml` 已在生产 `environment: production` 下加入 `wrangler d1 migrations apply jellit --remote`，先迁移再 deploy。手工部署时同样先迁移；没有 0005 时删除回执读写会失败关闭，上传/删除也不能声称完整。迁移必须应用到 0005，不要跳过。
 
 **已知残留风险**：上传在“R2 put 成功”和“post-check 提交”之间如果被 Worker 终止，R2 里会留下一个索引行已不存在的孤儿对象；屏障和重试都枚举不到它。长期修复是 Task 8 的账号级 tombstone + R2 生命周期规则（按前缀过期），当前只记录、不声称已覆盖。
 

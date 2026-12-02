@@ -6,5 +6,7 @@ CREATE TABLE IF NOT EXISTS deletion_receipts (
   sub_hash TEXT PRIMARY KEY,
   deleted_at INTEGER NOT NULL,
   kind TEXT NOT NULL,
-  version INTEGER NOT NULL
+  version INTEGER NOT NULL,
+  -- scheduled：回执已写、清理未确认；complete：清理成功。失败保持 scheduled。
+  state TEXT NOT NULL DEFAULT 'scheduled'
 );

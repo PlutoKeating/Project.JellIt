@@ -5,6 +5,7 @@ import { captureValues } from '../services/capture';
 import { initSchema, SCHEMA_VERSION } from '../do/schema';
 import {
   handoff as acceptHandoff,
+  handoffRestoreBlocked,
   markHandoffUserEdited,
   privacyDeleteHandoff as deleteHandoffFromSource,
   readBehaviorEvents,
@@ -990,35 +991,40 @@ export class UserStore {
     return getItem(this.storage.sql, itemId) ?? null;
   }
 
-  /** agent 撤销删除时恢复原行（事务外重新插入，不写行为事件）。 */
+  /** agent 撤销删除时恢复原行（事务外重新插入，不写行为事件）。隐私删除的墓碑来源不可复活。 */
   restoreItem(item: Item): Item {
-    this.storage.sql
-      .prepare(
-        `INSERT OR REPLACE INTO items
-          (id, title, raw_text, source_type, category, status, due_at, importance, urgency, abandon_cost,
-           est_minutes, constraints_json, behavior_source, created_at, updated_at, closed_at, muted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        item.id,
-        item.title,
-        item.raw_text,
-        item.source_type,
-        item.category,
-        item.status,
-        item.due_at,
-        item.importance,
-        item.urgency,
-        item.abandon_cost,
-        item.est_minutes,
-        item.constraints_json,
-        item.behavior_source,
-        item.created_at,
-        item.updated_at,
-        item.closed_at,
-        item.muted_at,
-      );
-    return item;
+    return this.storage.transaction(() => {
+      if (handoffRestoreBlocked(this.storage.sql, item.behavior_source)) {
+        throw new ConflictError('handoff source was deleted; restore refused');
+      }
+      this.storage.sql
+        .prepare(
+          `INSERT OR REPLACE INTO items
+            (id, title, raw_text, source_type, category, status, due_at, importance, urgency, abandon_cost,
+             est_minutes, constraints_json, behavior_source, created_at, updated_at, closed_at, muted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          item.id,
+          item.title,
+          item.raw_text,
+          item.source_type,
+          item.category,
+          item.status,
+          item.due_at,
+          item.importance,
+          item.urgency,
+          item.abandon_cost,
+          item.est_minutes,
+          item.constraints_json,
+          item.behavior_source,
+          item.created_at,
+          item.updated_at,
+          item.closed_at,
+          item.muted_at,
+        );
+      return item;
+    });
   }
 
   listItems(status?: string): ItemWithReason[] {
@@ -1465,7 +1471,6 @@ export class UserStore {
         'outbox',
         'guardrails',
         'rhythm',
-        'deletion_receipts',
         'items',
         // meta 也属于用户数据（profile.nickname / profile.timezone 都在这里）。
         // schema_version 是内部版本号，重建后立即写回，不保留任何用户键。

@@ -27,7 +27,7 @@ type PendingRow = {
 class FakeD1 {
   rows = new Map<string, number>();
   pending = new Map<string, PendingRow>();
-  receipts = new Map<string, { deleted_at: number; kind: string; version: number }>();
+  receipts = new Map<string, { deleted_at: number; kind: string; version: number; state: string }>();
   statements: string[] = [];
   failNextBatch = false;
   /** 1-based：模拟 batch 中第 N 条语句失败。FakeD1 不做回滚，用于暴露非原子失败路径。 */
@@ -80,8 +80,21 @@ class FakeD1 {
           deleted_at: Number(args[1]),
           kind: String(args[2]),
           version: Number(args[3]),
+          state: 'scheduled',
         });
       }
+    }
+    if (sql.includes('INSERT INTO deletion_receipts') && !sql.includes('OR IGNORE')) {
+      const hash = String(args[0]);
+      const now = Number(args[1]);
+      const version = Number(args[2]);
+      const existing = this.receipts.get(hash);
+      this.receipts.set(hash, {
+        deleted_at: existing?.kind === 'account_purged' ? existing.deleted_at : now,
+        kind: 'account_purged',
+        version: Math.max(existing?.version ?? 0, version),
+        state: 'scheduled',
+      });
     }
   }
 }
@@ -256,7 +269,7 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(job?.completed_at).toBeNull();
     expect(db.statements).toHaveLength(5);
     expect(db.statements.filter((sql) => sql.includes('INSERT INTO accounts'))).toHaveLength(1);
-    expect(db.receipts.get(hash)).toMatchObject({ kind: 'account_purged', version: 1 });
+    expect(db.receipts.get(hash)).toMatchObject({ kind: 'account_purged', version: 1, state: 'scheduled' });
     expect(db.receipts.get(hash)?.deleted_at).toEqual(expect.any(Number));
 
     const deleted = await makeApp(env).request(
@@ -265,6 +278,18 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
       env,
     );
     expect(deleted.status).toBe(410);
+  });
+
+  it('先 user_data_delete 再 account_purged：回执升级 kind 并刷新删除时间', async () => {
+    const hash = sha256('user-upgrade');
+    db.receipts.set(hash, { deleted_at: 1, kind: 'user_data_delete', version: 1, state: 'complete' });
+
+    const res = await post(env, await signEvent(eventClaims('user-upgrade', 'event-upgrade')));
+    expect(res.status).toBe(202);
+    const receipt = db.receipts.get(hash);
+    expect(receipt?.kind).toBe('account_purged');
+    expect(receipt?.deleted_at).toBeGreaterThan(1);
+    expect(receipt?.state).toBe('scheduled');
   });
 
   it('DELETION_CONSUMER_READY 不是 1：任务已持久化但回 503，平台会继续重试', async () => {

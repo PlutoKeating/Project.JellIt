@@ -95,6 +95,7 @@ export const BEHAVIOR_DELETION_RECEIPT_FIELDS = [
   'deleted_at',
   'kind',
   'version',
+  'state',
 ] as const;
 
 export const ACTION_HANDOFF_REQUEST_FIELDS = [
@@ -840,7 +841,8 @@ function privacyDeleteEnvelope(input: HandoffDeleteInput, itemId: string): Event
     source: {
       type: input.sourceProduct,
       objectId: input.sourceItemId,
-      revision: input.sourceRevision,
+      // 隐私删除是墓碑：不参与来源修订单调检查，等同/更旧修订也必须能删除。
+      revision: undefined,
     },
     scope: HANDOFF_SCOPE,
     tombstone: true,
@@ -924,7 +926,7 @@ export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInp
       source_product: record.source_product,
       source_item_id: record.source_item_id,
       item_id: record.item_id,
-      source_revision: sourceRevision ?? record.source_revision,
+      source_revision: record.source_revision,
       created_at: record.created_at,
       updated_at: at,
       deleted: true,
@@ -932,6 +934,17 @@ export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInp
     writeMeta(sql, sourceKey(record.source_product, record.source_item_id), JSON.stringify(tombstone), at);
     return receiptFor(sql, tombstone);
   });
+}
+
+/**
+ * 隐私删除后恢复检查：来源绑定已变成墓碑时，不允许把事项从快照复活。
+ * 普通删除（绑定仍是 live binding）不受影响，agent undo 仍可恢复。
+ */
+export function handoffRestoreBlocked(sql: SqlDb, behaviorSourceRaw: string | null): boolean {
+  const source = parseJson<{ type?: unknown; objectId?: unknown }>(behaviorSourceRaw);
+  if (typeof source?.type !== 'string' || typeof source.objectId !== 'string') return false;
+  const record = readBindingBySource(sql, source.type, source.objectId);
+  return record !== null && isHandoffTombstone(record);
 }
 
 /** 用户在 JellIt 明确改过 title/due_at 时记录字段所有权，来源修订不再覆盖这些字段。 */
