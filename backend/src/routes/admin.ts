@@ -1,7 +1,7 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../app';
 import type { Env } from '../config';
-import { restGet, restDelete, makeDb } from '../db';
+import { restGet, restDelete, makeDb, type Db } from '../db';
 import { getConfig, putConfig, invalidateConfig } from '../lib/config-store';
 import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie, clearAdminCookie, requireAdmin } from '../lib/admin-auth';
 import { listModelProviders } from '../lib/llm';
@@ -9,7 +9,14 @@ import { DEFAULT_ALERT_CONFIG, sendGitHubIssue, sendSmtpMail, type AlertConfig }
 import { listAgentDocs, upsertAgentDoc, deleteAgentDoc, reorderAgentDocs, buildSystemPromptWithDocs } from '../services/agent-docs';
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
-import { metaSummary, pendingDeletionBacklog, type PendingDeletionBacklog } from '../meta/d1';
+import {
+  DELETION_ALERT_COOLDOWN_MS,
+  lastDeletionAlertAt,
+  metaSummary,
+  pendingDeletionBacklog,
+  recordDeletionAlert,
+  type PendingDeletionBacklog,
+} from '../meta/d1';
 
 export const admin = new Hono<AppEnv>();
 
@@ -37,31 +44,92 @@ function schemaNotReady(error: unknown): boolean {
   return /no such table|no such column/i.test(message);
 }
 
-/** 超过 24h 的删除任务走已有告警通道；通道未配置或失败时不影响管理面。 */
-async function alertDeletionBacklog(
-  env: Env,
-  backlog: PendingDeletionBacklog,
-): Promise<{ triggered: boolean; github: boolean; email: boolean }> {
-  if (backlog.olderThan24h === 0) return { triggered: false, github: false, email: false };
+const ALERT_SEND_TIMEOUT_MS = 10_000;
+
+type DeletionAlertStatus = {
+  scheduled: boolean;
+  reason: 'none' | 'disabled' | 'cooldown' | 'scheduled';
+};
+
+/** 响应先返回；SMTP/GitHub 发送放到 waitUntil，不占用 GET。 */
+function scheduleAfterResponse(c: Context<AppEnv>, task: Promise<void>): void {
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    // 没有 ExecutionContext（单测或内部调用）：不阻塞响应，也不等待告警。
+    void task;
+  }
+}
+
+/** 给发送通道一个上限，避免挂住的 SMTP/GitHub 一直占用后台任务。 */
+async function settleWithin(promise: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** 走已有告警通道；至少一个通道成功才算发送成功。 */
+async function sendDeletionAlert(env: Env, config: AlertConfig, backlog: PendingDeletionBacklog): Promise<boolean> {
   const oldestHours = Math.floor((backlog.oldestAgeMs ?? 0) / 3_600_000);
   const title = `[JellIt] ${backlog.olderThan24h} 条账号删除任务超过 24h 未完成`;
   const body = `待执行账号删除：${backlog.olderThan24h} 条，最旧 ${oldestHours} 小时。state 分布：${JSON.stringify(backlog.byState)}。请检查删除消费者。`;
   const [github, email] = await Promise.all([
     sendGitHubIssue(env, title, body).catch(() => false),
-    sendSmtpMail(env, DEFAULT_ALERT_CONFIG.toEmail, title, `<p>${body}</p>`).catch(() => false),
+    config.toEmail
+      ? sendSmtpMail(env, config.toEmail, title, `<p>${body}</p>`).catch(() => false)
+      : Promise.resolve(false),
   ]);
-  return { triggered: true, github, email };
+  return github || email;
+}
+
+/** 告警配置来自 /admin/api/config/alerts（system_config）；数据服务不可用时按默认配置。 */
+async function configuredAlertConfig(c: Context<AppEnv>): Promise<AlertConfig> {
+  const db = c.get('db') as Db | undefined;
+  if (!db) return DEFAULT_ALERT_CONFIG;
+  try {
+    return (await getConfig(db, 'alerts', DEFAULT_ALERT_CONFIG)).value as AlertConfig;
+  } catch {
+    return DEFAULT_ALERT_CONFIG;
+  }
 }
 
 // ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量/删除积压；只有计数，无正文） ----
 admin.get('/api/meta', async (c) => {
-  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  const db = c.env.DB;
+  if (!db) return c.json({ detail: 'd1 not bound' }, 503);
   try {
+    const now = Date.now();
     const [summary, pendingDeletions] = await Promise.all([
-      metaSummary(c.env.DB),
-      pendingDeletionBacklog(c.env.DB),
+      metaSummary(db, now),
+      pendingDeletionBacklog(db, now),
     ]);
-    const deletionAlert = await alertDeletionBacklog(c.env, pendingDeletions);
+    const alertConfig = await configuredAlertConfig(c);
+    const lastAlertAt = await lastDeletionAlertAt(db);
+
+    let deletionAlert: DeletionAlertStatus;
+    if (pendingDeletions.olderThan24h === 0) {
+      deletionAlert = { scheduled: false, reason: 'none' };
+    } else if (!alertConfig.enabled) {
+      deletionAlert = { scheduled: false, reason: 'disabled' };
+    } else if (lastAlertAt !== null && now - lastAlertAt < DELETION_ALERT_COOLDOWN_MS) {
+      deletionAlert = { scheduled: false, reason: 'cooldown' };
+    } else {
+      deletionAlert = { scheduled: true, reason: 'scheduled' };
+      const task = (async () => {
+        const sent = await settleWithin(
+          sendDeletionAlert(c.env, alertConfig, pendingDeletions),
+          ALERT_SEND_TIMEOUT_MS,
+        );
+        if (sent) await recordDeletionAlert(db, Date.now());
+      })().catch(() => {});
+      scheduleAfterResponse(c, task);
+    }
     return c.json({ ...summary, pendingDeletions, deletionAlert });
   } catch (err) {
     if (schemaNotReady(err)) return c.json({ detail: 'd1 schema not ready' }, 503);

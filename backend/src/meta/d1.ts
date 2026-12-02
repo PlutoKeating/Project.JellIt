@@ -284,7 +284,7 @@ export const DELETION_BACKLOG_ALERT_MS = 86_400_000;
 export interface PendingDeletionBacklog {
   total: number;
   byState: Record<string, number>;
-  /** 未完成（state != 'complete'）的任务数；年龄与 24h 阈值只按这些行计算。 */
+  /** 未完成（completed_at IS NULL）的任务数；年龄与 24h 阈值只按这些行计算。 */
   open: number;
   oldestAgeMs: number | null;
   olderThan24h: number;
@@ -297,27 +297,59 @@ export async function pendingDeletionBacklog(db: MetaDb, now = Date.now()): Prom
     .all<{ state: string; total: number }>();
   const byState: Record<string, number> = {};
   let total = 0;
-  let open = 0;
   for (const row of states.results) {
     const stateTotal = Number(row.total);
     byState[row.state] = stateTotal;
     total += stateTotal;
-    if (row.state !== 'complete') open += stateTotal;
   }
+  const open = await db
+    .prepare('SELECT count(*) AS total FROM pending_deletions WHERE completed_at IS NULL')
+    .first<{ total: number }>();
   const oldest = await db
-    .prepare("SELECT MIN(created_at) AS oldest FROM pending_deletions WHERE state != 'complete'")
+    .prepare('SELECT MIN(created_at) AS oldest FROM pending_deletions WHERE completed_at IS NULL')
     .first<{ oldest: number | null }>();
   const overdue = await db
-    .prepare("SELECT count(*) AS total FROM pending_deletions WHERE state != 'complete' AND created_at < ?")
+    .prepare('SELECT count(*) AS total FROM pending_deletions WHERE completed_at IS NULL AND created_at < ?')
     .bind(now - DELETION_BACKLOG_ALERT_MS)
     .first<{ total: number }>();
   return {
     total,
     byState,
-    open,
+    open: Number(open?.total ?? 0),
     oldestAgeMs: oldest?.oldest == null ? null : Math.max(0, now - Number(oldest.oldest)),
     olderThan24h: Number(overdue?.total ?? 0),
   };
+}
+
+/** 两次删除积压告警之间的最短间隔。 */
+export const DELETION_ALERT_COOLDOWN_MS = 86_400_000;
+
+/** admin_config 里记录上次成功告警时间的 key（毫秒时间戳字符串）。 */
+export const DELETION_ALERT_LAST_KEY = 'pending_deletion_alert_last_at';
+
+/** 上次成功告警时间；没有记录或值不可解析时返回 null。 */
+export async function lastDeletionAlertAt(db: MetaDb): Promise<number | null> {
+  const row = await db
+    .prepare('SELECT value FROM admin_config WHERE key = ?')
+    .bind(DELETION_ALERT_LAST_KEY)
+    .first<{ value: string }>();
+  if (!row) return null;
+  const at = Number(row.value);
+  return Number.isFinite(at) ? at : null;
+}
+
+/** 告警成功后写入冷却起点（只在至少一个通道发送成功时调用）。 */
+export async function recordDeletionAlert(db: MetaDb, at = Date.now()): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         version = admin_config.version + 1,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(DELETION_ALERT_LAST_KEY, String(at), at)
+    .run();
 }
 
 /** 管理面板用的 D1 汇总：只有计数与字节数，不含任何用户内容。 */

@@ -11,9 +11,11 @@ import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
 import { ACCOUNT_PURGED, subHash } from '../src/lib/causally';
 import { createSessionToken } from '../src/lib/admin-auth';
+import { invalidateConfig } from '../src/lib/config-store';
 import {
   clearDueWindow,
   deleteIndexes,
+  DELETION_ALERT_LAST_KEY,
   ensureAccount,
   isDeleted,
   listObjects,
@@ -23,6 +25,12 @@ import {
   putObject,
   registerDevice,
 } from '../src/meta/d1';
+
+const smtpMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => false));
+vi.mock('../src/lib/alerts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/alerts')>();
+  return { ...actual, sendSmtpMail: smtpMock };
+});
 
 const MIGRATIONS = ['0000_account_deletion.sql', '0001_meta.sql'].map((name) =>
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
@@ -94,6 +102,9 @@ const openDbs: DatabaseSync[] = [];
 afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
   vi.unstubAllGlobals();
+  invalidateConfig('alerts');
+  smtpMock.mockReset();
+  smtpMock.mockResolvedValue(false);
 });
 
 function fresh(): { sqlite: DatabaseSync; db: MetaD1 } {
@@ -120,6 +131,38 @@ const HOUR_MS = 3_600_000;
 
 const adminCookie = async (secret = 'test-secret'): Promise<string> =>
   `jnify_admin=${await createSessionToken(secret, 'admin')}`;
+
+function fakeExecutionCtx() {
+  const tasks: Promise<unknown>[] = [];
+  return {
+    ctx: {
+      waitUntil(task: Promise<unknown>) {
+        tasks.push(task);
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext,
+    async drain() {
+      await Promise.all(tasks.splice(0));
+    },
+  };
+}
+
+const insertPendingDeletion = (
+  sqlite: DatabaseSync,
+  hash: string,
+  createdAt: number,
+  options: { state?: string; completedAt?: number | null } = {},
+) =>
+  sqlite
+    .prepare(
+      'INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(hash, `raw-${hash}`, `jti-${hash}`, options.state ?? 'pending', createdAt, options.completedAt ?? null);
+
+const adminConfigRow = (sqlite: DatabaseSync, key: string): { value: string; version: number; updated_at: number } | undefined =>
+  sqlite.prepare('SELECT value, version, updated_at FROM admin_config WHERE key = ?').get(key) as
+    | { value: string; version: number; updated_at: number }
+    | undefined;
 
 describe('D1 迁移：跨用户索引与管理元数据', () => {
   it('建出六张表，且不重建 Task 1 的删除表', () => {
@@ -432,20 +475,21 @@ describe('账号删除索引', () => {
 });
 
 describe('删除任务积压', () => {
-  it('按 state 计数，只对未完成行计算年龄与 24h 阈值', async () => {
+  it('按 state 计数，只对 completed_at IS NULL 的行计算年龄与 24h 阈值', async () => {
     const { sqlite, db } = fresh();
     const now = 100 * HOUR_MS;
-    const insert = (hash: string, state: string, createdAt: number) =>
-      sqlite
-        .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(hash, `raw-${hash}`, `jti-${hash}`, state, createdAt);
-    insert('a', 'pending', now - 30 * HOUR_MS);
-    insert('b', 'pending', now - 10 * HOUR_MS);
-    insert('c', 'complete', now - 40 * HOUR_MS);
+    insertPendingDeletion(sqlite, 'a', now - 30 * HOUR_MS);
+    insertPendingDeletion(sqlite, 'b', now - 10 * HOUR_MS);
+    insertPendingDeletion(sqlite, 'c', now - 40 * HOUR_MS, {
+      state: 'complete',
+      completedAt: now - 39 * HOUR_MS,
+    });
+    // 状态还没改成 complete，但 completed_at 已落：按 Task 8 语义算完成，不再计入积压。
+    insertPendingDeletion(sqlite, 'd', now - 35 * HOUR_MS, { completedAt: now - 5 * HOUR_MS });
 
     expect(await pendingDeletionBacklog(db, now)).toEqual({
-      total: 3,
-      byState: { pending: 2, complete: 1 },
+      total: 4,
+      byState: { pending: 3, complete: 1 },
       open: 2,
       oldestAgeMs: 30 * HOUR_MS,
       olderThan24h: 1,
@@ -499,58 +543,236 @@ describe('admin 元数据只在 D1 侧', () => {
       objects: { live: 1, bytes: 42 },
       usage24h: 0,
       pendingDeletions: { total: 0, byState: {}, open: 0, oldestAgeMs: null, olderThan24h: 0 },
-      deletionAlert: { triggered: false, github: false, email: false },
+      deletionAlert: { scheduled: false, reason: 'none' },
     });
   });
 
-  it('待执行删除超过 24h 时调用已有告警通道', async () => {
+  it('超过 24h 时后台调度告警；GET 不等待发送，成功后 24h 内不重复', async () => {
     const { sqlite, db } = fresh();
-    sqlite
-      .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run('stale-hash', 'raw-sub', 'jti-stale', 'pending', Date.now() - 25 * HOUR_MS);
+    insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
     const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
-
     const calls: { url: string; body: string }[] = [];
+    let releaseSend: (() => void) | undefined;
+    const sendGate = new Promise<void>((resolve) => {
+      releaseSend = resolve;
+    });
     vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
       calls.push({ url: String(url), body: String(init?.body ?? '') });
+      await sendGate;
       return new Response('{}', { status: 201 });
     });
+    const { ctx, drain } = fakeExecutionCtx();
+    const app = makeApp(env);
 
-    const res = await makeApp(env).request(
+    const first = await app.request(
       '/admin/api/meta',
       { headers: { Cookie: await adminCookie() } },
       env,
+      ctx,
     );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as {
       pendingDeletions: { olderThan24h: number; oldestAgeMs: number };
-      deletionAlert: { triggered: boolean; github: boolean; email: boolean };
+      deletionAlert: { scheduled: boolean; reason: string };
     };
-    expect(body.pendingDeletions.olderThan24h).toBe(1);
-    expect(body.pendingDeletions.oldestAgeMs).toBeGreaterThanOrEqual(25 * HOUR_MS);
-    expect(body.deletionAlert).toEqual({ triggered: true, github: true, email: false });
+    expect(firstBody.pendingDeletions.olderThan24h).toBe(1);
+    expect(firstBody.pendingDeletions.oldestAgeMs).toBeGreaterThanOrEqual(25 * HOUR_MS);
+    expect(firstBody.deletionAlert).toEqual({ scheduled: true, reason: 'scheduled' });
+    // 发送仍挂在 gate 上时 GET 已经返回：告警在 waitUntil 里跑，不内联等待。
+    expect(calls).toHaveLength(1);
+
+    releaseSend?.();
+    await drain();
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toContain('api.github.com');
     expect(calls[0]?.body).toContain('24');
+    const recorded = adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY);
+    expect(recorded).toBeDefined();
+    expect(Number(recorded?.value)).toBeGreaterThan(Date.now() - 60_000);
+
+    const second = await app.request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+      ctx,
+    );
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { deletionAlert: { scheduled: boolean; reason: string } };
+    expect(secondBody.deletionAlert).toEqual({ scheduled: false, reason: 'cooldown' });
+    await drain();
+    expect(calls).toHaveLength(1);
   });
 
-  it('已完成的旧任务不触发告警', async () => {
+  it('冷却期结束后再次发送', async () => {
     const { sqlite, db } = fresh();
+    insertPendingDeletion(sqlite, 'stale', Date.now() - 30 * HOUR_MS);
+    const previous = Date.now() - 25 * HOUR_MS;
     sqlite
-      .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run('done-hash', 'raw-sub', 'jti-done', 'complete', Date.now() - 40 * HOUR_MS);
+      .prepare('INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)')
+      .run(DELETION_ALERT_LAST_KEY, String(previous), previous);
     const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 201 }));
-    vi.stubGlobal('fetch', fetchMock);
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      calls.push(String(url));
+      return new Response('{}', { status: 201 });
+    });
+    const { ctx, drain } = fakeExecutionCtx();
 
     const res = await makeApp(env).request(
       '/admin/api/meta',
       { headers: { Cookie: await adminCookie() } },
       env,
+      ctx,
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { deletionAlert: { triggered: boolean } };
-    expect(body.deletionAlert.triggered).toBe(false);
+    expect(((await res.json()) as { deletionAlert: { scheduled: boolean } }).deletionAlert.scheduled).toBe(true);
+    await drain();
+
+    expect(calls).toHaveLength(1);
+    const recorded = adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY);
+    expect(Number(recorded?.value)).toBeGreaterThan(previous);
+    expect(recorded?.version).toBe(2);
+  });
+
+  it('AlertConfig.enabled=false 时不发送、不记冷却', async () => {
+    const { sqlite, db } = fresh();
+    insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
+    const env = {
+      ...envFor(db),
+      JNIFY_DATA_URL: 'https://data.example',
+      JNIFY_DATA_KEY: 'service-key',
+      GH_PAT: 'gh-token',
+    } as Env;
+    invalidateConfig('alerts');
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      const target = String(url);
+      calls.push(target);
+      if (target.includes('/rest/v1/system_config')) {
+        return new Response(
+          JSON.stringify([
+            {
+              value: { enabled: false, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' },
+              version: 2,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 201 });
+    });
+    const { ctx, drain } = fakeExecutionCtx();
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { deletionAlert: { scheduled: boolean; reason: string } };
+    expect(body.deletionAlert).toEqual({ scheduled: false, reason: 'disabled' });
+    await drain();
+
+    expect(calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
+    expect(calls.some((url) => url.includes('/rest/v1/system_config'))).toBe(true);
+    expect(smtpMock).not.toHaveBeenCalled();
+    expect(adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY)).toBeUndefined();
+  });
+
+  it('使用 AlertConfig.toEmail 而不是硬编码收件人，成功后记冷却', async () => {
+    const { sqlite, db } = fresh();
+    insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
+    const env = {
+      ...envFor(db),
+      JNIFY_DATA_URL: 'https://data.example',
+      JNIFY_DATA_KEY: 'service-key',
+    } as unknown as Env;
+    invalidateConfig('alerts');
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      const target = String(url);
+      if (target.includes('/rest/v1/system_config')) {
+        return new Response(
+          JSON.stringify([
+            {
+              value: { enabled: true, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' },
+              version: 3,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 500 });
+    });
+    smtpMock.mockResolvedValueOnce(true);
+    const { ctx, drain } = fakeExecutionCtx();
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { deletionAlert: { scheduled: boolean } }).deletionAlert.scheduled).toBe(true);
+    await drain();
+
+    expect(smtpMock).toHaveBeenCalledTimes(1);
+    expect(smtpMock.mock.calls[0]?.[1]).toBe('ops@example.com');
+    expect(adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY)).toBeDefined();
+  });
+
+  it('发送失败不记冷却，下次仍会重试', async () => {
+    const { sqlite, db } = fresh();
+    insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
+    const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      calls.push(String(url));
+      return new Response('{}', { status: 500 });
+    });
+    const { ctx, drain } = fakeExecutionCtx();
+    const app = makeApp(env);
+    const headers = { Cookie: await adminCookie() };
+
+    const first = await app.request('/admin/api/meta', { headers }, env, ctx);
+    expect(((await first.json()) as { deletionAlert: { scheduled: boolean } }).deletionAlert.scheduled).toBe(true);
+    await drain();
+    expect(calls).toHaveLength(1);
+    expect(adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY)).toBeUndefined();
+
+    const second = await app.request('/admin/api/meta', { headers }, env, ctx);
+    expect(((await second.json()) as { deletionAlert: { scheduled: boolean } }).deletionAlert.scheduled).toBe(true);
+    await drain();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('completed_at 非空的旧行不触发告警', async () => {
+    const { sqlite, db } = fresh();
+    insertPendingDeletion(sqlite, 'done-hash', Date.now() - 40 * HOUR_MS, {
+      state: 'complete',
+      completedAt: Date.now() - 39 * HOUR_MS,
+    });
+    insertPendingDeletion(sqlite, 'done-early', Date.now() - 35 * HOUR_MS, { completedAt: Date.now() - 5 * HOUR_MS });
+    const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { ctx, drain } = fakeExecutionCtx();
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      pendingDeletions: { open: number; oldestAgeMs: number | null; olderThan24h: number };
+      deletionAlert: { scheduled: boolean; reason: string };
+    };
+    expect(body.pendingDeletions).toMatchObject({ open: 0, oldestAgeMs: null, olderThan24h: 0 });
+    expect(body.deletionAlert).toEqual({ scheduled: false, reason: 'none' });
+    await drain();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
