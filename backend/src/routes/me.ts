@@ -7,6 +7,7 @@ import {
   finishAccountDeletion,
   markAccountDeletionFailed,
   purgeObjectIndexes,
+  putDeletionReceipt,
 } from '../meta/d1';
 import { deleteAccountObjects, StorageError } from '../storage/r2';
 
@@ -81,6 +82,14 @@ me.delete('/data', async (c) => {
   }
 
   let out: { deleted_commitments: number; deleted_signals: number };
+  try {
+    await putDeletionReceipt(db, userId, { kind: 'user_data_delete', version: 1 });
+  } catch (err) {
+    const message = `无法写入删除回执（D1 不可用），未删除任何数据：${(err as Error).message}`;
+    await markAccountDeletionFailed(db, userId, token, message).catch(() => {});
+    return c.json(partialDeletion({ commitments: 0, signals: 0, keys: 0, indexRows: 0 }, 'd1', message), 503);
+  }
+
   try {
     out = await c.get('hub').deleteAllData();
   } catch (err) {

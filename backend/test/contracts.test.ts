@@ -37,7 +37,16 @@ const actionContract = JSON.parse(readFileSync(resolve(CONTRACT_DIR, 'jellit.act
   any
 >;
 
-const FORBIDDEN = ['title', 'raw_text', 'chat_text', 'memory_content', 'agent_memories', 'comment'];
+const FORBIDDEN = [
+  'title',
+  'raw_text',
+  'chat_text',
+  'memory_content',
+  'agent_memories',
+  'comment',
+  'content',
+  'text',
+];
 const CONTENT_SENTINEL = 'CONTRACT-SENTINEL-4b21';
 
 let closers: (() => void)[] = [];
@@ -117,6 +126,27 @@ describe('jellit.behavior.v1 合同夹具', () => {
     }
     expect(JSON.stringify(snapshot)).not.toContain(CONTENT_SENTINEL);
   });
+
+  it('item.updated 只带字段名与安全状态，绝不复制标题/正文', () => {
+    const { store } = setup();
+    const captured = store.capture({ eventId: 'evt-contract-update-capture', rawText: '原始正文', title: '原标题' });
+    store.updateItem({
+      eventId: 'evt-contract-update',
+      itemId: captured.item!.id,
+      patch: { title: CONTENT_SENTINEL, category: 'chore', due_at: '2026-12-24T00:00:00.000Z' },
+    });
+
+    const page = store.listBehaviorEvents({ after: 0, limit: 100 });
+    const updated = page.events.find((event) => event.kind === 'item.updated');
+    expect(updated).toBeTruthy();
+    expect(updated!.payload).toMatchObject({
+      item_id: captured.item!.id,
+      changed_fields: expect.arrayContaining(['title', 'category', 'due_at']),
+    });
+    expect(JSON.stringify(updated)).not.toContain(CONTENT_SENTINEL);
+    expect(JSON.stringify(updated)).not.toContain('原标题');
+    assertNoForbidden(updated);
+  });
 });
 
 describe('jellit.action.v1 合同夹具', () => {
@@ -131,9 +161,10 @@ describe('jellit.action.v1 合同夹具', () => {
     expect(actionContract.rules).toMatchObject({
       accepted_state: 'parked',
       same_idempotency_key_replays: true,
-      source_revision_updates_derived_unless_user_edited: ['title', 'due_at'],
+      source_revision_updates_derived_unless_user_edited: ['title', 'due_at', 'category'],
       never_revives: ['done', 'abandoned', 'muted'],
       source_cancel_stops_future_windows: true,
+      source_privacy_delete_removes_content_and_binding: true,
       issuer_mapping: false,
     });
   });

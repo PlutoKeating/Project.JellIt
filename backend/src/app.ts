@@ -103,14 +103,18 @@ export function makeApp(env: Env): Hono<AppEnv> {
   // 业务接口：先鉴权拿到 CausallyID sub，再取该用户的 DO；不再经过旧 Node 数据服务。
   // behavior / feedback / handoffs 由 requireAuth 内部放行，改由下面的 requireScope 检查最小 scope。
   app.use('/v1/*', requireAuth);
-  app.use('/v1/behavior/*', requireScope('jellit.behavior.read'));
-  app.use('/v1/feedback', requireScope('jellit.behavior.read'));
-  app.use('/v1/feedback/*', requireScope('jellit.behavior.read'));
+  const behaviorScope = (method: string) =>
+    method === 'GET' || method === 'HEAD' ? 'jellit.behavior.read' : 'jellit.behavior.write';
+  app.use('/v1/behavior/*', requireScope(behaviorScope));
+  app.use('/v1/feedback', requireScope('jellit.feedback.write'));
+  app.use('/v1/feedback/*', requireScope('jellit.feedback.write'));
   const handoffScope = (method: string) =>
     method === 'GET' || method === 'HEAD' ? 'jellit.handoff.read' : 'jellit.handoff.write';
   app.use('/v1/handoffs', requireScope(handoffScope));
   app.use('/v1/handoffs/*', requireScope(handoffScope));
   app.use('/v1/*', async (c, next) => {
+    // 删除 capability 只读 D1，不触碰 DO；不应因为拿不到 userId 而失败或创建空 DO。
+    if (/^\/v1\/behavior\/deletion\/[^/]+$/.test(c.req.path)) return next();
     const hub = userHub(c.env, c.get('userId'));
     if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
     c.set('hub', hub);
@@ -125,7 +129,7 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     const status = domainStatus(err);
-    if (status !== null) return c.json({ detail: (err as Error).message }, status as 400 | 404 | 409);
+    if (status !== null) return c.json({ detail: (err as Error).message }, status as 400 | 404 | 409 | 410);
     console.error(err);
     return c.json({ detail: err instanceof SyntaxError ? 'invalid request body' : 'internal error' }, err instanceof SyntaxError ? 400 : 500);
   });

@@ -2,7 +2,7 @@
 // 托付请求带稳定来源 ID、来源修订与幂等键；JellIt 只写自己的行动状态，不接受 issuer 映射。
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
-import { parseHandoffBody, parseHandoffCancelBody } from '../services/behavior';
+import { parseHandoffBody, parseHandoffCancelBody, parseHandoffDeleteBody } from '../services/behavior';
 
 export const handoffs = new Hono<AppEnv>();
 
@@ -27,6 +27,11 @@ handoffs.post('/cancel', async (c) => {
   }
   const receipt = await c.get('hub').handoffReceipt(input.sourceProduct, input.sourceItemId);
   return c.json({ cancelled: true, receipt });
+});
+
+handoffs.post('/delete', async (c) => {
+  const input = parseHandoffDeleteBody((await c.req.json()) as Record<string, unknown>);
+  return c.json(await c.get('hub').privacyDeleteHandoff(input));
 });
 
 handoffs.get('/:sourceProduct/:sourceItemId', async (c) => {

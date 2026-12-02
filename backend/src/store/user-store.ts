@@ -6,14 +6,13 @@ import { initSchema, SCHEMA_VERSION } from '../do/schema';
 import {
   handoff as acceptHandoff,
   markHandoffUserEdited,
+  privacyDeleteHandoff as deleteHandoffFromSource,
   readBehaviorEvents,
   readBehaviorSnapshot,
-  readDeletionReceipt,
   readHandoffReceipt,
-  recordDeletionReceipt as writeDeletionReceipt,
   type BehaviorEventPage,
   type BehaviorSnapshot,
-  type DeletionReceipt,
+  type HandoffDeleteInput,
   type HandoffInput,
   type HandoffReceipt,
 } from '../do/behavior';
@@ -315,6 +314,15 @@ const ITEM_COLUMNS = new Set([
 ]);
 
 const TIMESTAMP_COLUMNS = new Set(['due_at', 'closed_at', 'muted_at']);
+const SAFE_UPDATE_EVENT_FIELDS = new Set([
+  'status',
+  'due_at',
+  'category',
+  'importance',
+  'urgency',
+  'abandon_cost',
+  'est_minutes',
+]);
 const TERMINAL_STATUSES = new Set(['done', 'abandoned', 'cancelled']);
 const STATUS: Record<string, string> = { now: 'done', later: 'parked', drop: 'abandoned', rescue: 'rescued' };
 const DELIVERY_STATUSES = new Set(['delivered', 'failed', 'opened']);
@@ -483,10 +491,11 @@ export class UserStore {
     const patch = normalizePatch(input.patch);
     const keys = Object.keys(patch);
     if (!keys.length) throw new BadRequestError('nothing to update');
-    const payload: Record<string, unknown> = { item_id: input.itemId };
+    const payload: Record<string, unknown> = { item_id: input.itemId, changed_fields: keys };
     for (const key of keys) {
-      if (key !== 'raw_text' && key !== 'updated_at') payload[key] = patch[key];
+      if (SAFE_UPDATE_EVENT_FIELDS.has(key)) payload[key] = patch[key];
     }
+    if (keys.includes('muted_at')) payload.muted = patch.muted_at !== null;
     const event: BehaviorEventSpec = {
       eventId: input.eventId,
       aggregateType: 'item',
@@ -1428,12 +1437,8 @@ export class UserStore {
     return readHandoffReceipt(this.storage, sourceProduct, sourceItemId);
   }
 
-  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }): DeletionReceipt {
-    return writeDeletionReceipt(this.storage, input);
-  }
-
-  readDeletionReceipt(receipt: string): DeletionReceipt | null {
-    return readDeletionReceipt(this.storage, receipt);
+  privacyDeleteHandoff(input: HandoffDeleteInput): HandoffReceipt {
+    return deleteHandoffFromSource(this.storage, input);
   }
 
   deleteAllData(): { deleted_commitments: number; deleted_signals: number } {

@@ -196,12 +196,8 @@ export class UserHub extends DurableObject<Env> {
     return this.store.handoffReceipt(sourceProduct, sourceItemId);
   }
 
-  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }) {
-    return this.store.recordDeletionReceipt(input);
-  }
-
-  readDeletionReceipt(receipt: string) {
-    return this.store.readDeletionReceipt(receipt);
+  privacyDeleteHandoff(input: Parameters<UserStore['privacyDeleteHandoff']>[0]) {
+    return this.store.privacyDeleteHandoff(input);
   }
 
   deleteAllData() {

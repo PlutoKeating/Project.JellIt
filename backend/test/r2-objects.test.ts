@@ -30,6 +30,7 @@ const MIGRATIONS = [
   '0002_usage_log_scoped_event.sql',
   '0003_account_deletion_barriers.sql',
   '0004_account_deletion_barrier_tokens.sql',
+  '0005_deletion_receipts.sql',
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 type MetaD1 = Pick<D1Database, 'prepare' | 'batch'>;

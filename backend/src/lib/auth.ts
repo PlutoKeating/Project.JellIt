@@ -18,6 +18,11 @@ function selfScoped(path: string): boolean {
   return SELF_SCOPED.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
+/** 删除 capability 是公开的 sub_hash 凭证，不能要求已失效的访问令牌。 */
+function deletionCapability(path: string): boolean {
+  return /^\/v1\/behavior\/deletion\/[^/]+$/.test(path);
+}
+
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   // 行为流与行动链用各自的最小 scope，由路由前的 requireScope 处理，不要求 items.*。
   if (selfScoped(c.req.path)) return next();
@@ -62,6 +67,7 @@ export function requireScope(
   scope: string | ((method: string) => string),
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
+    if (deletionCapability(c.req.path)) return next();
     const header = c.req.header('Authorization');
     if (!header?.startsWith('Bearer ')) return c.json({ detail: 'unauthorized' }, 401);
     const issuer = c.env?.CAUSALLY_ISSUER;

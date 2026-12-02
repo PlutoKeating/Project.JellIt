@@ -46,11 +46,14 @@ function bindingEnv(extra: Partial<Env> = {}): Env {
   };
 }
 
-async function tokenFor(sub: string): Promise<string> {
+async function tokenFor(
+  sub: string,
+  scopes: string[] = ['jellit.items.read', 'jellit.items.write'],
+): Promise<string> {
   return new SignJWT({
     sub,
     client_id: 'jellit-app',
-    scp: ['jellit.items.read', 'jellit.items.write'],
+    scp: scopes,
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'test' })
     .setIssuer(`${ISSUER}/`)
@@ -180,6 +183,7 @@ describe('真实 D1（migrations 0000+0001+0002）', () => {
       '0002_usage_log_scoped_event.sql',
       '0003_account_deletion_barriers.sql',
       '0004_account_deletion_barrier_tokens.sql',
+      '0005_deletion_receipts.sql',
     ]);
   });
 
@@ -490,6 +494,56 @@ describe('真实 R2 + 真实 D1 索引', () => {
       headers: { 'content-type': 'text/plain' },
     });
     expect(after.status).toBe(201);
+  });
+});
+
+describe('真实 Task 7 行为路由', () => {
+  it('真实 DO 上 cursor 过旧 410、游标内 200；只读 scope 足够', async () => {
+    const sub = uniqueSub('rt-behavior');
+    const token = await tokenFor(sub, ['jellit.behavior.read']);
+    const stub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(sub)) as unknown as {
+      capture(input: Record<string, unknown>): Promise<{ item: { id: string } }>;
+    };
+    for (let i = 0; i < 3; i += 1) await stub.capture({ rawText: `游标事项 ${i}` });
+
+    await runInDurableObject(bindings.USER_HUB.get(bindings.USER_HUB.idFromName(sub)), (_instance, state) => {
+      state.storage.sql.exec('UPDATE behavior_cursors SET oldest_cursor = 3 WHERE id = 1');
+    });
+
+    const tooOld = await call(token, '/v1/behavior/events?after=1');
+    expect(tooOld.status).toBe(410);
+    expect(await tooOld.json()).toMatchObject({ detail: expect.stringMatching(/cursor/) });
+
+    const valid = await call(token, '/v1/behavior/events?after=2');
+    expect(valid.status).toBe(200);
+    expect(((await valid.json()) as { events: { cursor: number }[] }).events.map((event) => event.cursor)).toEqual([3]);
+  });
+
+  it('删除 capability 不要求访问令牌，账号 410 后仍从 D1 返回，未知 404', async () => {
+    const sub = uniqueSub('rt-receipt');
+    const hash = await subHash(sub);
+    const now = Date.now();
+    await bindings.DB.prepare(
+      'INSERT OR REPLACE INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)',
+    )
+      .bind(hash, now, 'account_purged', 1)
+      .run();
+    await bindings.DB.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)')
+      .bind(hash, now)
+      .run();
+    try {
+      expect((await call(await tokenFor(sub), '/v1/now')).status).toBe(410);
+
+      const res = await app.request(`${ORIGIN}/v1/behavior/deletion/${hash}`, {}, testEnv);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ deleted: true, deleted_at: now, kind: 'account_purged', version: 1 });
+
+      const unknown = await app.request(`${ORIGIN}/v1/behavior/deletion/${'b'.repeat(64)}`, {}, testEnv);
+      expect(unknown.status).toBe(404);
+    } finally {
+      await bindings.DB.prepare('DELETE FROM deletion_receipts WHERE sub_hash = ?').bind(hash).run();
+      await bindings.DB.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').bind(hash).run();
+    }
   });
 });
 

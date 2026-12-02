@@ -110,6 +110,45 @@ export interface AccountDeletionBarrier {
   last_error: string | null;
 }
 
+export interface DeletionReceiptRow {
+  sub_hash: string;
+  deleted_at: number;
+  kind: string;
+  version: number;
+}
+
+/**
+ * 删除 capability 回执：sub_hash 是凭证，也是主键；INSERT OR IGNORE 保证重放幂等。
+ * 只写删除时间、类型与版本，不写账号名、标题或任何正文。必须在任何清理之前调用。
+ */
+export async function putDeletionReceipt(
+  db: MetaDb,
+  sub: string,
+  input: { kind: string; version?: number; now?: number },
+): Promise<{ receipt: string; deletedAt: number; kind: string; version: number }> {
+  const hash = await hashedSub(sub);
+  const kind = required(input.kind, 'kind');
+  const version = input.version ?? 1;
+  if (!Number.isInteger(version) || version < 1) throw new MetaError('version must be a positive integer');
+  const now = input.now ?? Date.now();
+  await db
+    .prepare('INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+    .bind(hash, now, kind, version)
+    .run();
+  return { receipt: hash, deletedAt: now, kind, version };
+}
+
+/** 只读 capability 回执；非法/未知一律返回 null，路由统一 404，避免把格式错误与存在性分开。 */
+export async function getDeletionReceipt(db: MetaDb, receipt: string): Promise<DeletionReceiptRow | null> {
+  const hash = receipt.trim().toLowerCase();
+  if (!SHA256_HEX.test(hash)) return null;
+  return db
+    .prepare('SELECT sub_hash, deleted_at, kind, version FROM deletion_receipts WHERE sub_hash = ?')
+    .bind(hash)
+    .first<DeletionReceiptRow>();
+}
+
+
 /**
  * 开始用户主动删除：先写 D1 屏障，附件上传在此后一律拒绝。
  * 返回本次运行的 token；finish / mark-failed 必须带同一个 token，

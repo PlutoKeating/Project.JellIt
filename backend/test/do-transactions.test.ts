@@ -190,7 +190,12 @@ describe('UserHub domain transactions', () => {
     const row = event(sql, 'evt-update');
     expect(row?.kind).toBe('item.updated');
     expect(row?.revision).toBe(2);
-    expect(String(row?.payload)).toContain('新标题');
+    // 行为事件只带字段名与安全状态，不复制标题或正文。
+    expect(JSON.parse(String(row?.payload))).toMatchObject({
+      item_id: captured.item!.id,
+      changed_fields: expect.arrayContaining(['title', 'raw_text']),
+    });
+    expect(String(row?.payload)).not.toContain('新标题');
     expect(String(row?.payload)).not.toContain('新正文');
     expect(String(row?.payload)).not.toContain('原始正文');
   });

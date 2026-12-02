@@ -73,7 +73,11 @@ authEvents.post('/api/auth/events', async (c) => {
   }
 
   try {
-    const job = await recordDeletion(c.env.DB, verified.sub, verified.jti);
+    // capability 回执、删除墓碑与待执行任务同一批提交；任何清理都必须发生在这之后。
+    const job = await recordDeletion(c.env.DB, verified.sub, verified.jti, {
+      receiptKind: 'account_purged',
+      receiptVersion: 1,
+    });
     // 持久删除任务已提交；再把跨用户账号索引置为 deleted，管理面与统计才反映删除。
     await markDeleted(c.env.DB, verified.sub);
     const ready = (c.env.DELETION_CONSUMER_READY ?? DEFAULTS.DELETION_CONSUMER_READY) === '1';

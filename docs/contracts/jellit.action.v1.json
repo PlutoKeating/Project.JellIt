@@ -56,16 +56,23 @@
   "endpoints": {
     "handoff": { "method": "POST", "path": "/v1/handoffs", "scope": "jellit.handoff.write" },
     "receipt": { "method": "GET", "path": "/v1/handoffs/{source_product}/{source_item_id}", "scope": "jellit.handoff.read" },
-    "cancel": { "method": "POST", "path": "/v1/handoffs/cancel", "scope": "jellit.handoff.write" }
+    "cancel": { "method": "POST", "path": "/v1/handoffs/cancel", "scope": "jellit.handoff.write" },
+    "privacy_delete": { "method": "POST", "path": "/v1/handoffs/delete", "scope": "jellit.handoff.write" }
   },
   "rules": {
     "accepted_state": "parked",
     "same_idempotency_key_replays": true,
     "same_source_creates_one_item": true,
-    "source_revision_updates_derived_unless_user_edited": ["title", "due_at"],
+    "source_revision_updates_derived_unless_user_edited": ["title", "due_at", "category"],
     "never_revives": ["done", "abandoned", "muted"],
     "source_cancel_stops_future_windows": true,
+    "source_privacy_delete_removes_content_and_binding": true,
     "issuer_mapping": false,
     "single_writer": "JellIt UserHub Durable Object"
+  },
+  "storage_notes": {
+    "handoff_binding": "每来源两个 DO meta 键：handoff.source:<sha256> 与 handoff.item:<item_id>；隐私删除后只保留不含正文的墓碑键。",
+    "receipt_retention": "墓碑按来源保留以支撑回执与删除对账；Task 8 export/import 必须包含 meta 表。",
+    "growth": "每个活跃托付固定两个 meta 键；删除后保留一个墓碑键。"
   }
 }

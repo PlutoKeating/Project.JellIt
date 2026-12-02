@@ -72,11 +72,10 @@
       "source_revision"
     ],
     "deletion_receipt": [
-      "schema_version",
-      "receipt",
+      "deleted",
       "deleted_at",
-      "revision",
-      "tombstone"
+      "kind",
+      "version"
     ]
   },
   "forbidden_by_default": [
@@ -101,9 +100,14 @@
   "endpoints": {
     "snapshot": { "method": "GET", "path": "/v1/behavior/snapshot", "scope": "jellit.behavior.read" },
     "events": { "method": "GET", "path": "/v1/behavior/events?after=&limit=", "scope": "jellit.behavior.read" },
-    "delivery": { "method": "POST", "path": "/v1/behavior/delivery", "scope": "jellit.behavior.read" },
-    "feedback": { "method": "POST", "path": "/v1/feedback", "scope": "jellit.behavior.read" },
-    "deletion": { "method": "GET", "path": "/v1/behavior/deletion/{receipt}", "scope": "jellit.behavior.read" }
+    "delivery": { "method": "POST", "path": "/v1/behavior/delivery", "scope": "jellit.behavior.write" },
+    "feedback": { "method": "POST", "path": "/v1/feedback", "scope": "jellit.feedback.write" },
+    "deletion": { "method": "GET", "path": "/v1/behavior/deletion/{receipt}", "auth": "none", "credential": "sub_hash" }
+  },
+  "write_scopes": {
+    "delivery": "jellit.behavior.write",
+    "feedback": "jellit.feedback.write",
+    "read_consumer_cannot_write": true
   },
   "rules": {
     "snapshot_is_current_state_only": true,
@@ -114,6 +118,9 @@
     "same_event_id_replays": true,
     "delivery_receipt_is_not_completion": true,
     "tombstone_contains_no_content": true,
-    "jennifer_private_content_excluded": true
+    "jennifer_private_content_excluded": true,
+    "deletion_receipt_survives_token_invalidation_and_purge": true,
+    "deletion_receipt_is_d1_capability": true,
+    "item_updated_payload_has_no_content": true
   }
 }

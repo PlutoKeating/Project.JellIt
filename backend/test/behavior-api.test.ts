@@ -7,9 +7,12 @@ import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
+import { subHash } from '../src/lib/causally';
 import type { UserData } from '../src/store/user-data';
 import { UserStore } from '../src/store/user-store';
+import { MemoryBucket } from './helpers/memory-r2';
 import { openNodeStorage } from './helpers/node-storage';
+import { openMigratedD1 } from './helpers/sqlite-d1';
 
 const CLIENT_IDS = ['jellit-app', 'jellit-web'];
 const SUB = 'user-task7';
@@ -27,8 +30,12 @@ describe('Task 7 行为流与行动合同', () => {
   let env: Env;
   let store: UserStore;
   let db: ReturnType<typeof openNodeStorage>['db'];
+  let d1: ReturnType<typeof openMigratedD1>['d1'];
+  let sqlite: ReturnType<typeof openMigratedD1>['sqlite'];
   let closeStorage: () => void;
   let behaviorToken: string;
+  let behaviorWriteToken: string;
+  let feedbackWriteToken: string;
   let itemsToken: string;
   let handoffReadToken: string;
   let handoffWriteToken: string;
@@ -78,6 +85,8 @@ describe('Task 7 行为流与行动合同', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     behaviorToken = await tokenFor(['jellit.behavior.read']);
+    behaviorWriteToken = await tokenFor(['jellit.behavior.write']);
+    feedbackWriteToken = await tokenFor(['jellit.feedback.write']);
     itemsToken = await tokenFor(['jellit.items.read', 'jellit.items.write']);
     handoffReadToken = await tokenFor(['jellit.handoff.read']);
     handoffWriteToken = await tokenFor(['jellit.handoff.write']);
@@ -88,7 +97,14 @@ describe('Task 7 行为流与行动合同', () => {
   beforeEach(() => {
     const opened = openNodeStorage();
     db = opened.db;
-    closeStorage = () => opened.db.close();
+    const migrated = openMigratedD1();
+    sqlite = migrated.sqlite;
+    d1 = migrated.d1;
+    const bucket = new MemoryBucket();
+    closeStorage = () => {
+      opened.db.close();
+      sqlite.close();
+    };
     store = new UserStore(opened.storage);
     const hub = new Proxy(store, {
       get(target, prop, receiver) {
@@ -105,6 +121,8 @@ describe('Task 7 行为流与行动合同', () => {
       CAUSALLY_ISSUER: issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(','),
       USER_HUB: binding,
+      DB: d1 as unknown as D1Database,
+      JELLIT_OBJECTS: bucket as unknown as R2Bucket,
       APP_ENV: 'development',
     } as unknown as Env;
     app = makeApp(env);
@@ -128,10 +146,27 @@ describe('Task 7 行为流与行动合同', () => {
   }
 
   describe('鉴权与 scope', () => {
-    it('行为接口只认 jellit.behavior.read；items scope 或缺失令牌 401', async () => {
+    it('快照/事件只认 jellit.behavior.read；items scope 或缺失令牌 401', async () => {
       expect((await app.request('/v1/behavior/snapshot', {}, env as never)).status).toBe(401);
       expect((await call('/v1/behavior/snapshot', itemsToken)).status).toBe(401);
       expect((await call('/v1/behavior/snapshot', behaviorToken)).status).toBe(200);
+    });
+
+    it('读消费者不能伪造投递或反馈；写 scope 分离', async () => {
+      const deliveryBody = { event_id: 'evt-scope-delivery', nudge_id: 'missing', status: 'delivered' };
+      const feedbackBody = { event_id: 'evt-scope-feedback', rating: 3 };
+      expect(
+        (await call('/v1/behavior/delivery', behaviorToken, { method: 'POST', body: JSON.stringify(deliveryBody) })).status,
+      ).toBe(401);
+      expect(
+        (await call('/v1/feedback', behaviorToken, { method: 'POST', body: JSON.stringify(feedbackBody) })).status,
+      ).toBe(401);
+      expect(
+        (await call('/v1/behavior/delivery', behaviorWriteToken, { method: 'POST', body: JSON.stringify(deliveryBody) })).status,
+      ).toBe(404);
+      expect(
+        (await call('/v1/feedback', feedbackWriteToken, { method: 'POST', body: JSON.stringify(feedbackBody) })).status,
+      ).toBe(200);
     });
 
     it('行动接口按方法要求 handoff.read / handoff.write', async () => {
@@ -139,11 +174,6 @@ describe('Task 7 行为流与行动合同', () => {
       expect((await call('/v1/handoffs/sayit/record-42', handoffReadToken)).status).toBe(404);
       const write = await call('/v1/handoffs', handoffReadToken, { method: 'POST', body: JSON.stringify(handoffBody()) });
       expect(write.status).toBe(401);
-      const readOnlyPost = await call('/v1/handoffs', handoffReadToken, {
-        method: 'POST',
-        body: JSON.stringify(handoffBody()),
-      });
-      expect(readOnlyPost.status).toBe(401);
     });
   });
 
@@ -285,13 +315,13 @@ describe('Task 7 行为流与行动合同', () => {
       const eventsBefore = count(db, 'behavior_events');
 
       const payload = { event_id: 'evt-receipt-1', nudge_id: nudge.nudgeId, status: 'delivered', channel: 'push' };
-      const first = await call('/v1/behavior/delivery', behaviorToken, { method: 'POST', body: JSON.stringify(payload) });
+      const first = await call('/v1/behavior/delivery', behaviorWriteToken, { method: 'POST', body: JSON.stringify(payload) });
       expect(first.status).toBe(200);
       const firstBody = (await first.json()) as Record<string, unknown>;
       expect(firstBody).toMatchObject({ authority: 'delivery_receipt', completion: false, nudge_id: nudge.nudgeId });
       expect(count(db, 'behavior_events')).toBe(eventsBefore + 1);
 
-      const second = await call('/v1/behavior/delivery', behaviorToken, { method: 'POST', body: JSON.stringify(payload) });
+      const second = await call('/v1/behavior/delivery', behaviorWriteToken, { method: 'POST', body: JSON.stringify(payload) });
       expect(second.status).toBe(200);
       expect(await second.json()).toEqual(firstBody);
       expect(count(db, 'behavior_events')).toBe(eventsBefore + 1);
@@ -299,6 +329,15 @@ describe('Task 7 行为流与行动合同', () => {
   });
 
   describe('投递与反馈不是完成', () => {
+    it('投递必须带 event_id，否则无法保证幂等', async () => {
+      const res = await call('/v1/behavior/delivery', behaviorWriteToken, {
+        method: 'POST',
+        body: JSON.stringify({ nudge_id: 'nudge-without-event', status: 'delivered' }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ detail: expect.stringMatching(/event_id/) });
+    });
+
     it('权威投递回执不写决定、不把事项标为 done', async () => {
       const captured = store.capture({ eventId: 'evt-no-complete-capture', rawText: '只是收到提醒' });
       const opened = store.openWindow({
@@ -319,7 +358,7 @@ describe('Task 7 行为流与行动合同', () => {
         options: [{ code: 'now', label: '现在做', actionType: 'none' }],
       });
 
-      const res = await call('/v1/behavior/delivery', behaviorToken, {
+      const res = await call('/v1/behavior/delivery', behaviorWriteToken, {
         method: 'POST',
         body: JSON.stringify({ event_id: 'evt-no-complete-delivery', nudge_id: nudge.nudgeId, status: 'delivered' }),
       });
@@ -346,14 +385,14 @@ describe('Task 7 行为流与行动合同', () => {
         comment,
       };
 
-      const first = await call('/v1/feedback', behaviorToken, { method: 'POST', body: JSON.stringify(payload) });
+      const first = await call('/v1/feedback', feedbackWriteToken, { method: 'POST', body: JSON.stringify(payload) });
       expect(first.status).toBe(200);
       const firstBody = (await first.json()) as Record<string, unknown>;
       expect(firstBody.feedback_id).toBeTruthy();
       expect(JSON.stringify(firstBody)).not.toContain(comment);
       const eventsBefore = count(db, 'behavior_events');
 
-      const second = await call('/v1/feedback', behaviorToken, { method: 'POST', body: JSON.stringify(payload) });
+      const second = await call('/v1/feedback', feedbackWriteToken, { method: 'POST', body: JSON.stringify(payload) });
       expect(await second.json()).toEqual(firstBody);
       expect(count(db, 'behavior_events')).toBe(eventsBefore);
       expect(count(db, 'feedback')).toBe(1);
@@ -362,31 +401,48 @@ describe('Task 7 行为流与行动合同', () => {
     });
   });
 
-  describe('删除回执', () => {
-    it('未知回执 404；已知回执只返回回执/时间/修订/墓碑，不含账号名或内容', async () => {
-      expect((await call('/v1/behavior/deletion/unknown-receipt', behaviorToken)).status).toBe(404);
+  describe('删除回执 capability', () => {
+    it('账号已 410 后仍凭 sub_hash 读取；无需访问令牌，不含账号名或内容', async () => {
+      const hash = await subHash(SUB);
+      const deletedAt = Date.now();
+      sqlite.prepare('INSERT INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').run(hash, deletedAt);
+      sqlite
+        .prepare('INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+        .run(hash, deletedAt, 'account_purged', 1);
 
-      const receipt = 'receipt-abc-123';
-      const recorded = store.recordDeletionReceipt({
-        receipt,
-        deletedAt: '2026-12-02T12:00:00.000Z',
-        revision: 7,
-      });
-      expect(recorded.tombstone).toBe(true);
+      expect((await call('/v1/behavior/snapshot', behaviorToken)).status).toBe(410);
 
-      const res = await call(`/v1/behavior/deletion/${receipt}`, behaviorToken);
+      const res = await app.request(`/v1/behavior/deletion/${hash}`, {}, env as never);
       expect(res.status).toBe(200);
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toEqual({
-        schema_version: 'jellit.behavior.v1',
-        receipt,
-        deleted_at: '2026-12-02T12:00:00.000Z',
-        revision: 7,
-        tombstone: true,
-      });
+      expect(body).toEqual({ deleted: true, deleted_at: deletedAt, kind: 'account_purged', version: 1 });
+      expect(Object.keys(body).sort()).toEqual(['deleted', 'deleted_at', 'kind', 'version']);
       expect(JSON.stringify(body)).not.toContain(SUB);
       expect(JSON.stringify(body)).not.toContain('nickname');
       expect(JSON.stringify(body)).not.toContain('title');
+    });
+
+    it('DELETE /v1/me/data 在清理前写 D1 回执，清理后仍可读；未知 404', async () => {
+      const deleted = await call('/v1/me/data', itemsToken, { method: 'DELETE' });
+      expect(deleted.status).toBe(200);
+
+      const hash = await subHash(SUB);
+      const row = sqlite
+        .prepare('SELECT sub_hash, deleted_at, kind, version FROM deletion_receipts WHERE sub_hash = ?')
+        .get(hash) as { sub_hash: string; deleted_at: number; kind: string; version: number } | undefined;
+      expect(row).toMatchObject({ sub_hash: hash, kind: 'user_data_delete', version: 1 });
+
+      const res = await app.request(`/v1/behavior/deletion/${hash}`, {}, env as never);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        deleted: true,
+        deleted_at: row!.deleted_at,
+        kind: 'user_data_delete',
+        version: 1,
+      });
+
+      const unknown = await app.request(`/v1/behavior/deletion/${'a'.repeat(64)}`, {}, env as never);
+      expect(unknown.status).toBe(404);
     });
   });
 
@@ -434,7 +490,7 @@ describe('Task 7 行为流与行动合同', () => {
           handoffBody({
             idempotency_key: 'sayit-handoff-2',
             source_revision: 2,
-            derived: { title: '下下周前退掉这双鞋', due_at: '2026-12-18T00:00:00.000Z', category: 'life' },
+            derived: { title: '下下周前退掉这双鞋', due_at: '2026-12-18T00:00:00.000Z', category: 'chore' },
           }),
         ),
       });
@@ -445,6 +501,7 @@ describe('Task 7 行为流与行动合同', () => {
       expect(receipt.revision).toBeGreaterThan(created.revision);
       expect(store.getItem(created.item_id)?.title).toBe('下下周前退掉这双鞋');
       expect(store.getItem(created.item_id)?.due_at).toBe('2026-12-18T00:00:00.000Z');
+      expect(store.getItem(created.item_id)?.category).toBe('chore');
       expect(count(db, 'items')).toBe(1);
       expect(count(db, 'behavior_events')).toBe(2);
       const link = db.prepare('SELECT source_type, source_id, source_revision FROM source_links').get() as {
@@ -461,7 +518,7 @@ describe('Task 7 行为流与行动合同', () => {
 
       const edited = await call(`/v1/items/${created.item_id}`, itemsToken, {
         method: 'PATCH',
-        body: JSON.stringify({ title: '我自己改的标题' }),
+        body: JSON.stringify({ title: '我自己改的标题', category: 'study' }),
       });
       expect(edited.status).toBe(200);
 
@@ -478,6 +535,7 @@ describe('Task 7 行为流与行动合同', () => {
       expect(updated.status).toBe(200);
       const item = store.getItem(created.item_id)!;
       expect(item.title).toBe('我自己改的标题');
+      expect(item.category).toBe('study');
       expect(item.due_at).toBe('2026-12-25T00:00:00.000Z');
     });
 
@@ -589,6 +647,73 @@ describe('Task 7 行为流与行动合同', () => {
       });
       expect(replay.status).toBe(200);
       expect(count(db, 'behavior_events')).toBe(eventsAfterCancel);
+    });
+
+    it('来源隐私删除清除派生正文与来源绑定，保留回执墓碑', async () => {
+      const created = (await (
+        await call('/v1/handoffs', handoffWriteToken, { method: 'POST', body: JSON.stringify(handoffBody()) })
+      ).json()) as { item_id: string };
+      const title = '退掉这双鞋';
+
+      const deleted = await call('/v1/handoffs/delete', handoffWriteToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          schema_version: 'jellit.action.v1',
+          idempotency_key: 'sayit-privacy-delete-1',
+          source_product: 'sayit',
+          source_item_id: 'record-42',
+          source_revision: 2,
+        }),
+      });
+      expect(deleted.status).toBe(200);
+      expect((await deleted.json()) as Record<string, unknown>).toMatchObject({
+        source_product: 'sayit',
+        source_item_id: 'record-42',
+        state: 'deleted',
+        tombstone: true,
+      });
+
+      expect(store.getItem(created.item_id)).toBeNull();
+      expect(count(db, 'items')).toBe(0);
+      expect(count(db, 'source_links')).toBe(0);
+      const metaRows = db.prepare("SELECT key, value FROM meta WHERE key LIKE 'handoff.%'").all() as {
+        key: string;
+        value: string;
+      }[];
+      expect(metaRows.some((row) => row.value.includes(title))).toBe(false);
+      expect(metaRows.every((row) => !row.key.startsWith('handoff.item:'))).toBe(true);
+
+      const events = db
+        .prepare('SELECT payload, tombstone FROM behavior_events WHERE kind = ?')
+        .all('item.source_deleted') as { payload: string | null; tombstone: number }[];
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({ payload: null, tombstone: 1 });
+
+      const receipt = await call('/v1/handoffs/sayit/record-42', handoffReadToken);
+      expect(receipt.status).toBe(200);
+      expect(await receipt.json()).toMatchObject({ source_product: 'sayit', source_item_id: 'record-42', state: 'deleted', tombstone: true });
+
+      const eventsBeforeReplay = count(db, 'behavior_events');
+      const replay = await call('/v1/handoffs/delete', handoffWriteToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          schema_version: 'jellit.action.v1',
+          idempotency_key: 'sayit-privacy-delete-1',
+          source_product: 'sayit',
+          source_item_id: 'record-42',
+          source_revision: 2,
+        }),
+      });
+      expect(replay.status).toBe(200);
+      expect(count(db, 'behavior_events')).toBe(eventsBeforeReplay);
+
+      const laterRevision = await call('/v1/handoffs', handoffWriteToken, {
+        method: 'POST',
+        body: JSON.stringify(handoffBody({ idempotency_key: 'sayit-after-delete', source_revision: 3 })),
+      });
+      expect(laterRevision.status).toBe(200);
+      expect(((await laterRevision.json()) as { state: string }).state).toBe('deleted');
+      expect(count(db, 'items')).toBe(0);
     });
 
     it('回执投影稳定；事项删除后回执变成墓碑，仍保留来源 ID', async () => {

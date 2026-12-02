@@ -11,6 +11,7 @@ export { BEHAVIOR_SCHEMA_VERSION };import {
   BadRequestError,
   ConflictError,
   DomainError,
+  NotFoundError,
   appendEvent,
   hashEventEnvelope,
   sha256Hex,
@@ -90,11 +91,10 @@ export const BEHAVIOR_SNAPSHOT_ITEM_FIELDS = [
 export const BEHAVIOR_SOURCE_FIELDS = ['source_product', 'source_item_id', 'source_revision'] as const;
 
 export const BEHAVIOR_DELETION_RECEIPT_FIELDS = [
-  'schema_version',
-  'receipt',
+  'deleted',
   'deleted_at',
-  'revision',
-  'tombstone',
+  'kind',
+  'version',
 ] as const;
 
 export const ACTION_HANDOFF_REQUEST_FIELDS = [
@@ -202,14 +202,6 @@ export interface BehaviorSnapshot {
   items: BehaviorSnapshotItem[];
 }
 
-export interface DeletionReceipt {
-  schema_version: string;
-  receipt: string;
-  deleted_at: string;
-  revision: number;
-  tombstone: true;
-}
-
 export interface HandoffDerivedInput {
   title: string;
   dueAt?: string | null;
@@ -222,6 +214,14 @@ export interface HandoffInput {
   sourceItemId: string;
   sourceRevision: number;
   derived: HandoffDerivedInput;
+  occurredAt?: string | Date;
+}
+
+export interface HandoffDeleteInput {
+  idempotencyKey: string;
+  sourceProduct: string;
+  sourceItemId: string;
+  sourceRevision?: number;
   occurredAt?: string | Date;
 }
 
@@ -290,6 +290,20 @@ interface HandoffBinding {
   updated_at: string;
 }
 
+/** 隐私删除后只留稳定来源 ID 与时间；没有标题、正文、派生值或用户编辑。 */
+interface HandoffTombstone {
+  schema_version: string;
+  source_product: string;
+  source_item_id: string;
+  item_id: string;
+  source_revision: number;
+  created_at: string;
+  updated_at: string;
+  deleted: true;
+}
+
+type HandoffRecord = HandoffBinding | HandoffTombstone;
+
 const HANDOFF_SCOPE: BehaviorScope = {
   fields: ['item_id', 'status', 'due_at', 'source_id'],
   purpose: 'behavior_evidence',
@@ -298,7 +312,7 @@ const HANDOFF_SCOPE: BehaviorScope = {
 const HANDOFF_SOURCE_PREFIX = 'handoff.source:';
 const HANDOFF_ITEM_PREFIX = 'handoff.item:';
 const HANDOFF_TERMINAL = new Set(['done', 'abandoned', 'cancelled']);
-const EDITABLE_DERIVED = new Set(['title', 'due_at']);
+const EDITABLE_DERIVED = new Set(['title', 'due_at', 'category']);
 
 const nowIso = () => new Date().toISOString();
 
@@ -482,13 +496,19 @@ function itemIdFor(product: string, sourceItemId: string): string {
   return `hd_${sha256Hex(`${product}\u0000${sourceItemId}`).slice(0, 32)}`;
 }
 
-function readBindingBySource(sql: SqlDb, product: string, sourceItemId: string): HandoffBinding | null {
-  return parseJson<HandoffBinding>(readMeta(sql, sourceKey(product, sourceItemId)));
+function isHandoffTombstone(record: HandoffRecord): record is HandoffTombstone {
+  return (record as { deleted?: unknown }).deleted === true;
+}
+
+function readBindingBySource(sql: SqlDb, product: string, sourceItemId: string): HandoffRecord | null {
+  return parseJson<HandoffRecord>(readMeta(sql, sourceKey(product, sourceItemId)));
 }
 
 function readBindingByItem(sql: SqlDb, itemId: string): HandoffBinding | null {
   const key = readMeta(sql, itemKey(itemId));
-  return key ? parseJson<HandoffBinding>(readMeta(sql, key)) : null;
+  if (!key) return null;
+  const record = parseJson<HandoffRecord>(readMeta(sql, key));
+  return record && !isHandoffTombstone(record) ? record : null;
 }
 
 function writeBinding(sql: SqlDb, binding: HandoffBinding, at: string): void {
@@ -521,19 +541,33 @@ function stateOf(item: ItemRow | undefined): { state: string; tombstone: boolean
   return { state: item.status, tombstone: false };
 }
 
-function receiptFor(sql: SqlDb, binding: HandoffBinding): HandoffReceipt {
-  const item = getItemRow(sql, binding.item_id);
+function receiptFor(sql: SqlDb, record: HandoffRecord): HandoffReceipt {
+  if (isHandoffTombstone(record)) {
+    const aggregate = aggregateRevision(sql, record.item_id);
+    return {
+      schema_version: ACTION_SCHEMA_VERSION,
+      source_product: record.source_product,
+      source_item_id: record.source_item_id,
+      source_revision: record.source_revision,
+      item_id: record.item_id,
+      state: 'deleted',
+      revision: aggregate.revision,
+      updated_at: aggregate.updated_at ?? record.updated_at,
+      tombstone: true,
+    };
+  }
+  const item = getItemRow(sql, record.item_id);
   const state = stateOf(item);
-  const aggregate = aggregateRevision(sql, binding.item_id);
+  const aggregate = aggregateRevision(sql, record.item_id);
   return {
     schema_version: ACTION_SCHEMA_VERSION,
-    source_product: binding.source_product,
-    source_item_id: binding.source_item_id,
-    source_revision: binding.source_revision,
-    item_id: binding.item_id,
+    source_product: record.source_product,
+    source_item_id: record.source_item_id,
+    source_revision: record.source_revision,
+    item_id: record.item_id,
     state: state.state,
     revision: aggregate.revision,
-    updated_at: item?.updated_at ?? aggregate.updated_at ?? binding.updated_at,
+    updated_at: item?.updated_at ?? aggregate.updated_at ?? record.updated_at,
     tombstone: state.tombstone,
   };
 }
@@ -685,6 +719,7 @@ export function handoff(storage: DbStorage, input: HandoffInput): HandoffReceipt
     const item = binding ? getItemRow(sql, binding.item_id) : undefined;
 
     if (binding) {
+      if (isHandoffTombstone(binding)) return receiptFor(sql, binding);
       // 终态、muted 与已删除事项不因来源修订复活；内容缺失时只回墓碑。
       if (!item || HANDOFF_TERMINAL.has(item.status) || item.muted_at !== null) {
         return receiptFor(sql, binding);
@@ -704,11 +739,12 @@ export function handoff(storage: DbStorage, input: HandoffInput): HandoffReceipt
       const edited = new Set(binding.edited_fields);
       const nextTitle = edited.has('title') ? item.title : derived.title;
       const nextDueAt = edited.has('due_at') ? item.due_at : derived.dueAt;
+      const nextCategory = edited.has('category') ? item.category : derived.category;
       const at = nowIso();
 
       sql
-        .prepare('UPDATE items SET title = ?, due_at = ?, updated_at = ? WHERE id = ?')
-        .run(nextTitle, nextDueAt, at, item.id);
+        .prepare('UPDATE items SET title = ?, due_at = ?, category = ?, updated_at = ? WHERE id = ?')
+        .run(nextTitle, nextDueAt, nextCategory, at, item.id);
       upsertSourceLink(sql, item.id, product, sourceItemId, sourceRevision, at);
       invalidateFuture(sql, item.id, at);
 
@@ -716,7 +752,7 @@ export function handoff(storage: DbStorage, input: HandoffInput): HandoffReceipt
       binding.derived = {
         title: nextTitle,
         due_at: nextDueAt,
-        category: derived.category,
+        category: nextCategory,
       };
       writeBinding(sql, binding, at);
 
@@ -732,6 +768,7 @@ export function handoff(storage: DbStorage, input: HandoffInput): HandoffReceipt
           changed_fields: [
             ...(nextTitle !== item.title ? ['title'] : []),
             ...(nextDueAt !== item.due_at ? ['due_at'] : []),
+            ...(nextCategory !== item.category ? ['category'] : []),
           ],
         },
         result: { item_id: item.id, status: item.status },
@@ -794,6 +831,109 @@ export function handoff(storage: DbStorage, input: HandoffInput): HandoffReceipt
   });
 }
 
+function privacyDeleteEnvelope(input: HandoffDeleteInput, itemId: string): EventEnvelopeInput {
+  return {
+    aggregateType: 'item',
+    aggregateId: itemId,
+    kind: 'item.source_deleted',
+    authority: 'system_fact',
+    source: {
+      type: input.sourceProduct,
+      objectId: input.sourceItemId,
+      revision: input.sourceRevision,
+    },
+    scope: HANDOFF_SCOPE,
+    tombstone: true,
+    content: {
+      source_product: input.sourceProduct,
+      source_item_id: input.sourceItemId,
+      source_revision: input.sourceRevision ?? null,
+    },
+  };
+}
+
+function syntheticTombstone(
+  input: HandoffDeleteInput,
+  itemId: string,
+  revision: number,
+  at: string,
+): HandoffTombstone {
+  return {
+    schema_version: ACTION_SCHEMA_VERSION,
+    source_product: input.sourceProduct,
+    source_item_id: input.sourceItemId,
+    item_id: itemId,
+    source_revision: revision,
+    created_at: at,
+    updated_at: at,
+    deleted: true,
+  };
+}
+
+/**
+ * 来源隐私删除：清除派生事项正文（整行 items，级联窗口/提醒/来源链接）与 live binding，
+ * 但保留只含稳定来源 ID/时间的墓碑，供回执与 GleanIt 擦除继续按同一来源核对。
+ * 账号级清理仍由 Task 8 的删除消费者执行；这里只处理来源驱动的隐私删除。
+ */
+export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInput): HandoffReceipt {
+  const idempotencyKey = requireString(input.idempotencyKey, 'idempotency_key');
+  const product = requireString(input.sourceProduct, 'source_product');
+  const sourceItemId = requireString(input.sourceItemId, 'source_item_id');
+  const sourceRevision = input.sourceRevision === undefined ? undefined : requireRevision(input.sourceRevision);
+  const itemId = itemIdFor(product, sourceItemId);
+  const occurredAt = input.occurredAt === undefined ? undefined : timestamp(input.occurredAt);
+
+  return storage.transaction(() => {
+    const sql = storage.sql;
+    const existing = existingHandoffEvent(sql, idempotencyKey);
+    if (existing) {
+      if (existing.kind !== 'item.source_deleted') {
+        throw new ConflictError('idempotency key already used by another event kind');
+      }
+      const envelope = privacyDeleteEnvelope({ ...input, sourceRevision }, itemId);
+      if (hashEventEnvelope(envelope) !== existing.content_hash) {
+        throw new ConflictError('idempotency key already exists with different content');
+      }
+      const record = readBindingBySource(sql, product, sourceItemId);
+      if (record) return receiptFor(sql, record);
+      return receiptFor(sql, syntheticTombstone(input, itemId, sourceRevision ?? 0, nowIso()));
+    }
+
+    const record = readBindingBySource(sql, product, sourceItemId);
+    if (!record) throw new NotFoundError('handoff not found');
+    if (isHandoffTombstone(record)) return receiptFor(sql, record);
+
+    const at = nowIso();
+    const envelope = privacyDeleteEnvelope({ ...input, sourceRevision }, record.item_id);
+    const event: BehaviorEventSpec = {
+      eventId: idempotencyKey,
+      ...envelope,
+      idempotency: envelope,
+      occurredAt,
+      tombstone: true,
+      result: { item_id: record.item_id, status: 'deleted' },
+    };
+    appendEvent(sql, event);
+
+    // 正文与来源绑定一并销毁；墓碑只保留稳定来源 ID、修订与时间。
+    sql.prepare('DELETE FROM items WHERE id = ?').run(record.item_id);
+    sql.prepare('DELETE FROM source_links WHERE item_id = ?').run(record.item_id);
+    sql.prepare('DELETE FROM meta WHERE key = ?').run(itemKey(record.item_id));
+    const tombstone: HandoffTombstone = {
+      schema_version: ACTION_SCHEMA_VERSION,
+      source_product: record.source_product,
+      source_item_id: record.source_item_id,
+      item_id: record.item_id,
+      source_revision: sourceRevision ?? record.source_revision,
+      created_at: record.created_at,
+      updated_at: at,
+      deleted: true,
+    };
+    writeMeta(sql, sourceKey(record.source_product, record.source_item_id), JSON.stringify(tombstone), at);
+    return receiptFor(sql, tombstone);
+  });
+}
+
 /** 用户在 JellIt 明确改过 title/due_at 时记录字段所有权，来源修订不再覆盖这些字段。 */
 export function markHandoffUserEdited(sql: SqlDb, itemId: string, keys: string[]): void {
   const relevant = keys.filter((key) => EDITABLE_DERIVED.has(key));
@@ -813,61 +953,4 @@ export function readHandoffReceipt(
 ): HandoffReceipt | null {
   const binding = readBindingBySource(storage.sql, product, sourceItemId);
   return binding ? receiptFor(storage.sql, binding) : null;
-}
-
-export function recordDeletionReceipt(
-  storage: DbStorage,
-  input: { receipt: string; deletedAt?: string | Date; revision?: number },
-): DeletionReceipt {
-  const receipt = requireString(input.receipt, 'receipt');
-  if (receipt.length > 256) throw new BadRequestError('receipt is too long');
-  const hash = sha256Hex(receipt);
-
-  return storage.transaction(() => {
-    const sql = storage.sql;
-    const existing = sql
-      .prepare('SELECT receipt_hash, deleted_at, revision FROM deletion_receipts WHERE receipt_hash = ?')
-      .get<{ receipt_hash: string; deleted_at: string; revision: number }>(hash);
-    if (existing) {
-      return {
-        schema_version: BEHAVIOR_SCHEMA_VERSION,
-        receipt,
-        deleted_at: existing.deleted_at,
-        revision: Number(existing.revision),
-        tombstone: true as const,
-      };
-    }
-
-    const { head } = cursorState(sql);
-    const deletedAt = input.deletedAt === undefined ? nowIso() : timestamp(input.deletedAt);
-    const revision = input.revision === undefined ? head + 1 : requireRevision(input.revision);
-    sql
-      .prepare(
-        `INSERT INTO deletion_receipts (receipt_hash, connection_id, deleted_at, revision, created_at)
-         VALUES (?, NULL, ?, ?, ?)`,
-      )
-      .run(hash, deletedAt, revision, nowIso());
-    return {
-      schema_version: BEHAVIOR_SCHEMA_VERSION,
-      receipt,
-      deleted_at: deletedAt,
-      revision,
-      tombstone: true as const,
-    };
-  });
-}
-
-export function readDeletionReceipt(storage: DbStorage, receipt: string): DeletionReceipt | null {
-  const hash = sha256Hex(receipt);
-  const row = storage.sql
-    .prepare('SELECT deleted_at, revision FROM deletion_receipts WHERE receipt_hash = ?')
-    .get<{ deleted_at: string; revision: number }>(hash);
-  if (!row) return null;
-  return {
-    schema_version: BEHAVIOR_SCHEMA_VERSION,
-    receipt,
-    deleted_at: row.deleted_at,
-    revision: Number(row.revision),
-    tombstone: true,
-  };
 }

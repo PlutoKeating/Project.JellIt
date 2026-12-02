@@ -23,6 +23,8 @@ export const DECLARED_SCOPES = [
   'jellit.items.read',
   'jellit.items.write',
   'jellit.behavior.read',
+  'jellit.behavior.write',
+  'jellit.feedback.write',
   'jellit.handoff.read',
   'jellit.handoff.write',
 ] as const;
@@ -214,27 +216,37 @@ export async function isDeleted(db: DeletionDb, sub: string): Promise<boolean> {
 }
 
 /**
- * 记录一次账号删除（幂等）：同一个 D1 batch 里写 deleted_subs 墓碑与 pending_deletions 任务。
- * 墓碑只存 sub_hash（重复推送不新增）；任务暂时保留原始 sub 与 jti，供 DO/R2 清理消费者
- * 定位数据。Task 8 消费者完成清理后删除整行；重放会重建 pending 行，但 deleted_subs 继续阻断访问。
- * 调用方只有在 batch 提交后才可能回 202。
+ * 记录一次账号删除（幂等）：同一个 D1 batch 里写 deleted_subs 墓碑、pending_deletions 任务，
+ * 以及可选的 deletion_receipts capability 回执。墓碑只存 sub_hash（重复推送不新增）；
+ * 任务暂时保留原始 sub 与 jti，供 DO/R2 清理消费者定位数据。Task 8 消费者完成清理后删除整行；
+ * 重放会重建 pending 行，但 deleted_subs 继续阻断访问。
+ * 调用方只有在 batch 提交后才可能回 202；回执与删除任务同批提交，不会出现“有回执没有删除任务”。
  */
 export async function recordDeletion(
   db: DeletionDb,
   sub: string,
   jti: string,
+  options: { receiptKind?: string; receiptVersion?: number } = {},
 ): Promise<{ subHash: string; jti: string; state: 'pending' }> {
   if (!jti) throw new TokenError('删除事件缺少 jti');
   const hash = await subHash(sub);
   const now = Date.now();
-  await db.batch([
+  const statements = [
     db.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').bind(hash, now),
     db
       .prepare(
         'INSERT OR IGNORE INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)',
       )
       .bind(hash, sub, jti, 'pending', now),
-  ]);
+  ];
+  if (options.receiptKind) {
+    statements.push(
+      db
+        .prepare('INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, version) VALUES (?, ?, ?, ?)')
+        .bind(hash, now, options.receiptKind, options.receiptVersion ?? 1),
+    );
+  }
+  await db.batch(statements);
   return { subHash: hash, jti, state: 'pending' };
 }
 

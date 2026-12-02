@@ -27,6 +27,7 @@ type PendingRow = {
 class FakeD1 {
   rows = new Map<string, number>();
   pending = new Map<string, PendingRow>();
+  receipts = new Map<string, { deleted_at: number; kind: string; version: number }>();
   statements: string[] = [];
   failNextBatch = false;
   /** 1-based：模拟 batch 中第 N 条语句失败。FakeD1 不做回滚，用于暴露非原子失败路径。 */
@@ -69,6 +70,16 @@ class FakeD1 {
           created_at: Number(args[3]),
           completed_at: null,
           last_error: null,
+        });
+      }
+    }
+    if (sql.includes('INSERT OR IGNORE INTO deletion_receipts')) {
+      const hash = String(args[0]);
+      if (!this.receipts.has(hash)) {
+        this.receipts.set(hash, {
+          deleted_at: Number(args[1]),
+          kind: String(args[2]),
+          version: Number(args[3]),
         });
       }
     }
@@ -243,8 +254,10 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(job?.jti).toBe('event-user-1');
     expect(job?.state).toBe('pending');
     expect(job?.completed_at).toBeNull();
-    expect(db.statements).toHaveLength(4);
+    expect(db.statements).toHaveLength(5);
     expect(db.statements.filter((sql) => sql.includes('INSERT INTO accounts'))).toHaveLength(1);
+    expect(db.receipts.get(hash)).toMatchObject({ kind: 'account_purged', version: 1 });
+    expect(db.receipts.get(hash)?.deleted_at).toEqual(expect.any(Number));
 
     const deleted = await makeApp(env).request(
       '/v1/now',

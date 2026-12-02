@@ -35,7 +35,7 @@ import type {
 import type {
   BehaviorEventPage,
   BehaviorSnapshot,
-  DeletionReceipt,
+  HandoffDeleteInput,
   HandoffInput,
   HandoffReceipt,
 } from '../do/behavior';
@@ -120,7 +120,6 @@ export interface UserData {
   listBehaviorEvents(input: { after: number; limit?: number }): Promise<BehaviorEventPage>;
   handoff(input: HandoffInput): Promise<HandoffReceipt>;
   handoffReceipt(sourceProduct: string, sourceItemId: string): Promise<HandoffReceipt | null>;
-  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }): Promise<DeletionReceipt>;
-  readDeletionReceipt(receipt: string): Promise<DeletionReceipt | null>;
+  privacyDeleteHandoff(input: HandoffDeleteInput): Promise<HandoffReceipt>;
   deleteAllData(): Promise<{ deleted_commitments: number; deleted_signals: number }>;
 }

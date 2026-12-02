@@ -4,6 +4,7 @@ import {
   ACTION_SCHEMA_VERSION,
   DEFAULT_EVENT_LIMIT,
   MAX_EVENT_LIMIT,
+  type HandoffDeleteInput,
   type HandoffInput,
 } from '../do/behavior';
 import { BadRequestError, sha256Hex } from '../do/tx';
@@ -47,7 +48,7 @@ export function parseDeliveryBody(body: Record<string, unknown>): DeliveryInput 
   const status = body.status === undefined ? 'delivered' : String(body.status);
   if (!DELIVERY_STATUSES.has(status)) throw new BadRequestError(`invalid delivery status: ${status}`);
   return {
-    eventId: optionalString(body.event_id),
+    eventId: stringField(body.event_id, 'event_id'),
     nudgeId: stringField(body.nudge_id, 'nudge_id'),
     status,
     channel: optionalString(body.channel),
@@ -128,6 +129,12 @@ export function parseHandoffCancelBody(body: Record<string, unknown>): HandoffCa
   };
 }
 
-export function parseReceiptParam(receipt: string): string {
-  return stringField(receipt, 'receipt');
+export function parseHandoffDeleteBody(body: Record<string, unknown>): HandoffDeleteInput {
+  checkSchemaVersion(body);
+  return {
+    idempotencyKey: stringField(body.idempotency_key, 'idempotency_key'),
+    sourceProduct: stringField(body.source_product, 'source_product'),
+    sourceItemId: stringField(body.source_item_id, 'source_item_id'),
+    sourceRevision: body.source_revision === undefined ? undefined : parseSourceRevision(body.source_revision),
+  };
 }
