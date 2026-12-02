@@ -106,7 +106,9 @@ curl -sS -X POST \
   "https://jellit.plutokeating.beer/admin/api/accounts/<SUB>/restore"
 ```
 
-`importDump` 会先查 D1 `deleted_subs` / `deletion_receipts`；已删除账号拒绝恢复。它还会保留目标 DO 已有的 handoff 墓碑，旧备份不会复活隐私删除的正文。
+`importDump` 会先查 D1 `deleted_subs` / `deletion_receipts`；已删除账号拒绝恢复。它还会保留目标 DO 已有的 handoff 墓碑与 `item_deleted:*` 硬删除墓碑，旧备份不会复活已删除正文/理由/评论。
+
+> 限制：fresh DO 没有本地 `item_deleted:*` 墓碑，无法凭旧备份判断历史上是否被硬删除；这类恢复只允许管理员受控执行，未来需要 D1 跨 DO 删除账本补齐，不能宣称 fresh-DO 已具备硬删除保护。
 
 ### 2.3 只恢复存活 R2 对象（走管理接口）
 

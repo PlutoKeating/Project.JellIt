@@ -14,7 +14,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/now` | 返回当前唯一 best window（含 reason/fit/options）或空态 |
 | POST | `/v1/items/{id}/decision` | `now / later / drop / rescue`（响应含中文 message） |
 | GET | `/v1/items?status=` | 全部事项列表（可选按状态过滤） |
-| POST | `/v1/attachments` | 上传附件（原始字节，`content-type` 落 R2 metadata；≤10 MiB）。对象键 `u/<sha256(sub)>/attachments/<contentId>`，返回 `{ id, key, ... }`；删除屏障期间 409 |
+| POST | `/v1/attachments` | 上传附件（原始字节，`content-type` 落 R2 metadata；≤10 MiB）。对象键 `u/<sha256(sub)>/attachments/<contentId>`，返回 `{ id, kind, bytes, sha256, created_at }`；键由服务端从 `sub_hash` 与 content id 派生；删除屏障期间 409 |
 | GET | `/v1/attachments/{id}` | 读取本账号附件；跨 sub / 已删除 404。响应为原始字节，不内联进 JSON |
 | POST | `/v1/me/export` | 账号导出：返回 manifest、DO 转储引用与 R2 存活对象清单；不内联正文或 HTML |
 | GET | `/v1/behavior/snapshot` | 行为流对账快照：只返回当前事项的 `item_id/status/revision/updated_at/due_at/muted/source`，不含标题/正文；`generation` 为快照时的 `head_cursor`，读取无副作用。scope `jellit.behavior.read` |

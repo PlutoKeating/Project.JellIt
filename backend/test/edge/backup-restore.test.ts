@@ -382,11 +382,33 @@ describe('删除事项自由文本', () => {
       decisionId: decision.decisionId,
       comment: 'HARD-COMMENT-SENTINEL-g6',
     });
+    const preDeleteDump = a.store.exportDump();
     a.store.deleteItem({ eventId: 'evt-hard-delete', itemId: captured.item!.id });
     expect(countTable(a.db, 'decisions')).toBe(0);
     expect(countTable(a.db, 'feedback')).toBe(0);
-    const dump = JSON.stringify(a.store.exportDump());
+    let dump = JSON.stringify(a.store.exportDump());
     expect(dump).not.toContain('HARD-REASON-SENTINEL-g6');
     expect(dump).not.toContain('HARD-COMMENT-SENTINEL-g6');
+
+    // 旧 dump 导入不能复活硬删除的 item/理由/评论；本地 item 墓碑必须保留。
+    a.store.importDump(preDeleteDump);
+    expect(a.store.getItem(captured.item!.id)).toBeNull();
+    expect(countTable(a.db, 'decisions')).toBe(0);
+    expect(countTable(a.db, 'feedback')).toBe(0);
+    dump = JSON.stringify(a.store.exportDump());
+    expect(dump).not.toContain('HARD-REASON-SENTINEL-g6');
+    expect(dump).not.toContain('HARD-COMMENT-SENTINEL-g6');
+    const tombstone = a.db
+      .prepare('SELECT value FROM meta WHERE key = ?')
+      .get(`item_deleted:${captured.item!.id}`) as { value: string } | undefined;
+    expect(tombstone?.value).toContain('deleted_at');
+    expect(tombstone?.value).not.toContain('HARD-REASON-SENTINEL-g6');
+
+    // 账号级删除是终点：item 墓碑随 meta 一起清空。
+    a.store.deleteAllData();
+    expect(dumpIsEmpty(a.store.exportDump())).toBe(true);
+    expect(
+      (a.db.prepare("SELECT count(*) AS c FROM meta WHERE key LIKE 'item_deleted:%'").get() as { c: number }).c,
+    ).toBe(0);
   });
 });

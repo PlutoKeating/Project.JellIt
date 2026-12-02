@@ -10,6 +10,7 @@ import {
   markHandoffUserEdited,
   privacyDeleteHandoff as deleteHandoffFromSource,
   purgeItemFreeText,
+  recordItemDeletedTombstone,
   readBehaviorEvents,
   readBehaviorSnapshot,
   readHandoffReceipt,
@@ -565,6 +566,7 @@ export class UserStore {
 
       const appended = appendEvent(sql, event);
       purgeItemFreeText(sql, input.itemId);
+      recordItemDeletedTombstone(sql, input.itemId, nowIso());
       sql.prepare('DELETE FROM items WHERE id = ?').run(input.itemId);
       return { ...appended, deleted: true };
     });

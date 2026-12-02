@@ -945,6 +945,41 @@ export function purgeItemFreeText(sql: SqlDb, itemId: string): void {
   sql.prepare('DELETE FROM decisions WHERE item_id = ?').run(itemId);
 }
 
+const ITEM_DELETED_PREFIX = 'item_deleted:';
+
+export interface ItemDeletedTombstone {
+  item_id: string;
+  deleted_at: string;
+}
+
+/** 硬删除事项的内容无关墓碑；只记 ID 与时间，不记标题/正文/理由/评论。 */
+export function recordItemDeletedTombstone(sql: SqlDb, itemId: string, at = nowIso()): void {
+  writeMeta(sql, `${ITEM_DELETED_PREFIX}${itemId}`, JSON.stringify({ deleted_at: at }), at);
+}
+
+export function listItemDeletedTombstones(sql: SqlDb): ItemDeletedTombstone[] {
+  const rows = sql
+    .prepare("SELECT key, value FROM meta WHERE key LIKE 'item_deleted:%'")
+    .all<{ key: string; value: string }>();
+  return rows
+    .map((row) => {
+      const value = parseJson<{ deleted_at?: unknown }>(row.value);
+      if (typeof value?.deleted_at !== 'string') return null;
+      return { item_id: row.key.slice(ITEM_DELETED_PREFIX.length), deleted_at: value.deleted_at };
+    })
+    .filter((row): row is ItemDeletedTombstone => row !== null);
+}
+
+/** 导入旧 dump 后重新压回本地硬删除事实：删 item、清自由文本、保留墓碑 key。 */
+export function enforceItemDeletedTombstones(sql: SqlDb, tombstones: ItemDeletedTombstone[]): void {
+  for (const tombstone of tombstones) {
+    purgeItemFreeText(sql, tombstone.item_id);
+    sql.prepare('DELETE FROM items WHERE id = ?').run(tombstone.item_id);
+    sql.prepare('DELETE FROM source_links WHERE item_id = ?').run(tombstone.item_id);
+    writeMeta(sql, `${ITEM_DELETED_PREFIX}${tombstone.item_id}`, JSON.stringify({ deleted_at: tombstone.deleted_at }), tombstone.deleted_at);
+  }
+}
+
 /** 读取当前 DO 中所有 handoff 墓碑；备份恢复时用来阻止旧快照复活已删除正文。 */
 export function listHandoffTombstones(sql: SqlDb): HandoffTombstone[] {
   const rows = sql

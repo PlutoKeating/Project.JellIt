@@ -142,3 +142,28 @@ describe('无泄漏验收', () => {
     expect((await hub.handoffReceipt('sayit', 'record-erased'))?.state).toBe('deleted');
   });
 });
+
+it('硬删除后旧 dump 不复活 reason/comment', async () => {
+  const { sqlite } = openMigratedD1();
+  const binding = createLocalHubBinding();
+  closers.push(() => {
+    binding.close();
+    sqlite.close();
+  });
+  const hub = binding.hubFor(SUB);
+  const captured = await hub.capture({ rawText: 'HARD-NOLEAK-ITEM', title: 'HARD-NOLEAK-ITEM' });
+  const decision = await hub.decide({
+    eventId: 'evt-hard-noleak-decision',
+    itemId: captured.item!.id,
+    decision: 'later',
+    reason: REASON,
+  });
+  await hub.recordFeedback({ eventId: 'evt-hard-noleak-feedback', decisionId: decision.decisionId, comment: COMMENT });
+  const preDeleteDump = await hub.exportDump();
+  await hub.deleteItem({ eventId: 'evt-hard-noleak-delete', itemId: captured.item!.id });
+  await hub.importDump(preDeleteDump);
+  expect(await hub.getItem(captured.item!.id)).toBeNull();
+  const dump = JSON.stringify(await hub.exportDump());
+  expect(dump).not.toContain(REASON);
+  expect(dump).not.toContain(COMMENT);
+});

@@ -60,6 +60,18 @@ Test Files  1 failed (1)
 
 失败覆盖：隐私删除/硬删除后 `decisions.reason`、`feedback.comment` 残留且旧 dump 会复活；不存在 `decision_id` 的反馈返回 500；账号清理后 `usage_log` 残留；管理员 restore 对已删除账号返回 400 而不是 410。
 
+### 最终 BLOCKER RED
+
+硬删除 tombstone 测试先写、实现前运行：
+
+```text
+$ npx vitest run test/edge/backup-restore.test.ts test/edge/no-leak.test.ts
+Test Files  2 failed (2)
+     Tests  2 failed | 10 passed (12)
+```
+
+失败：旧 dump 导入后硬删除的 item、decision.reason、feedback.comment 全部复活。
+
 ## GREEN
 
 ```text
@@ -69,24 +81,24 @@ Test Files  1 passed (1)
 
 $ npx vitest run test/edge/*.test.ts test/behavior-api.test.ts test/account-delete.test.ts
 Test Files  6 passed (6)
-     Tests  62 passed (62)
+     Tests  39 passed (39)
 
 $ npm test
 Test Files  35 passed (35)
-     Tests  304 passed (304)
+     Tests  305 passed (305)
 
 $ npm run typecheck
 > tsc --noEmit
 (无错误)
 
 $ bash scripts/verify-replatform.sh
-[1/7] edge suites ... 16 passed
+[1/7] edge suites ... 17 passed
 [2/7] real workerd ... 20 passed
 [3/7] local D1 SQL export/import cycle
 D1 export/import OK: 12 tables
 [3b/7] D1 non-empty restore keeps tombstones
 D1 non-empty restore tombstones OK
-[4/7] backend full suite ... 304 passed
+[4/7] backend full suite ... 305 passed
 [5/7] typecheck ... clean
 [6/7] data suite ... pass
 [7/7] frontend analyze + test ... pass
@@ -159,6 +171,7 @@ runbook 使用 `$HOME/jellit-backup/<timestamp>`，`umask 077` + `chmod 700`，�
 - 隐私删除、用户硬删除、`enforceHandoffTombstones`（备份导入）都会在同一事务删除该事项的 `decisions`（含 reason/effect_metrics）与关联 `feedback`（含 comment）；旧 dump 不能复活自由文本。
 - `recordFeedback` 先校验 `decision_id` 父行，不存在返回 404，不再让 SQLite 外键错误变成 500。
 - 删除消费者在清理成功后 `purgeUsageLog` 删除该 `sub_hash` 的 `usage_log` 行，再 `markDeleted`。
+- `deleteItem` 在事务内写 `item_deleted:<item_id>`（只含 `deleted_at`）；`importDump` 收集本地 item 墓碑，导入后删除对应 item 并清 decisions/feedback 自由文本，保留墓碑。`deleteAllData` 清 meta 时一并清除；fresh DO 仍无历史硬删除保护（需 D1 跨 DO 账本，已在 runbook/ARCHITECTURE 标明）。
 - 管理员 restore 使用可序列化 status + name 映射；已删除账号返回 410，不再被 `instanceof DomainError` 误判成 400。
 - API/ARCHITECTURE/bindings/HANDOVER 更新：附件与导出、admin meta/consume/dump/restore/object-restore、`pending_deletions` 临时保留原始 `sub`、0005 迁移、cron/flags gate；新增 `docs/contracts/README.md` 说明 `parked/cancelled` 与 `deferred` 的词表。
 

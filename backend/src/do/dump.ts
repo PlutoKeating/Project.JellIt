@@ -3,7 +3,12 @@
 // 防止旧备份把隐私删除过的标题/正文复活。
 import { TABLES, SCHEMA_VERSION } from './schema';
 import { BadRequestError, type DbStorage, type SqlDb, type SqlValue } from './tx';
-import { enforceHandoffTombstones, listHandoffTombstones } from './behavior';
+import {
+  enforceHandoffTombstones,
+  enforceItemDeletedTombstones,
+  listHandoffTombstones,
+  listItemDeletedTombstones,
+} from './behavior';
 
 export const MAX_DUMP_BYTES = 24 * 1024 * 1024;
 
@@ -57,6 +62,7 @@ export function importDump(storage: DbStorage, dump: UserDump): { tables: number
   return storage.transaction(() => {
     const sql = storage.sql;
     const tombstones = listHandoffTombstones(sql);
+    const itemDeletes = listItemDeletedTombstones(sql);
     for (const table of TABLES) sql.prepare(`DELETE FROM "${table}"`).run();
 
     let rows = 0;
@@ -78,6 +84,7 @@ export function importDump(storage: DbStorage, dump: UserDump): { tables: number
 
     // 空备份/旧备份也必须保留当前删除墓碑。
     enforceHandoffTombstones(sql, tombstones);
+    enforceItemDeletedTombstones(sql, itemDeletes);
 
     const cursor = sql.prepare('SELECT 1 AS present FROM behavior_cursors WHERE id = 1').get();
     if (!cursor) {

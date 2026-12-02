@@ -57,8 +57,8 @@
 |---|---|---|
 | 前端 | Flutter (Dart) 3.47.1 stable | CausallyID OIDC + PKCE；android/ios/web；minSdk 31；iOS target 15.0 |
 | 后端 | **Cloudflare Worker**：TypeScript + Hono | 部署=GitHub Actions `wrangler deploy`（push main 自动）；生产 URL `https://j-nify.williamhvollita.dpdns.org` |
-| **DB 访问** | **Supabase REST (PostgREST) + Postgres RPC** | 2026-08-27 定案：worker 内 postgres.js 直连不可行（Supavisor 私有根 CA 不被 workerd 信任、Hyperdrive 未开通）→ 全部走标准 HTTPS fetch；事务写走 `fn_decide`/`fn_create_nudge`/`fn_ingest_signal` |
-| 认证 | **Supabase Auth（当前项目即生产）** | 完整邮箱体系；邮箱确认开启，确认/重置邮件经 **j_nify@yeah.net** SMTP；Worker JWKS 验签 |
+| **数据面** | **Cloudflare D1 + 每用户 `UserHub` DO + R2** | DO 是事项/行为/行动的唯一写者；D1 只存账号/设备/到期窗口/对象索引/删除账本；R2 存附件与导出；旧 Node `data/` 冻结只读 |
+| 认证 | **CausallyID OIDC + PKCE** | 三产品统一 issuer/sub；Worker 用 jose 验签；不再使用 PlutoKeating / Supabase Auth 作为登录源 |
 | CI/CD | GitHub Actions：`ci.yml` + `deploy-backend.yml` + `deploy-website.yml` + `release-frontend.yml` + `configure-worker-secrets.yml` + `sync-worker-domain.yml` + `smoke-production.yml` | 三端 CI、本地 Supabase 集成、每日生产/Admin/Android 冒烟、自动部署与发布 |
 
 **生产环境定案（2026-08-27 用户纠正）**：用户提供的 Supabase 项目 `ajeratjsxyxtdqtmtvxh` 与邮箱 `j_nify@yeah.net` **即生产环境** —— 不存在「待建生产项目」。
