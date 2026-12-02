@@ -138,6 +138,26 @@ function adminHub(c: Context<AdminEnv>, userId: string): UserData | null {
   return c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId)) as unknown as UserData;
 }
 
+/** DO RPC 会丢失 class 身份；优先读可序列化 status，再按 name 兜底。 */
+function adminDomainStatus(err: unknown): number | null {
+  if (err instanceof DomainError) return err.status;
+  if (err && typeof err === 'object') {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number' && status >= 400 && status <= 599) return status;
+    switch ((err as { name?: unknown }).name) {
+      case 'BadRequestError':
+        return 400;
+      case 'NotFoundError':
+        return 404;
+      case 'ConflictError':
+        return 409;
+      case 'CursorGoneError':
+        return 410;
+    }
+  }
+  return null;
+}
+
 // ---- Task 8 运维：DO 备份恢复与删除消费者（管理员会话保护） ----
 admin.post('/api/accounts/:userId/dump', async (c) => {
   const hub = adminHub(c, c.req.param('userId'));
@@ -152,8 +172,8 @@ admin.post('/api/accounts/:userId/restore', async (c) => {
     const dump = await c.req.json();
     return c.json(await hub.importDump(dump));
   } catch (err) {
-    const status = err instanceof DomainError ? err.status : 400;
-    return c.json({ detail: err instanceof Error ? err.message : 'restore failed' }, status as 400 | 409 | 410 | 503);
+    const status = adminDomainStatus(err) ?? 400;
+    return c.json({ detail: err instanceof Error ? err.message : 'restore failed' }, status as 400 | 404 | 409 | 410 | 503);
   }
 });
 
@@ -187,7 +207,7 @@ admin.post('/api/accounts/:userId/objects/restore', async (c) => {
           : err.code === 'r2_not_bound' || err.code === 'd1_not_bound' || err.code === 'r2_operation_failed' || err.code === 'd1_operation_failed'
             ? 503
             : 400;
-    return c.json({ detail: err.message }, status as 400 | 409 | 410 | 503);
+    return c.json({ detail: err.message }, status as 400 | 404 | 409 | 410 | 503);
   }
 });
 

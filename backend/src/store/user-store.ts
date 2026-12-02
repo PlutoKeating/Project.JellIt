@@ -9,6 +9,7 @@ import {
   handoffRestoreBlocked,
   markHandoffUserEdited,
   privacyDeleteHandoff as deleteHandoffFromSource,
+  purgeItemFreeText,
   readBehaviorEvents,
   readBehaviorSnapshot,
   readHandoffReceipt,
@@ -563,6 +564,7 @@ export class UserStore {
       if (!getItem(sql, input.itemId)) return { deleted: false };
 
       const appended = appendEvent(sql, event);
+      purgeItemFreeText(sql, input.itemId);
       sql.prepare('DELETE FROM items WHERE id = ?').run(input.itemId);
       return { ...appended, deleted: true };
     });
@@ -830,6 +832,11 @@ export class UserStore {
           revision: replay.revision,
           feedbackId: replay.feedback_id,
         };
+      }
+
+      if (input.decisionId) {
+        const parent = sql.prepare('SELECT 1 AS present FROM decisions WHERE id = ?').get(input.decisionId);
+        if (!parent) throw new NotFoundError('decision not found');
       }
 
       const at = nowIso();

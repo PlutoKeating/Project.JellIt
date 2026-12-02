@@ -702,6 +702,37 @@ describe('真实 Task 8 删除消费者与备份恢复', () => {
       await bindings.DB.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').bind(hash).run();
     }
   });
+  it('管理员 restore 对已删除账号返回 410，而不是 400', async () => {
+    const source = uniqueSub('rt-admin-source');
+    const target = uniqueSub('rt-admin-target');
+    await call(await tokenFor(source), '/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '管理员恢复' }),
+    });
+    const sourceStub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(source)) as unknown as {
+      exportDump(): Promise<unknown>;
+    };
+    const dump = await sourceStub.exportDump();
+    const hash = await subHash(target);
+    await bindings.DB.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)')
+      .bind(hash, Date.now())
+      .run();
+    try {
+      const cookie = `jnify_admin=${await createSessionToken('test-secret', 'admin')}`;
+      const res = await app.request(
+        `${ORIGIN}/admin/api/accounts/${encodeURIComponent(target)}/restore`,
+        {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify(dump),
+        },
+        testEnv,
+      );
+      expect(res.status).toBe(410);
+    } finally {
+      await bindings.DB.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').bind(hash).run();
+    }
+  });
 });
 
 describe('真实 makeApp：Host / CORS / 挂载', () => {

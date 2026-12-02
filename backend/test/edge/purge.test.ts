@@ -82,6 +82,9 @@ describe('账号删除消费者', () => {
     await putAttachment(env, SUB, { content: new TextEncoder().encode('DELETE-SENTINEL-attachment') });
     const { subHash } = await import('../../src/lib/causally');
     const hash = await subHash(SUB);
+    sqlite
+      .prepare("INSERT INTO usage_log (sub_hash, event_id, kind, quantity, created_at) VALUES (?, 'usage-g6', 'capture', 1, ?)")
+      .run(hash, Date.now());
     seedPending(sqlite, hash, SUB);
 
     const out = await consumePendingDeletions(env);
@@ -93,6 +96,7 @@ describe('账号删除消费者', () => {
     expect(count(sqlite, 'pending_deletions')).toBe(0);
     expect(count(sqlite, 'account_deletion_barriers')).toBe(0);
     expect(count(sqlite, 'deleted_subs')).toBe(1);
+    expect(count(sqlite, 'usage_log')).toBe(0);
     const account = sqlite.prepare('SELECT status FROM accounts WHERE sub_hash = ?').get(hash) as { status: string };
     expect(account.status).toBe('deleted');
     const receipt = sqlite

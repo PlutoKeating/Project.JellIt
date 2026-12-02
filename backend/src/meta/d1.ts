@@ -608,3 +608,10 @@ export async function failPendingDeletion(db: MetaDb, subHash: string, error: st
     .bind(error.slice(0, 500), subHash)
     .run();
 }
+
+/** 账号清理时删除该 sub_hash 的用量行；usage_log 不含正文，但不应在账号删除后保留。 */
+export async function purgeUsageLog(db: MetaDb, sub: string): Promise<number> {
+  const hash = await hashedSub(sub);
+  const result = await db.prepare('DELETE FROM usage_log WHERE sub_hash = ?').bind(hash).run();
+  return Number(result.meta.changes);
+}

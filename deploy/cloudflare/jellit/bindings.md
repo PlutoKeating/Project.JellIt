@@ -18,6 +18,10 @@
 - 迁移：
   - `0000_account_deletion.sql`：`deleted_subs`、`pending_deletions`
   - `0001_meta.sql`：账号、设备、到期待处理、对象索引、用量日志、管理配置
+  - `0002_usage_log_scoped_event.sql`：`usage_log` 按账号/事件去重
+  - `0003_account_deletion_barriers.sql`：删除屏障
+  - `0004_account_deletion_barrier_tokens.sql`：并发删除 token
+  - `0005_deletion_receipts.sql`：删除 capability 回执（`state=scheduled/complete`）
 
 生产应用迁移：`cd backend && npx wrangler d1 migrations apply jellit`（需要维护者授权）。
 
@@ -43,4 +47,4 @@
 ## 相关 vars
 
 - `ALLOWED_HOSTS`：`jellit.plutokeating.beer,jnify.plutokeating.beer`（切流前 jnify 为线上主机；切流后只留 jellit）
-- `DELETION_CONSUMER_READY`：`0`（Task 8 消费者就绪后改 `1`）
+- `DELETION_CONSUMER_READY`：`0`（只控制 RISC 回调是否回 202；cron 消费者独立运行，验证后再改 `1`）

@@ -44,33 +44,49 @@ Test Files  1 failed (1)
 - 大 DO dump 无上限保护。
 - 废弃 DO `deletion_receipts` 会让 `dumpIsEmpty` 误判。
 
+### 集成复审 RED（本轮）
+
+新增测试后、实现前（对 `c01ea4c` 源码运行）：
+
+```text
+$ npx vitest run test/edge/purge.test.ts test/edge/backup-restore.test.ts test/behavior-api.test.ts
+Test Files  3 failed (3)
+     Tests  4 failed | 36 passed (40)
+
+$ npm run test:workers
+Test Files  1 failed (1)
+     Tests  1 failed | 19 passed (20)
+```
+
+失败覆盖：隐私删除/硬删除后 `decisions.reason`、`feedback.comment` 残留且旧 dump 会复活；不存在 `decision_id` 的反馈返回 500；账号清理后 `usage_log` 残留；管理员 restore 对已删除账号返回 400 而不是 410。
+
 ## GREEN
 
 ```text
 $ npm run test:workers
 Test Files  1 passed (1)
-     Tests  19 passed (19)
+     Tests  20 passed (20)
 
 $ npx vitest run test/edge/*.test.ts test/behavior-api.test.ts test/account-delete.test.ts
 Test Files  6 passed (6)
-     Tests  59 passed (59)
+     Tests  62 passed (62)
 
 $ npm test
 Test Files  35 passed (35)
-     Tests  301 passed (301)
+     Tests  304 passed (304)
 
 $ npm run typecheck
 > tsc --noEmit
 (无错误)
 
 $ bash scripts/verify-replatform.sh
-[1/7] edge suites ... 14 passed
-[2/7] real workerd ... 19 passed
+[1/7] edge suites ... 16 passed
+[2/7] real workerd ... 20 passed
 [3/7] local D1 SQL export/import cycle
 D1 export/import OK: 12 tables
 [3b/7] D1 non-empty restore keeps tombstones
 D1 non-empty restore tombstones OK
-[4/7] backend full suite ... 301 passed
+[4/7] backend full suite ... 304 passed
 [5/7] typecheck ... clean
 [6/7] data suite ... pass
 [7/7] frontend analyze + test ... pass
@@ -138,10 +154,20 @@ runbook 使用 `$HOME/jellit-backup/<timestamp>`，`umask 077` + `chmod 700`，�
 - 管理 dump/restore/object restore 均有 401 + 200 测试。
 - runbook 临时目录清理与嵌套目录创建写明。
 
+### 集成复审修复（G6 等）
+
+- 隐私删除、用户硬删除、`enforceHandoffTombstones`（备份导入）都会在同一事务删除该事项的 `decisions`（含 reason/effect_metrics）与关联 `feedback`（含 comment）；旧 dump 不能复活自由文本。
+- `recordFeedback` 先校验 `decision_id` 父行，不存在返回 404，不再让 SQLite 外键错误变成 500。
+- 删除消费者在清理成功后 `purgeUsageLog` 删除该 `sub_hash` 的 `usage_log` 行，再 `markDeleted`。
+- 管理员 restore 使用可序列化 status + name 映射；已删除账号返回 410，不再被 `instanceof DomainError` 误判成 400。
+- API/ARCHITECTURE/bindings/HANDOVER 更新：附件与导出、admin meta/consume/dump/restore/object-restore、`pending_deletions` 临时保留原始 `sub`、0005 迁移、cron/flags gate；新增 `docs/contracts/README.md` 说明 `parked/cancelled` 与 `deferred` 的词表。
+
 ## 风险与未覆盖
+
 
 - 生产 cron 实际触发、CausallyID 平台注册与 D1 迁移仍属于人工部署前置；本地 workerd 不等于生产演练。
 - 管理员 dump/restore/object restore 会接触完整用户数据；必须使用管理员会话并落在受控存储。
 - 24 MiB 上限下的大账号需要按表/分批导出；当前没有自动分页 dump。
 - R2 恢复仍是逐对象管理接口调用，没有批量恢复 API。
 - D1 恢复推荐新库切换绑定；旧库 merge 路径需要人工确认 `INSERT OR REPLACE` 合并脚本，自动化仅覆盖 tombstone 保留。
+- **远程 D1 状态**：2026-12-03 核对生产 D1 为空、尚无已应用迁移（`0000–0005` 未应用）；本任务没有改动远程数据库，部署前仍需维护者先 apply。

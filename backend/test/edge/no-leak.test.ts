@@ -14,7 +14,9 @@ const ITEM = 'ITEM-TEXT-SENTINEL-8f1c';
 const ATTACHMENT = 'ATTACHMENT-BODY-SENTINEL-8f1c';
 const PROFILE = 'PROFILE-SENTINEL-8f1c';
 const HANDOFF = 'HANDOFF-TITLE-SENTINEL-8f1c';
-const SENTINELS = [ITEM, ATTACHMENT, PROFILE, HANDOFF];
+const REASON = 'DECISION-REASON-SENTINEL-8f1c';
+const COMMENT = 'FEEDBACK-COMMENT-SENTINEL-8f1c';
+const SENTINELS = [ITEM, ATTACHMENT, PROFILE, HANDOFF, REASON, COMMENT];
 
 let closers: (() => void)[] = [];
 afterEach(() => {
@@ -44,6 +46,17 @@ describe('无泄漏验收', () => {
     const hub = binding.hubFor(SUB);
 
     const captured = await hub.capture({ rawText: ITEM, title: ITEM });
+    const decision = await hub.decide({
+      eventId: 'evt-no-leak-decision',
+      itemId: captured.item!.id,
+      decision: 'later',
+      reason: REASON,
+    });
+    await hub.recordFeedback({
+      eventId: 'evt-no-leak-feedback',
+      decisionId: decision.decisionId,
+      comment: COMMENT,
+    });
     await hub.writeProfile({ nickname: PROFILE, timezone: 'Asia/Shanghai' });
     await hub.handoff({
       idempotencyKey: 'evt-no-leak-handoff',
@@ -93,6 +106,8 @@ describe('无泄漏验收', () => {
     expect(JSON.stringify(await hub.exportDump())).not.toContain(ITEM);
     expect(JSON.stringify(await hub.exportDump())).not.toContain(PROFILE);
     expect(JSON.stringify(await hub.exportDump())).not.toContain(HANDOFF);
+    expect(JSON.stringify(await hub.exportDump())).not.toContain(REASON);
+    expect(JSON.stringify(await hub.exportDump())).not.toContain(COMMENT);
     expect(count(sqlite, 'object_index')).toBe(0);
     expect(bucket.objects.size).toBe(0);
 

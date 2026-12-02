@@ -55,7 +55,7 @@
 
 | 层 | 技术 | 备注 |
 |---|---|---|
-| 前端 | Flutter (Dart) 3.47.1 stable | supabase_flutter 2.17.2（Auth）；android/ios/web；minSdk 31；iOS target 15.0 |
+| 前端 | Flutter (Dart) 3.47.1 stable | CausallyID OIDC + PKCE；android/ios/web；minSdk 31；iOS target 15.0 |
 | 后端 | **Cloudflare Worker**：TypeScript + Hono | 部署=GitHub Actions `wrangler deploy`（push main 自动）；生产 URL `https://j-nify.williamhvollita.dpdns.org` |
 | **DB 访问** | **Supabase REST (PostgREST) + Postgres RPC** | 2026-08-27 定案：worker 内 postgres.js 直连不可行（Supavisor 私有根 CA 不被 workerd 信任、Hyperdrive 未开通）→ 全部走标准 HTTPS fetch；事务写走 `fn_decide`/`fn_create_nudge`/`fn_ingest_signal` |
 | 认证 | **Supabase Auth（当前项目即生产）** | 完整邮箱体系；邮箱确认开启，确认/重置邮件经 **j_nify@yeah.net** SMTP；Worker JWKS 验签 |
@@ -84,12 +84,11 @@
 ## 3. 后端（架构与实现要点）
 
 - **目录**：`backend/src/{config,app,index}.ts` + `lib/{auth,audit,privacy,rate-limit,admin-auth,config-store,llm,alerts}.ts` + `services/{capture,context,decision-feedback,window-engine,escalation,brain,orchestrator,rhythm,agent,agent-docs,memory}.ts` + `routes/{health,items,now,signals,guardrails,me,llm,jennifer,rhythm,metrics,geo,admin}.ts` + `db/index.ts`（REST 层 `restGet/restInsert/restUpdate/restDelete/restRpc` + `robustGuardrails/robustPrivacyScope/latestContext`）。
-- **运行时 secrets**：`SUPABASE_URL` + `SUPABASE_SERVICE_KEY`（仅 CF Worker secrets + 本机 `.dev.vars`）；「前端/仓库永不出现 service key」。
-- **postgres.js 仅剩**：`scripts/apply-migrations.ts`（迁移）与 `test/integration.test.ts`（真库断言）—— Node 侧 devDep，绝不在 Worker 运行时。
-- **PostgREST 经验（避免重踩）**：操作符在值侧（`key=in.(a,b)`/`key=gt.v`）；带 uuid 的普通值必须显式 `eq.`（隐式 eq 报 PGRST100）；upsert 用 **`on_conflict` 查询参数** + `Prefer: resolution=merge-duplicates`（不能写成 header）；jsonb 列写数值须 `to_jsonb`（RPC 内）。
+- **运行时身份**：CausallyID 统一 issuer/sub（vars `CAUSALLY_ISSUER`、`CAUSALLY_CLIENT_IDS`）；数据面是 Worker + 每用户 `USER_HUB` DO + D1 `jellit` + R2 `jellit-objects`。旧 `SUPABASE_*` 不再属于当前运行路径。
+- **迁移**：`backend/migrations/0000–0005` 用 `wrangler d1 migrations apply jellit`；旧 Node `data/` 只读冻结，不再接收新写入。
 - **频控红线（v0.2.0 Q1 定案）**：无硬编码提醒次数上限；仅保留安静时段（按用户时区）+ 窗口级去重；频率/冷却由 Jennifer agent 经 `rhythm_policies` 管理；`redline.test.ts` 以源码断言钉住。
 - **Jennifer agent（v0.3.0）**：官方文档集 `agent_docs`（identity/workflow/tools + 任意 skill/custom md，admin 编辑保存即热重载）→ system prompt 按序装配；结构化记忆 `agent_memories`（preference/fact/event/lesson + 用户记忆文档新会话注入）；工具集 15 个（items CRUD/rhythm/guardrails/feedback/steps/memory/draft LLM 化，items_delete 需 confirm）；MCP 风格 `context` 原文进 prompt（不落库）；history role 白名单；SSE 流式；`agent_action_logs` + `/v1/jennifer/undo`（24h 逆操作）；`GET /v1/rhythm` 供本地引擎消费；`agent_call_logs` 供成本/降级看板。
-- **测试**：单元 **80 passed / 5 skipped**；CI 另启动一次性本地 Supabase 执行 **5/5** Auth/PostgREST/RPC 集成测试，不使用生产 service key。新增用例钉住 `on_conflict` 查询参数语义。
+- **测试**：`backend/npm test`、`npm run test:workers`、`npm run typecheck`；`scripts/verify-replatform.sh` 覆盖空白环境、删除消费者、备份恢复、无泄漏与 data/frontend 套件。
 
 ---
 
@@ -102,7 +101,7 @@
 - 测试：**16/16** 单元/widget（含 SSE、SQLite 会话恢复、流式 UI、卡片撤销、节奏解析）+ `flutter analyze` 0 issues；另有 Android 模拟器启动集成测试。
 - **依赖维护（2026-08-30）**：Flutter 直接依赖升级到稳定工具链可用版本，停用的 `flutter_markdown` 已替换为 `flutter_markdown_plus`；后端锁文件更新至约束内最新版；官网升级 ESLint 10 / react-hooks 7 / jest-dom 7。官网 TypeScript 保持 5.9（`typescript-eslint` 当前 peer 上限 `<6.1`），不是遗漏升级。
 - **Android 编译基线**：App 跟随 Flutter 稳定版默认 `compileSdk`，`minSdk=31`，生产冒烟在启用 KVM 的 API 31 模拟器验证安装启动；`permission_handler` 暂留最新 12.x，因为 13.x 要求的 API 37 尚未进入稳定 Android SDK 渠道。
-- **构建**：release 必须带 `--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...`（CI secrets 已配；本机构建示例见 §7）。**勿在构建中途 kill Gradle 守护进程**（会致 assembleRelease 失败；`/tmp FileAlreadyExistsException` 为良性告警）。
+- **构建**：客户端只配置 CausallyID issuer/client id 与 Worker base URL；不持有 D1/R2/DO 凭据。**勿在构建中途 kill Gradle 守护进程**（会致 assembleRelease 失败；`/tmp FileAlreadyExistsException` 为良性告警）。
 
 ---
 
@@ -113,23 +112,24 @@
 | `ci.yml` | push/PR | backend 单测+typecheck；一次性本地 Supabase 5 项集成；frontend analyze+16 tests；website test+lint+build |
 | `deploy-backend.yml` | push main（backend/**）+ workflow_dispatch | wrangler deploy（node 24；secrets: CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID） |
 | `deploy-website.yml` | push main（website/**）+ workflow_dispatch | Cloudflare Pages 部署官网 |
-| `release-frontend.yml` | tag `v*` | 校验 tag=pubspec 版本 → Android APK+AAB（ubuntu）+ iOS xcarchive（macos）→ GitHub Release（secrets: SUPABASE_URL/SUPABASE_ANON_KEY/OPENWEATHER_API_KEY dart-define） |
+| `release-frontend.yml` | tag `v*` | 校验 tag=pubspec 版本 → Android APK+AAB（ubuntu）+ iOS xcarchive（macos）→ GitHub Release（secrets: OPENWEATHER_API_KEY 等构建注入） |
 | `configure-worker-secrets.yml` | 手动（confirm=YES 门控） | 把 GH Secrets 中 SMTP/SESSION_SECRET/ADMIN/GH_PAT/TIANDITU_KEY 同步为 CF Worker secrets + 验证 |
 | `sync-worker-domain.yml` | 手动 | Worker 自定义域名同步（j-nify.williamhvollita.dpdns.org） |
 | `smoke-production.yml` | 每日+手动 | 官网/健康检查/只读 Admin API + Android 模拟器安装启动冒烟 |
 
 生产冒烟的定时值为 `17 1 * * *`（UTC 01:17 / 北京时间 09:17）。Admin 作业显式设置 `SMOKE_REQUIRE_ADMIN=1`，因此 GH 端凭据缺失或与 Worker 不一致会直接使作业失败，不会静默跳过。Android 作业先授予 `/dev/kvm` 访问，再用 API 31 x86_64 模拟器运行 `integration_test/app_smoke_test.dart`。
 
-**GH Secrets（已设）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`、`SMTP_AUTH_PROD`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SUPABASE_ANON_KEY`、`SUPABASE_URL`、`OPENWEATHER_API_KEY`、`SESSION_SECRET`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`。
-**CF Worker secrets**：`SUPABASE_URL`、`SUPABASE_SERVICE_KEY`、SMTP 四项、`SESSION_SECRET`、`ADMIN_USERNAME/ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`（DEBUG 已删）。**App Link 校验指纹**（`assetlinks.json` 的 SHA-256）是**公开值非密钥**，直接入仓库 `website/public/.well-known/assetlinks.json`。
+**GH Secrets（已设）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`、`SMTP_AUTH_PROD`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`OPENWEATHER_API_KEY`、`SESSION_SECRET`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`、`LLM_API_KEY`；CausallyID issuer/client id 是 vars，不是 secret。
+**CF Worker secrets**：SMTP 四项、`SESSION_SECRET`、`ADMIN_USERNAME/ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`、`LLM_API_KEY`；“仅回填旧配置”的 `JNIFY_DATA_URL/JNIFY_DATA_KEY` 在退役后删除。**App Link 校验指纹**（`assetlinks.json` 的 SHA-256）是**公开值非密钥**，直接入仓库 `website/public/.well-known/assetlinks.json`。
 - 推送提示：本机 remote 为 SSH（github-personal）可用；Clash 开启时 SSH 不通则临时用 HTTPS：`TOKEN=$(gh auth token); git push "https://x-access-token:${TOKEN}@github.com/PlutoKeating/Project.J-nify.git" <ref>`（不改配置）。
 
 ---
 
 ## 6. 密钥与运维
 
-- 台账：`docs/devops/SECRETS_REGISTRY.md`（SMTP 四项、Supabase URL/SERVICE_KEY、CF token、OPENWEATHER_API_KEY、TIANDITU_KEY、SESSION_SECRET、ADMIN、GH_PAT、连接串等的位置与轮换方式；真值不进仓库）。
-- 迁移 golden rule：改表/函数一律 `backend/supabase/migrations/<ts>_<name>.sql` + `npm run db:migrate`（DIRECT_DATABASE_URL=pooler 串），禁 Dashboard 直改。
+- 台账：`docs/devops/SECRETS_REGISTRY.md`（SMTP 四项、CF token、OPENWEATHER_API_KEY、TIANDITU_KEY、SESSION_SECRET、ADMIN、GH_PAT、LLM_API_KEY、CausallyID vars 等的位置；真值不进仓库）。
+- 迁移 golden rule：D1 迁移只增不改，放在 `backend/migrations/0000–0005`，用 `npx wrangler d1 migrations apply jellit`（生产需维护者授权）；不要直接改生产表。
+- **删除消费者 gate**：`DELETION_CONSUMER_READY=0` 只让 RISC 新事件回 503；cron 消费者仍会处理已持久化的 `pending_deletions`。先 apply 0005、部署 flag 0、观察自动消费，再翻到 `1`。
 - 临时文件约定：探针等放 `backend/.scratch/`（已 gitignore），收尾整体清一次；**工作途中不执行 rm**。
 - 邮件模板：默认 Supabase 文案在用；自设计模板（docs/devops/smtp.md 内 HTML）可后续贴入 Auth → Email Templates。
 - **Jennifer 运维要点（v0.3.0）**：① agent 人设/流程/工具规范 = `agent_docs` 三件套，admin `/admin` → Jennifer 文档集 在线编辑，**保存即热重载**，无需重新部署；② 用户记忆在 `agent_memories`（新会话注入 system prompt），admin 可查看/删除；③ 撤销入口仅在活跃会话内（前端卡片），服务端 `agent_action_logs` 保留 24h；④ `agent_call_logs` 仍记录调用，但旧成本/降级看板已为退役 jnify-data 做准备而移除；告警自动评估按 R6 暂缓（后续接 CF cron 即可复用）；⑤ LLM provider 配置在 D1 `admin_config.llm`（admin 热加载）；旧 jnify-data `system_config` 在旧服务退役前用 `/admin/api/config/backfill` 一次性导入，API key 明文存库（已知风险）。
@@ -177,29 +177,29 @@ npx wrangler deploy
 
 ```bash
 # 后端（backend/）
-npm test && npm run typecheck          # 80 unit（生产凭据缺失时 5 项集成套件跳过）
-npx supabase start                     # 自动应用 migrations；CI 使用同一方案
-# 将 `supabase status -o env` 的 API_URL/ANON_KEY/SERVICE_ROLE_KEY/DB_URL 映射后：
-npm run test:integration               # 5/5，不接触生产库
-npm run smoke:production               # 生产公开端点；Admin 凭据可选
-DIRECT_DATABASE_URL=<pooler串> npm run db:migrate
+npm test && npm run typecheck
+npm run test:workers                    # 真实 Miniflare/workerd：DO/D1/R2
+npx wrangler d1 migrations apply jellit --local
+npx wrangler dev                        # 本地 Worker
+npx wrangler deploy                     # 生产需维护者授权
 
-# 前端（frontend/；flutter 在 ~/.local/bin）
-flutter analyze && flutter test        # 16/16
-flutter test integration_test/app_smoke_test.dart -d <android-device> --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
-flutter build apk --release \
-  --dart-define=SUPABASE_URL=https://ajeratjsxyxtdqtmtvxh.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=<GH secret 值或本地变量> \
-  --dart-define=OPENWEATHER_API_KEY=<GH secret 值或本地变量>
+# 边缘验收（仓库根）
+bash scripts/verify-replatform.sh       # edge + workerd + D1 export/restore + data + frontend
+
+# 旧 Node 数据服务（data/，只读冻结）
+cd data && npm test && npm run typecheck
+
+# 前端（frontend/）
+flutter pub get
+flutter analyze && flutter test
+flutter build apk --release
 
 # 官网（website/）
-npm test && npm run lint && npm run build  # 21 tests + lint + build
+npm test && npm run lint && npm run build
 
 # 发布（用户/CI）
 git tag v<pubspec 版本> && git push origin v<tag>   # 触发 Release 工作流
 ```
-
----
 
 ## 8. 剩余工作（v0.3.0 之后）
 
@@ -229,7 +229,7 @@ git tag v<pubspec 版本> && git push origin v<tag>   # 触发 Release 工作流
 - **release 作业只依赖 android**（iOS 独立、不阻塞发布）。
 - **改工作流后发布须重切 tag**（tag 内嵌工作流快照）：`git tag -d` + 删远端 + 重打。
 - **构建期间勿 kill Gradle 守护进程**（曾直接导致 assembleRelease 失败）；`/tmp FileAlreadyExistsException` 良性；首次 release 构建慢（R8）。
-- 发布前确认 GH Secrets `SUPABASE_URL/SUPABASE_ANON_KEY` 已设（release 包否则会指向 localhost、无法登录）。
+- 发布前确认 CausallyID issuer/client id 与 Worker base URL 已按环境配置（release 包不能指向 localhost）。
 - v0.1.0 正式发布：GitHub Releases「J-nify v0.1.0」（Latest），资产 `app-release.apk`（52.9MB）+ `app-release.aab`（51.5MB）。
 - **v0.1.1 热修复（启动黑屏）**：v0.1.0 APK 安装后完全黑屏。根因=`AppConfig.load()` 中 `dotenv.load('.env')` 默认 `isOptional:false`，release 包无 `.env` 资产 → 抛 `FileNotFoundError` → `runApp` 未执行。修复=改 `isOptional:true` 回退编译期默认值；回归测试 `frontend/test/app_config_test.dart`；本机验证 8/8 测试通过、release APK 构建成功（dart-define 注入正确、无 localhost）。
 - **v0.1.2 修复（注册 DNS 失败 + 升级签名）**：

@@ -30,6 +30,10 @@ function freshStore() {
   return { db: opened.db, storage: opened.storage, store: new UserStore(opened.storage) };
 }
 
+function countTable(db: ReturnType<typeof openNodeStorage>['db'], table: string): number {
+  return Number((db.prepare(`SELECT count(*) AS c FROM ${table}`).get() as { c: number }).c);
+}
+
 describe('DO 备份恢复', () => {
   it('导出/导入保留事项、profile、handoff 绑定、revision 与 cursor', () => {
     const a = freshStore();
@@ -320,5 +324,69 @@ describe('D1 非空恢复', () => {
       (target.sqlite.prepare('SELECT state FROM deletion_receipts WHERE sub_hash = ?').get(hash) as { state: string })
         .state,
     ).toBe('complete');
+  });
+});
+
+describe('删除事项自由文本', () => {
+  it('隐私删除销毁 decision.reason / feedback.comment；旧 dump 导入也不复活', () => {
+    const a = freshStore();
+    const created = a.store.handoff({
+      idempotencyKey: 'evt-free-capture',
+      sourceProduct: 'sayit',
+      sourceItemId: 'record-free',
+      sourceRevision: 1,
+      derived: { title: '自由文本事项', dueAt: null, category: 'life' },
+    });
+    const decision = a.store.decide({
+      eventId: 'evt-free-decision',
+      itemId: created.item_id,
+      decision: 'later',
+      reason: 'REASON-SENTINEL-g6',
+    });
+    a.store.recordFeedback({
+      eventId: 'evt-free-feedback',
+      decisionId: decision.decisionId,
+      comment: 'COMMENT-SENTINEL-g6',
+    });
+    const oldDump = a.store.exportDump();
+
+    a.store.privacyDeleteHandoff({
+      idempotencyKey: 'evt-free-delete',
+      sourceProduct: 'sayit',
+      sourceItemId: 'record-free',
+      sourceRevision: 1,
+    });
+    expect(countTable(a.db, 'decisions')).toBe(0);
+    expect(countTable(a.db, 'feedback')).toBe(0);
+    expect(JSON.stringify(a.store.exportDump())).not.toContain('REASON-SENTINEL-g6');
+    expect(JSON.stringify(a.store.exportDump())).not.toContain('COMMENT-SENTINEL-g6');
+
+    a.store.importDump(oldDump);
+    expect(countTable(a.db, 'decisions')).toBe(0);
+    expect(countTable(a.db, 'feedback')).toBe(0);
+    expect(JSON.stringify(a.store.exportDump())).not.toContain('REASON-SENTINEL-g6');
+    expect(JSON.stringify(a.store.exportDump())).not.toContain('COMMENT-SENTINEL-g6');
+  });
+
+  it('用户硬删除同样销毁 decision.reason / feedback.comment', () => {
+    const a = freshStore();
+    const captured = a.store.capture({ eventId: 'evt-hard-capture', rawText: '硬删除' });
+    const decision = a.store.decide({
+      eventId: 'evt-hard-decision',
+      itemId: captured.item!.id,
+      decision: 'later',
+      reason: 'HARD-REASON-SENTINEL-g6',
+    });
+    a.store.recordFeedback({
+      eventId: 'evt-hard-feedback',
+      decisionId: decision.decisionId,
+      comment: 'HARD-COMMENT-SENTINEL-g6',
+    });
+    a.store.deleteItem({ eventId: 'evt-hard-delete', itemId: captured.item!.id });
+    expect(countTable(a.db, 'decisions')).toBe(0);
+    expect(countTable(a.db, 'feedback')).toBe(0);
+    const dump = JSON.stringify(a.store.exportDump());
+    expect(dump).not.toContain('HARD-REASON-SENTINEL-g6');
+    expect(dump).not.toContain('HARD-COMMENT-SENTINEL-g6');
   });
 });

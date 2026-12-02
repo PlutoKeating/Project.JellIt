@@ -917,7 +917,8 @@ export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInp
     };
     appendEvent(sql, event);
 
-    // 正文与来源绑定一并销毁；墓碑只保留稳定来源 ID、修订与时间。
+    // 正文、决定/反馈自由文本与来源绑定一并销毁；墓碑只保留稳定来源 ID、修订与时间。
+    purgeItemFreeText(sql, record.item_id);
     sql.prepare('DELETE FROM items WHERE id = ?').run(record.item_id);
     sql.prepare('DELETE FROM source_links WHERE item_id = ?').run(record.item_id);
     sql.prepare('DELETE FROM meta WHERE key = ?').run(itemKey(record.item_id));
@@ -936,6 +937,14 @@ export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInp
   });
 }
 
+/** 删除事项时一并销毁挂在它下面的自由文本：决定理由与反馈评论（以及 effect_metrics JSON）。 */
+export function purgeItemFreeText(sql: SqlDb, itemId: string): void {
+  sql
+    .prepare('DELETE FROM feedback WHERE decision_id IN (SELECT id FROM decisions WHERE item_id = ?)')
+    .run(itemId);
+  sql.prepare('DELETE FROM decisions WHERE item_id = ?').run(itemId);
+}
+
 /** 读取当前 DO 中所有 handoff 墓碑；备份恢复时用来阻止旧快照复活已删除正文。 */
 export function listHandoffTombstones(sql: SqlDb): HandoffTombstone[] {
   const rows = sql
@@ -949,6 +958,7 @@ export function listHandoffTombstones(sql: SqlDb): HandoffTombstone[] {
 /** 把当前墓碑重新压回导入后的 DO：删掉同一 item 的正文/来源链接，只保留墓碑键。 */
 export function enforceHandoffTombstones(sql: SqlDb, tombstones: HandoffTombstone[]): void {
   for (const tombstone of tombstones) {
+    purgeItemFreeText(sql, tombstone.item_id);
     sql.prepare('DELETE FROM items WHERE id = ?').run(tombstone.item_id);
     sql.prepare('DELETE FROM source_links WHERE item_id = ?').run(tombstone.item_id);
     sql.prepare('DELETE FROM meta WHERE key = ?').run(itemKey(tombstone.item_id));

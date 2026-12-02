@@ -401,6 +401,16 @@ describe('Task 7 行为流与行动合同', () => {
       const event = db.prepare('SELECT payload, result_json FROM behavior_events WHERE event_id = ?').get('evt-feedback-1');
       expect(JSON.stringify(event)).not.toContain(comment);
     });
+
+    it('不存在的 decision_id 返回 404，而不是外键错误 500', async () => {
+      const res = await call('/v1/feedback', feedbackWriteToken, {
+        method: 'POST',
+        body: JSON.stringify({ event_id: 'evt-feedback-missing-parent', decision_id: 'missing-decision', rating: 4 }),
+      });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ detail: 'decision not found' });
+      expect(count(db, 'feedback')).toBe(0);
+    });
   });
 
   describe('删除回执 capability', () => {

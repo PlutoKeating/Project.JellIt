@@ -2,7 +2,7 @@
 
 JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。当前线上 Base URL：**`https://jnify.plutokeating.beer`**；切流目标是 `https://jellit.plutokeating.beer`，DNS/Worker Route 就绪后切换（见 `docs/devops/cutover.md`）。与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`。
 
-业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。事项接口读（`GET`）要求 scope `jellit.items.read`，改动要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。行为流读接口（`GET /v1/behavior/*`）要求 `jellit.behavior.read`；投递写 `jellit.behavior.write`，反馈写 `jellit.feedback.write`，读消费者不能伪造两者。行动合同（`/v1/handoffs*`）`GET` 要求 `jellit.handoff.read`，`POST` 要求 `jellit.handoff.write`。三组 scope 互不继承，行为/行动接口不要求也不接受 `items.*` 代替。**例外**：`GET /v1/behavior/deletion/{sub_hash}` 是公开的删除 capability，不需要访问令牌，见下表。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。事项接口读（`GET`）要求 scope `jellit.items.read`，改动要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。行为流读接口（`GET /v1/behavior/*`）要求 `jellit.behavior.read`；投递写 `jellit.behavior.write`，反馈写 `jellit.feedback.write`，读消费者不能伪造两者。行动合同（`/v1/handoffs*`）`GET` 要求 `jellit.handoff.read`，`POST` 要求 `jellit.handoff.write`。三组 scope 互不继承，行为/行动接口不要求也不接受 `items.*` 代替。**例外**：`GET /v1/behavior/deletion/{sub_hash}` 是公开的删除 capability，不需要访问令牌，见下表。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。D1 通常只存 `sub_hash`；`pending_deletions` 为定位 `idFromName(sub)` 暂时保留原始 `sub`，消费者完成后删除整行。
 
 行为流与行动合同的公开字段冻结在 `docs/contracts/jellit.behavior.v1.json` 与 `docs/contracts/jellit.action.v1.json`；生产者与消费者用同一份夹具测试。行为事件默认不含标题、正文、聊天文本、评论或 Jennifer 私有记忆，`item.updated` 只带字段名与安全状态，墓碑只含 ID/类型/时间。删除 capability 回执存 D1 `deletion_receipts`，在账号/数据清理前写入，`deleted_subs` 与 DO/R2 清除后仍保留；`sub_hash` 本身就是凭证，接口不需要也不会接受已失效的访问令牌。
 
@@ -14,6 +14,9 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/now` | 返回当前唯一 best window（含 reason/fit/options）或空态 |
 | POST | `/v1/items/{id}/decision` | `now / later / drop / rescue`（响应含中文 message） |
 | GET | `/v1/items?status=` | 全部事项列表（可选按状态过滤） |
+| POST | `/v1/attachments` | 上传附件（原始字节，`content-type` 落 R2 metadata；≤10 MiB）。对象键 `u/<sha256(sub)>/attachments/<contentId>`，返回 `{ id, key, ... }`；删除屏障期间 409 |
+| GET | `/v1/attachments/{id}` | 读取本账号附件；跨 sub / 已删除 404。响应为原始字节，不内联进 JSON |
+| POST | `/v1/me/export` | 账号导出：返回 manifest、DO 转储引用与 R2 存活对象清单；不内联正文或 HTML |
 | GET | `/v1/behavior/snapshot` | 行为流对账快照：只返回当前事项的 `item_id/status/revision/updated_at/due_at/muted/source`，不含标题/正文；`generation` 为快照时的 `head_cursor`，读取无副作用。scope `jellit.behavior.read` |
 | GET | `/v1/behavior/events?after=&limit=` | append-only 行为事件，按 `cursor` 升序。缺 `after` 或非法 → 400；`after` 超过 `head_cursor` → 409；早于 `oldest_cursor` 保留窗口 → 410（先做 `after=0` 全量对账）。`limit` 默认 100、上限 500。返回 `{ schema_version, after, limit, head_cursor, oldest_cursor, next_after, has_more, events }`；读取不推进服务端游标，消费方本地持久化后才用自己的 `after` 再拉。墓碑事件只含 `event_id/cursor/aggregate_*/kind/revision/occurred_at/recorded_at/schema_version/tombstone`。scope `jellit.behavior.read` |
 | POST | `/v1/behavior/delivery` | 权威投递回执：`{ event_id, nudge_id, status: delivered/failed/opened, channel?, receipt_id?, occurred_at? }`。`event_id` 必填，重放返回同一 cursor/revision，不增加证据；返回含 `authority: "delivery_receipt"` 与 `completion: false`，**不代表完成**，不写决定、不把事项标为 done。scope `jellit.behavior.write`（只读消费者不能投递） |
@@ -22,7 +25,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | POST | `/v1/handoffs` | SayIt 托付：`{ schema_version: "jellit.action.v1", idempotency_key, source_product, source_item_id, source_revision, derived: { title, due_at?, category? } }`。首次接受为 `parked`；同一幂等键重试返回同一事项与回执，不建重复事项；来源新修订更新未被用户改过的 `title/due_at/category`，`done/abandoned/muted` 不复活。来源只提供稳定 `(source_product, source_item_id)`，不接收 issuer 映射。scope `jellit.handoff.write` |
 | GET | `/v1/handoffs/{source_product}/{source_item_id}` | 回执投影：`{ schema_version, source_product, source_item_id, source_revision, item_id, state, revision, updated_at, tombstone }`，不含标题；事项删除后仍按稳定来源 ID 返回 `state: "deleted", tombstone: true`。scope `jellit.handoff.read` |
 | POST | `/v1/handoffs/cancel` | 来源取消：`{ schema_version?, idempotency_key, source_product, source_item_id, source_revision? }`。停止未来窗口与已计划提醒；同一幂等键重放不重复写事件。终态不再改写 → 409，来源不存在 → 404。scope `jellit.handoff.write` |
-| POST | `/v1/handoffs/delete` | 来源隐私删除：同 cancel 请求体。清除派生事项正文（`items` 行）与 live 来源绑定，保留只含稳定来源 ID/时间的回执墓碑；重复同键不重复写事件。账号级清理仍由 Task 8 删除消费者负责。scope `jellit.handoff.write` |
+| POST | `/v1/handoffs/delete` | 来源隐私删除：同 cancel 请求体。清除派生事项正文（`items` 行）、决定理由/反馈评论与 live 来源绑定，保留只含稳定来源 ID/时间的回执墓碑；重复同键不重复写事件。账号级清理仍由 Task 8 删除消费者负责。scope `jellit.handoff.write` |
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |
@@ -55,6 +58,11 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | POST | `/admin/api/alerts/test` | 测试告警（GitHub Issues + SMTP 双通道） |
 | GET/POST/PUT/DELETE | `/admin/api/docs` | Jennifer 官方文档集 CRUD（identity/workflow/tools + 自定义/skill；保存即热重载） |
 | PUT | `/admin/api/docs/reorder` | 文档排序 `{ ids }` |
+| GET | `/admin/api/meta` | D1 账号/设备/到期窗口/对象索引/用量计数与 `pending_deletions` 积压；返回 503 表示迁移未就绪 |
+| POST | `/admin/api/deletions/consume` | 消费 `pending_deletions`：barrier → DO/D1/R2 清理 → 回执 complete → 删除 pending。cron 每 15 分钟自动运行，也可手动触发 |
+| POST | `/admin/api/accounts/{userId}/dump` | 管理员导出该 `sub` 的 DO 全部领域表（含 `meta` handoff 绑定/墓碑）；完整用户数据，按敏感文件保管 |
+| POST | `/admin/api/accounts/{userId}/restore` | 管理员恢复 DO 转储；D1 `deleted_subs`/`deletion_receipts` 有记录时 410，D1 未绑定 503 |
+| POST | `/admin/api/accounts/{userId}/objects/restore` | 单对象恢复：`{ key, content_base64, content_type }`；只写 live index、哈希匹配、无删除墓碑/barrier 的对象，返回 `{ restored, key }` |
 | GET | `/admin/api/memories?user_id=` | 按用户查看结构化记忆 |
 | DELETE | `/admin/api/memories/:id` | 删除单条记忆（不提供编辑） |
 | POST | `/admin/api/playground` | LLM playground：`{ message, context?, new_session?, history? }` → `{ systemPrompt, promptTokens, latencyMs, reply, toolResults, degraded }` |
