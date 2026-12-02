@@ -48,6 +48,15 @@ describe('Download page', () => {
     expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.apk');
     expect(spy.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/releases/channels'));
   });
+  it('discards stale links when refreshing and does not substitute on service failure', async () => {
+    const spy = renderDownload();
+    await apk();
+    spy.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    fireEvent.click(screen.getByRole('button', { name: '刷新渠道' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(spy.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/releases/channels'));
+  });
   it('does not silently switch an explicit preview request back to stable', async () => {
     renderDownload({ ...fixture, preview: null });
     await apk();

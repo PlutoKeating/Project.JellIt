@@ -51,6 +51,7 @@ export default function Download() {
       <div role="group" aria-label={zh ? '发行渠道' : 'Release channel'} className="mt-4 flex gap-2">
         {(['stable', 'preview'] as const).map(c => <button type="button" key={c} aria-pressed={requested === c} onClick={() => choose(c)}
           className="min-h-11 rounded-full border border-line px-5 aria-pressed:border-accent aria-pressed:bg-accent-soft">{label(c)}</button>)}
+        <button type="button" onClick={refetch} className="min-h-11 px-2 text-sm text-sub underline">{zh ? '刷新渠道' : 'Refresh channels'}</button>
       </div>
     </Section>
     <Section title={t('download.android', lang)}>

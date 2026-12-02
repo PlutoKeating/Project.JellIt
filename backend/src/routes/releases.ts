@@ -6,6 +6,9 @@ export const releases = new Hono<AppEnv>();
 const unavailable = () => Response.json({ detail: 'release unavailable' }, { status: 503 });
 const absent = () => Response.json({ detail: 'release file not found' }, { status: 404 });
 
+// A storage exception anywhere before the response starts is an outage, not a missing package.
+releases.onError(() => unavailable());
+
 releases.use('*', async (c, next) => {
   await next();
   c.res.headers.set('cache-control', 'private, no-store');
@@ -14,7 +17,7 @@ releases.use('*', async (c, next) => {
 async function index(bucket: R2Bucket | undefined) {
   const object = await bucket?.get('channels.json');
   if (!object) return null;
-  const value: unknown = await object.json().catch(() => null);
+  const value: unknown = await object.json();
   return isChannels(value) ? value : null;
 }
 const matches = (o: R2Object, f: ReleaseFile) => o.size === f.size && o.checksums.toJSON().sha256 === f.sha256;

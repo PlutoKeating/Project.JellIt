@@ -2,6 +2,32 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { releaseRuntime } from './helpers/release-runtime.mjs';
 import { createHash } from 'node:crypto';
 import fixture from './fixtures/release-channels.json';
+import { makeApp } from '../src/app';
+
+describe('release storage faults before headers are sent', () => {
+  const path = 'files/v0.2.0/app-release.apk';
+  it.each([
+    ['channels', 'index-get'], [path, 'index-get'], ['channels', 'index-json'],
+    ['channels', 'head'], [path, 'head'], [path, 'file-get'], [path, 'stream-open'],
+  ])('%s: %s fails unavailable, without exposing details or another download', async (route, fault) => {
+    function fail() { throw new Error('private R2 fault details'); }
+    const meta = { size: 10, etag: 'test', httpEtag: '"test"', checksums: { toJSON: () => ({ sha256: fixture.stable.files[0].sha256 }) } };
+    const env = { RELEASES: {
+      async get(key) {
+        if (key === 'channels.json') return fault === 'index-get' ? fail() : {
+          async json() { return fault === 'index-json' ? fail() : structuredClone(fixture); },
+        };
+        if (fault === 'file-get') fail();
+        return { ...meta, get body() { return fail(); } };
+      },
+      async head() { return fault === 'head' ? fail() : meta; },
+    } };
+    const res = await makeApp(env).request(`http://localhost/api/releases/${route}`, {}, env);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(await res.json()).toEqual({ detail: 'release unavailable' });
+  });
+});
 
 describe('official downloads (existing Worker, ephemeral RELEASES only)', () => {
   let mf, bucket, outbound, seed;

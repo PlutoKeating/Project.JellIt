@@ -147,7 +147,7 @@ export const messages: Messages = {
   // 最终 CTA
   'cta.title': { zh: '把第一件小事，交给 Jennifer', en: 'Hand your first small thing to Jennifer' },
   'cta.sub': { zh: '现在就下载，让她开始替您盯着。', en: 'Download now and let her start keeping watch.' },
-  'cta.button': { zh: '下载最新版', en: 'Download latest' },
+  'cta.button': { zh: '下载推荐版', en: 'Download recommended release' },
   'cta.secondary': { zh: '先看看怎么用', en: 'See how it works first' },
 
   // 页脚 / About
