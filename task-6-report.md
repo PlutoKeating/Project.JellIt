@@ -51,7 +51,7 @@
 2. **文案与配置补齐**
    - `frontend/.env.example` 的 Base URL/账号说明改为当前 jnify + CausallyID。
    - `README.md` 路线图移除「指标看板/成本看板已具备」的当前时态，与 README_EN 对齐。
-   - `docs/HANDOVER.md` 管理面与 M3 行去掉已退役的指标/成本看板。
+   - `docs/HANDOVER.md` 管理面与 M3 行改为“为退役 jnify-data 做准备而移除”的指标/成本看板。
    - `data/README.md` 不再说 `.dev.vars.example` 默认指向旧服务。
    - `backend/src/app.ts`、`frontend/.../app_config.dart`、`docs/ARCHITECTURE.md` 统一为「Worker `[assets]` 静态站」，不再混用 Pages。
    - `AGENTS.md` 的账号 issuer 改为 CausallyID，命令与目录说明改为冻结旧服务。
@@ -63,15 +63,31 @@
 4. **报告去除个人路径**
    - 验证命令改用 `TMPDIR="$(mktemp -d -p "$HOME/.cache")"`，不写本机绝对路径。
 
-## 验证结果（复审后实测）
+## 第二轮复审修复
+
+1. **文案统一为“jellit 是切流目标，jnify 是当前线上”**
+   - `backend/src/app.ts`、`backend/wrangler.toml`、`backend/src/config.ts`、`backend/test/host-origin.test.ts` 的注释与测试标题同步。
+   - `README.md`、`docs/HANDOVER.md` 的看板说明改为「为退役 jnify-data 做准备而移除」，不再说旧服务已退役。
+
+2. **默认 Host 不再拒绝线上主机**
+   - `DEFAULTS.ALLOWED_HOSTS` 改为 `jnify.plutokeating.beer,jellit.plutokeating.beer`，与 `wrangler.toml` 一致。
+   - `host-origin.test.ts` 新增「未配置 ALLOWED_HOSTS 时默认接受 jnify 与 jellit」；生产测试直接使用 wrangler 的 CORS 配置，并新增 jnify 来源放行用例。
+   - `account-delete.test.ts` 的 wrangler 断言同步新顺序。
+
+3. **切流会真正重新部署并验证线上页脚**
+   - `.github/workflows/deploy-backend.yml` 的 `paths` 加入 `site.json`；手动 `workflow_dispatch` 也在切流文档中写明。
+   - `backend/scripts/smoke-production.ts` 增加 `assertSiteLinkServed()`：拉取线上官网 HTML 与同源 script bundle，断言其中包含 `site.json` 的 `publicSiteUrl`，避免只看 HTTP 200。
+   - `docs/devops/cutover.md` 增加 CORS 保留顺序、线上页脚/About 链接人工核对，以及两个有意不跟随 `site.json` 的例外（天地图 Referer、CausallyID 删除回调）。
+
+## 验证结果（第二轮复审后实测）
 
 ```bash
 cd backend
-npx vitest run test/legacy-boundary.test.ts test/routes-store.test.ts
-# Test Files 2 passed (2), Tests 42 passed (42)
+npx vitest run test/legacy-boundary.test.ts test/host-origin.test.ts test/routes-store.test.ts
+# Test Files 3 passed (3), Tests 54 passed (54)
 
 npm test
-# Test Files 29 passed (29), Tests 252 passed (252)
+# Test Files 29 passed (29), Tests 254 passed (254)
 
 npm run typecheck
 # tsc --noEmit，无输出，退出 0

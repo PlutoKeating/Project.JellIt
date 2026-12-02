@@ -1,5 +1,5 @@
 // Host 与 CORS 是两道独立边界：
-// - Host 由 ALLOWED_HOSTS 控制；过渡期同时接受 jellit（主）与 jnify（别名）。
+// - Host 由 ALLOWED_HOSTS 控制；jellit 是切流目标，切流前当前线上是 jnify，过渡期两者都接受。
 // - localhost / 127.0.0.1 仅在 APP_ENV != production 放行。
 // - Host 解析按 host[:port] 精确匹配，不走 URL 归一化（userinfo 不能伪装成允许的 Host）。
 // - CORS 继续只放行配置的浏览器 Origin；Host 通过不代表任意网页能跨域读响应。
@@ -17,8 +17,9 @@ function wranglerVars(): Record<string, string> {
 }
 
 const ORIGIN = 'https://jellit.plutokeating.beer';
+const LIVE_ORIGIN = 'https://jnify.plutokeating.beer';
 const wrangler = wranglerVars();
-const production = { ...wrangler, CORS_ORIGINS: ORIGIN } as unknown as Env;
+const production = { ...wrangler } as unknown as Env;
 const development = {
   ...wrangler,
   APP_ENV: 'development',
@@ -28,11 +29,17 @@ const development = {
 const call = (env: Env, url: string, init: RequestInit = {}) => makeApp(env).request(url, init, env);
 
 describe('Host allowlist', () => {
-  it('wrangler.toml 的生产配置同时接受 jellit（主）与 jnify（过渡别名）', async () => {
+  it('wrangler.toml 的生产配置同时接受 jnify（当前线上）与 jellit（切流目标）', async () => {
     expect(wrangler.APP_ENV).toBe('production');
-    expect(wrangler.ALLOWED_HOSTS).toBe('jellit.plutokeating.beer,jnify.plutokeating.beer');
-    expect((await call(production, 'https://jellit.plutokeating.beer/health')).status).toBe(200);
+    expect(wrangler.ALLOWED_HOSTS).toBe('jnify.plutokeating.beer,jellit.plutokeating.beer');
     expect((await call(production, 'https://jnify.plutokeating.beer/health')).status).toBe(200);
+    expect((await call(production, 'https://jellit.plutokeating.beer/health')).status).toBe(200);
+  });
+
+  it('未配置 ALLOWED_HOSTS 时默认也接受当前线上 jnify 与切流目标 jellit', async () => {
+    const defaults = { APP_ENV: 'production' } as unknown as Env;
+    expect((await call(defaults, 'https://jnify.plutokeating.beer/health')).status).toBe(200);
+    expect((await call(defaults, 'https://jellit.plutokeating.beer/health')).status).toBe(200);
   });
 
   it('wrangler.toml 的生产配置拒绝 localhost / 127.0.0.1（防止本地开发误用 production）', async () => {
@@ -98,9 +105,14 @@ describe('CORS 仍限制浏览器 Origin', () => {
       },
     });
 
-  it('放行配置的来源', async () => {
+  it('放行配置的来源（切流目标 jellit）', async () => {
     const res = await preflight(production, ORIGIN);
     expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+  });
+
+  it('切流前也放行当前线上 jnify 来源', async () => {
+    const res = await preflight(production, LIVE_ORIGIN);
+    expect(res.headers.get('access-control-allow-origin')).toBe(LIVE_ORIGIN);
   });
 
   it('其他网页来源拿不到 CORS 放行头（即使 Host 合法）', async () => {

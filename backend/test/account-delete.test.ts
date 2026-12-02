@@ -375,7 +375,7 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(toml).toMatch(/binding = "DB"/);
     expect(toml).toMatch(/database_name = "jellit"/);
     expect(toml).toMatch(/database_id = "b10ec3ef-af2a-40cf-b3b6-22333e30abfb"/);
-    expect(toml).toMatch(/ALLOWED_HOSTS = "jellit\.plutokeating\.beer,jnify\.plutokeating\.beer"/);
+    expect(toml).toMatch(/ALLOWED_HOSTS = "jnify\.plutokeating\.beer,jellit\.plutokeating\.beer"/);
     expect(toml).toMatch(/DELETION_CONSUMER_READY = "0"/);
   });
 

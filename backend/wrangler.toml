@@ -46,8 +46,8 @@ APP_ENV = "production"
 APP_VERSION = "0.3.0"
 # 浏览器只接受 JellIt 自己的来源；Host 由 Worker 中间件按 ALLOWED_HOSTS 限定。
 CORS_ORIGINS = "https://jnify.plutokeating.beer,https://jellit.plutokeating.beer"
-# jellit 是主域名；jnify 只在切流前作为过渡别名。切流后从 ALLOWED_HOSTS 删掉 jnify。
-ALLOWED_HOSTS = "jellit.plutokeating.beer,jnify.plutokeating.beer"
+# jellit 是切流目标；切流前当前线上是 jnify。过渡期两者都放行，切流验证后从 ALLOWED_HOSTS 删掉 jnify。
+ALLOWED_HOSTS = "jnify.plutokeating.beer,jellit.plutokeating.beer"
 # 统一账号：CausallyID（生产 issuer）。账号删除推送到 /api/auth/events。
 CAUSALLY_ISSUER = "https://id.causally.xyz"
 CAUSALLY_CLIENT_IDS = "jellit-app,jellit-web"

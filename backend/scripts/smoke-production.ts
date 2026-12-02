@@ -12,6 +12,21 @@ async function expectOk(url: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
+/** 线上返回的官网 bundle 必须真的包含当前对外地址（页脚/关于链接的来源）。 */
+async function assertSiteLinkServed(): Promise<void> {
+  const home = await expectOk(`${websiteBaseUrl}/`);
+  const html = await home.text();
+  if (html.includes(PUBLIC_SITE_URL)) return;
+  const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].map((m) => m[1]);
+  for (const src of scripts) {
+    const url = new URL(src, websiteBaseUrl);
+    if (url.origin !== new URL(websiteBaseUrl).origin) continue;
+    const js = await expectOk(url.toString());
+    if ((await js.text()).includes(PUBLIC_SITE_URL)) return;
+  }
+  throw new Error(`website bundle does not contain the official site URL ${PUBLIC_SITE_URL}`);
+}
+
 async function smokePublic(): Promise<void> {
   const health = await expectOk(`${backendBaseUrl}/health`);
   const body = (await health.json()) as { status?: string };
@@ -23,6 +38,7 @@ async function smokePublic(): Promise<void> {
       throw new Error(`${websiteBaseUrl}${path} did not return HTML`);
     }
   }
+  await assertSiteLinkServed();
   await expectOk(`${backendBaseUrl}/admin`);
   console.log('public production smoke passed');
 }

@@ -85,7 +85,7 @@ export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const allowed = allowedHosts(env.ALLOWED_HOSTS);
 
-  // 生产只认 ALLOWED_HOSTS（当前 jellit 主域 + 过渡期 jnify 别名）；workers.dev 已关闭。
+  // 生产只认 ALLOWED_HOSTS；jellit 是切流目标，切流前当前线上是 jnify。workers.dev 已关闭。
   // localhost / 127.0.0.1 只在非生产放行，供 wrangler dev 与单测使用。
   app.use('*', async (c, next) => {
     const host = hostnameOf(c.req.header('host') ?? new URL(c.req.url).host);

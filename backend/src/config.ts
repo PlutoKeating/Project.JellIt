@@ -17,7 +17,7 @@ export interface Env {
   /** R2：附件与导出对象；私有桶，对象键 u/<sha256(sub)>/<kind>/<contentId>，无公开 URL。 */
   JELLIT_OBJECTS?: R2Bucket;
   APP_ENV?: string;
-  /** 逗号分隔的 Host 白名单；过渡期同时含 jellit（主）与 jnify（别名）。 */
+  /** 逗号分隔的 Host 白名单；jellit 是切流目标，切流前当前线上是 jnify，过渡期两者都放行。 */
   ALLOWED_HOSTS?: string;
   /** Task 8 删除消费者就绪后才设为 "1"；在此之前删除事件持久化但回 503。 */
   DELETION_CONSUMER_READY?: string;
@@ -46,7 +46,7 @@ export interface Env {
 export const DEFAULTS = {
   APP_ENV: 'development',
   APP_VERSION: '0.1.0',
-  ALLOWED_HOSTS: 'jellit.plutokeating.beer',
+  ALLOWED_HOSTS: 'jnify.plutokeating.beer,jellit.plutokeating.beer',
   DELETION_CONSUMER_READY: '0',
   CORS_ORIGINS: 'https://jnify.plutokeating.beer,https://jellit.plutokeating.beer',
   LOG_LEVEL: 'info',
