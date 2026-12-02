@@ -1,4 +1,4 @@
-# J-nify Frontend
+# JellIt Frontend（旧名 J-nify）
 
 Flutter（Dart）客户端，**无 Docker**。登录用 PlutoKeating 账号（flutter_appauth，OIDC 授权码 + PKCE）；业务 REST 调 Cloudflare Worker 后端（生产 `https://jnify.plutokeating.beer`，代码内置默认；`.env` 可覆盖）。
 
@@ -39,7 +39,7 @@ frontend/
 - **离线队列**（sqflite）：capture/decision/profile 离线暂存，重连自动同步。
 - **对话闭环**：聊天入口（「现在」页右上角）→ `POST /v1/jennifer/chat`。
 - **全部页**：进行中/已收口分组、每行窗口理由、长按多选硬删（二次确认）、清空已收口（软归档）。
-- **设置/账户**：时区变化提示、隐私说明修正、移除反打扰上限。（当时的忘记密码入口与「彻底注销（含 auth 账户）」已随 2026-10-07 换成 PlutoKeating 账号去掉：密码不再存在，「删除我的数据」只删 J-nify 的数据，账号在账号设置里管理。）
+- **设置/账户**：时区变化提示、隐私说明修正、移除反打扰上限。（当时的忘记密码入口与「彻底注销（含 auth 账户）」已随 2026-10-07 换成 PlutoKeating 账号去掉：密码不再存在，「删除我的数据」只删 JellIt 的数据，账号在账号设置里管理。）
 - **引导框架**：通用 feature-tour registry（onboarding v1，完成/跳过防二次触发，未来新功能复用）。
 - **品牌**：Android/iOS 显示名统一 `J-nify`，启动图标品牌化（#FF5A4E + J）。
 - **指标埋点**：capture/nudge_sent/nudge_opened/decision/rescue_action/complaint（匿名）→ `/v1/metrics/events`。

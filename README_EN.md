@@ -65,7 +65,7 @@ JellIt, SayIt, GleanIt and eWave Core belong to the eWave product family, each w
 - **JellIt** owns action items, opportunity windows, nudges and result capture, and is the sole action writer and sole proactive reminder for handed-off items. Jennifer's persona, conversation and private memory stay in JellIt and do not move with a connection.
 - **GleanIt** owns long-term persona / memory governance and host supply; it reads JellIt's behavior results only with authorization and never owns Jennifer's writable persona.
 
-The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. Account mapping and GleanIt routing follow the product-family architecture: SayIt currently uses the Causally account and JellIt the PlutoKeating account; the first version requires an explicit user mapping and never merges accounts by email.
+The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. Account mapping and GleanIt routing follow the product-family architecture: SayIt currently uses the Causally account and JellIt the PlutoKeating account; the first version requires an explicit user mapping and never merges accounts by email or `sub`.
 
 Engineering identifiers do not change with the public brand: `jnify.*` OIDC scopes, client IDs, `jnify-data`, package names, database names, the `PlutoKeating/Project.J-nify` repository and existing URLs stay as they are.
 

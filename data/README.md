@@ -1,6 +1,6 @@
 # jnify-data
 
-J-nify 的数据服务：用户数据存在 SQLite 里，给 Workers 后端（`backend/`）提供数据接口。Node 24 + Hono + `node:sqlite`（内置），打成一个 Docker 容器。
+JellIt 的数据服务（旧名 J-nify；工程标识保持 `jnify`）：用户数据存在 SQLite 里，给 Workers 后端（`backend/`）提供数据接口。Node 24 + Hono + `node:sqlite`（内置），打成一个 Docker 容器。
 
 部署在作者的服务器上（中国深圳），与 Quetzal 同步服务的容器并存、互不共用；容器只发布到本机 `127.0.0.1:8789`，经 Cloudflare Tunnel 以 `https://data.jnify.plutokeating.beer` 对外，调用方只有 Workers 后端。
 

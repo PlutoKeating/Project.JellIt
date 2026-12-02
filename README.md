@@ -65,7 +65,7 @@ JellIt 与 SayIt、GleanIt、eWave Core 同属 eWave 产品系列，各自有独
 - **JellIt** 负责行动事项、机会窗口、触达与结果回采，是已托付事项的唯一行动写者和唯一主动提醒者。Jennifer 的人格、对话与私有记忆留在 JellIt，不随连接迁出。
 - **GleanIt** 负责长期人格 / 记忆治理与宿主供给；只经授权读取 JellIt 的行为结果，不拥有 Jennifer 的可写人格。
 
-行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**。账号映射与 GleanIt 路由按产品系列架构执行：SayIt 当前使用 Causally 账号，JellIt 使用 PlutoKeating 账号，首版由用户显式建立映射，不按邮箱自动合并。
+行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**。账号映射与 GleanIt 路由按产品系列架构执行：SayIt 当前使用 Causally 账号，JellIt 使用 PlutoKeating 账号，首版由用户显式建立映射，不按邮箱或 `sub` 自动合并。
 
 工程标识不随公开品牌改名：`jnify.*` OIDC scope、client ID、`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与现有 URL 继续沿用。
 

@@ -1,4 +1,4 @@
-# J-nify 缺口登记（GAP REGISTER）
+# JellIt（旧名 J-nify）缺口登记（GAP REGISTER）
 
 > 本文件汇总「暂不实现、条件成熟时补齐」的能力缺口与恢复条件（权威源：`docs/DECISION_REGISTER.md` §四）。运营/宣传侧新增项也在本文件登记。
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | GAP-FCM | 后端主动推送（FCM/APNs） | 当前本地通知已覆盖核心体验；若需"后端跨端主动触达"，需 Firebase/APNs 凭据（Q3/Q9 定案不引入） |
 | GAP-CAL-OAUTH | 第三方日历源：Google / Outlook / 飞书 / 钉钉 OAuth 接入 | 需各平台 OAuth 应用凭据（Client ID/Secret）与企业授权；provider 适配器框架已预留（Q4/Q6/Q11） |
-| GAP-WECHAT | 微信消息/日程读取 | 个人微信无官方 API（企业微信会话存档为付费企业功能）；替代=分享到 J-nify / 手动录入 |
+| GAP-WECHAT | 微信消息/日程读取 | 个人微信无官方 API（企业微信会话存档为付费企业功能）；替代=分享到 JellIt / 手动录入 |
 | GAP-EXPORT | 数据导出（JSON） | M3 再做（D4 定案） |
 | GAP-IOS | iOS 安装包 / Universal Link / APNs | 需 Apple Developer 账号 + macOS 签名链路（I4 定案暂缓） |
 | GAP-RATE-LIMIT | CF Rate Limiting 跨实例限流 | 单实例规模内进程内限流够用；多实例部署前接入（F2） |

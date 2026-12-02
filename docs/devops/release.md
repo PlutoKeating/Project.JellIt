@@ -1,6 +1,6 @@
 # 发布流程（RELEASE）
 
-> 适用：J-nify 前端 APP（Android APK/AAB + iOS 归档）。后端部署**不在此流程内**（`deploy-backend.yml`：push main 自动 `wrangler deploy`）。
+> 适用：JellIt（旧名 J-nify；工程标识保持 `jnify`）前端 APP（Android APK/AAB + iOS 归档）。后端部署**不在此流程内**（`deploy-backend.yml`：push main 自动 `wrangler deploy`）。
 
 ## 版本规范（唯一来源）
 

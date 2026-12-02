@@ -48,7 +48,7 @@ flutter run
 ## 验证清单
 
 - 登录（PlutoKeating 账号：邮箱验证码 / 通行密钥 / GitHub，第一次用自动建账号）→ 录入 → 决策 → 登出。
-- 「我的」页改昵称走 `GET/PUT /v1/me/profile`（昵称非唯一）；邮箱、通行密钥、关联 GitHub 在设置页「PlutoKeating 账号」点开的账号设置页里管理；「删除我的数据」只删 J-nify 的数据。
+- 「我的」页改昵称走 `GET/PUT /v1/me/profile`（昵称非唯一）；邮箱、通行密钥、关联 GitHub 在设置页「PlutoKeating 账号」点开的账号设置页里管理；「删除我的数据」只删 JellIt 的数据。
 - 数据服务测试：`cd data && npm test && npm run typecheck`。
 - 本地集成测试：`cd data && npm ci`，再 `cd backend && npm run test:integration`：真实 Worker 应用 + 进程内 jnify-data（临时目录里的 SQLite）+ 本机假 JWKS，不需要任何外部服务。CI 自动执行这 5 项测试。
 - 生产只读冒烟：`cd backend && npm run smoke:production`；提供 `ADMIN_USERNAME/ADMIN_PASSWORD` 与 `SMOKE_REQUIRE_ADMIN=1` 时同时验证 Admin 登录、会话、文档和成本接口。
