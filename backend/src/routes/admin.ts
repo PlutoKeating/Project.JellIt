@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
+import type { Env } from '../config';
 import { restGet, restDelete, makeDb } from '../db';
 import { getConfig, putConfig, invalidateConfig } from '../lib/config-store';
 import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie, clearAdminCookie, requireAdmin } from '../lib/admin-auth';
@@ -8,9 +9,12 @@ import { DEFAULT_ALERT_CONFIG, sendGitHubIssue, sendSmtpMail, type AlertConfig }
 import { listAgentDocs, upsertAgentDoc, deleteAgentDoc, reorderAgentDocs, buildSystemPromptWithDocs } from '../services/agent-docs';
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
-import { metaSummary } from '../meta/d1';
+import { metaSummary, pendingDeletionBacklog, type PendingDeletionBacklog } from '../meta/d1';
 
 export const admin = new Hono<AppEnv>();
+
+/** 只读 D1 或会话本身的路由不依赖 jnify-data。 */
+const WITHOUT_LEGACY_DB = ['/api/meta', '/api/session'];
 
 // ---- 鉴权中间件（/admin/api/*） ----
 admin.use('/api/*', async (c, next) => {
@@ -22,14 +26,47 @@ admin.use('/api/*', async (c, next) => {
   // 只读 D1 元数据的路由（/api/meta）在数据服务未配置时也要可用。
   if (c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY) {
     c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
+  } else if (!WITHOUT_LEGACY_DB.some((suffix) => c.req.path.endsWith(suffix))) {
+    return c.json({ detail: 'data service not configured' }, 503);
   }
   await next();
 });
 
-// ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量；只有计数，无正文） ----
+function schemaNotReady(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table|no such column/i.test(message);
+}
+
+/** 超过 24h 的删除任务走已有告警通道；通道未配置或失败时不影响管理面。 */
+async function alertDeletionBacklog(
+  env: Env,
+  backlog: PendingDeletionBacklog,
+): Promise<{ triggered: boolean; github: boolean; email: boolean }> {
+  if (backlog.olderThan24h === 0) return { triggered: false, github: false, email: false };
+  const oldestHours = Math.floor((backlog.oldestAgeMs ?? 0) / 3_600_000);
+  const title = `[JellIt] ${backlog.olderThan24h} 条账号删除任务超过 24h 未完成`;
+  const body = `待执行账号删除：${backlog.olderThan24h} 条，最旧 ${oldestHours} 小时。state 分布：${JSON.stringify(backlog.byState)}。请检查删除消费者。`;
+  const [github, email] = await Promise.all([
+    sendGitHubIssue(env, title, body).catch(() => false),
+    sendSmtpMail(env, DEFAULT_ALERT_CONFIG.toEmail, title, `<p>${body}</p>`).catch(() => false),
+  ]);
+  return { triggered: true, github, email };
+}
+
+// ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量/删除积压；只有计数，无正文） ----
 admin.get('/api/meta', async (c) => {
   if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
-  return c.json(await metaSummary(c.env.DB));
+  try {
+    const [summary, pendingDeletions] = await Promise.all([
+      metaSummary(c.env.DB),
+      pendingDeletionBacklog(c.env.DB),
+    ]);
+    const deletionAlert = await alertDeletionBacklog(c.env, pendingDeletions);
+    return c.json({ ...summary, pendingDeletions, deletionAlert });
+  } catch (err) {
+    if (schemaNotReady(err)) return c.json({ detail: 'd1 schema not ready' }, 503);
+    throw err;
+  }
 });
 
 // ---- 会话 ----

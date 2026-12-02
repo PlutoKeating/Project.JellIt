@@ -194,13 +194,14 @@ export interface ObjectInput {
 
 /**
  * 写对象索引（幂等）：同一 (sub, object_key) 覆盖大小、指纹与类型；重新上传会清掉 deleted_at。
- * 对象键由调用方按 u/<sub_hash>/<kind>/<id> 生成，这里拒绝含原始 sub 的键。
+ * 对象键必须位于本账号的 u/<sub_hash>/ 命名空间；也拒绝把原始 sub 写进键里。
  */
 export async function putObject(db: MetaDb, sub: string, object: ObjectInput): Promise<ObjectRow> {
   const hash = await hashedSub(sub);
   const objectKey = required(object.objectKey, 'objectKey');
   const kind = required(object.kind, 'kind');
   if (objectKey.includes(sub)) throw new MetaError('object key must not contain the raw sub');
+  if (!objectKey.startsWith(`u/${hash}/`)) throw new MetaError(`object key must be under u/${hash}/`);
   if (!Number.isInteger(object.bytes) || object.bytes < 0) throw new MetaError('bytes must be a non-negative integer');
   if (!SHA256_HEX.test(object.sha256)) throw new MetaError('sha256 must be 64 lowercase hex characters');
   const createdAt = object.createdAt ?? Date.now();
@@ -251,7 +252,9 @@ export async function listObjects(
 
 /**
  * 账号删除时的 D1 索引处理：软删对象索引并清掉设备、到期窗口。
- * 返回该 sub 的全部对象键供 R2 删除；重放仍返回同一批键，所以删除流程可以安全重试。
+ * 用一条 `UPDATE ... RETURNING object_key` 原子取得本轮软删的键（不再是先查后写）。
+ * 删除流程（Task 8）必须重放本函数，直到返回的键集合稳定，再完成 pending 行；
+ * 这样并发/重试期间新写入的对象不会漏删。
  */
 export async function deleteIndexes(
   db: MetaDb,
@@ -259,18 +262,62 @@ export async function deleteIndexes(
   now = Date.now(),
 ): Promise<{ subHash: string; objectKeys: string[] }> {
   const hash = await hashedSub(sub);
-  const listed = await db
-    .prepare('SELECT object_key FROM object_index WHERE sub_hash = ? ORDER BY object_key')
-    .bind(hash)
-    .all<{ object_key: string }>();
-  await db.batch([
+  const results = await db.batch([
     db
-      .prepare('UPDATE object_index SET deleted_at = COALESCE(deleted_at, ?) WHERE sub_hash = ?')
+      .prepare(
+        'UPDATE object_index SET deleted_at = COALESCE(deleted_at, ?) WHERE sub_hash = ? RETURNING object_key',
+      )
       .bind(now, hash),
     db.prepare('DELETE FROM devices WHERE sub_hash = ?').bind(hash),
     db.prepare('DELETE FROM due_windows WHERE sub_hash = ?').bind(hash),
   ]);
-  return { subHash: hash, objectKeys: listed.results.map((row) => row.object_key) };
+  const updated = (results[0]?.results ?? []) as { object_key: string }[];
+  return {
+    subHash: hash,
+    objectKeys: updated.map((row) => row.object_key).sort(),
+  };
+}
+
+/** 删除任务超过这个年龄仍未完成就告警。 */
+export const DELETION_BACKLOG_ALERT_MS = 86_400_000;
+
+export interface PendingDeletionBacklog {
+  total: number;
+  byState: Record<string, number>;
+  /** 未完成（state != 'complete'）的任务数；年龄与 24h 阈值只按这些行计算。 */
+  open: number;
+  oldestAgeMs: number | null;
+  olderThan24h: number;
+}
+
+/** 待执行账号删除的积压：按 state 计数，并给出未完成行的最旧年龄与超过 24h 的数量。 */
+export async function pendingDeletionBacklog(db: MetaDb, now = Date.now()): Promise<PendingDeletionBacklog> {
+  const states = await db
+    .prepare('SELECT state, count(*) AS total FROM pending_deletions GROUP BY state')
+    .all<{ state: string; total: number }>();
+  const byState: Record<string, number> = {};
+  let total = 0;
+  let open = 0;
+  for (const row of states.results) {
+    const stateTotal = Number(row.total);
+    byState[row.state] = stateTotal;
+    total += stateTotal;
+    if (row.state !== 'complete') open += stateTotal;
+  }
+  const oldest = await db
+    .prepare("SELECT MIN(created_at) AS oldest FROM pending_deletions WHERE state != 'complete'")
+    .first<{ oldest: number | null }>();
+  const overdue = await db
+    .prepare("SELECT count(*) AS total FROM pending_deletions WHERE state != 'complete' AND created_at < ?")
+    .bind(now - DELETION_BACKLOG_ALERT_MS)
+    .first<{ total: number }>();
+  return {
+    total,
+    byState,
+    open,
+    oldestAgeMs: oldest?.oldest == null ? null : Math.max(0, now - Number(oldest.oldest)),
+    olderThan24h: Number(overdue?.total ?? 0),
+  };
 }
 
 /** 管理面板用的 D1 汇总：只有计数与字节数，不含任何用户内容。 */

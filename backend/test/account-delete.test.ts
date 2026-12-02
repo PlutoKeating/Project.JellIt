@@ -243,7 +243,8 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(job?.jti).toBe('event-user-1');
     expect(job?.state).toBe('pending');
     expect(job?.completed_at).toBeNull();
-    expect(db.statements).toHaveLength(2);
+    expect(db.statements).toHaveLength(4);
+    expect(db.statements.filter((sql) => sql.includes('INSERT INTO accounts'))).toHaveLength(1);
 
     const deleted = await makeApp(env).request(
       '/v1/now',

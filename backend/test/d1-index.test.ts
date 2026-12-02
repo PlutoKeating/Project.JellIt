@@ -1,12 +1,15 @@
 // Task 3：D1 跨用户索引与管理元数据。
 // 用 node:sqlite 跑真实迁移与 SQL（不是按语句字符串打补丁的假 D1），验证：
-// 幂等键、按 sub 隔离、对象枚举、删除索引、无正文字段，以及 /admin/api/meta 读 D1。
-import { afterEach, describe, expect, it } from 'vitest';
+// 幂等键、按 sub 隔离、对象枚举、删除索引、无正文字段、删除任务积压，以及 /admin/api/meta。
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
-import { subHash } from '../src/lib/causally';
+import { ACCOUNT_PURGED, subHash } from '../src/lib/causally';
 import { createSessionToken } from '../src/lib/admin-auth';
 import {
   clearDueWindow,
@@ -15,6 +18,7 @@ import {
   isDeleted,
   listObjects,
   markDeleted,
+  pendingDeletionBacklog,
   putDueWindow,
   putObject,
   registerDevice,
@@ -89,6 +93,7 @@ class SqliteD1 {
 const openDbs: DatabaseSync[] = [];
 afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
+  vi.unstubAllGlobals();
 });
 
 function fresh(): { sqlite: DatabaseSync; db: MetaD1 } {
@@ -111,6 +116,10 @@ function count(sqlite: DatabaseSync, table: string): number {
 }
 
 const SHA = 'a'.repeat(64);
+const HOUR_MS = 3_600_000;
+
+const adminCookie = async (secret = 'test-secret'): Promise<string> =>
+  `jnify_admin=${await createSessionToken(secret, 'admin')}`;
 
 describe('D1 迁移：跨用户索引与管理元数据', () => {
   it('建出六张表，且不重建 Task 1 的删除表', () => {
@@ -128,7 +137,7 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
       'created_at',
       'deleted_at',
     ]);
-    expect(columns(sqlite, 'usage_log')).toEqual(['id', 'sub_hash', 'kind', 'quantity', 'created_at']);
+    expect(columns(sqlite, 'usage_log')).toEqual(['id', 'sub_hash', 'event_id', 'kind', 'quantity', 'created_at']);
     expect(columns(sqlite, 'admin_config')).toEqual(['key', 'value', 'version', 'updated_at']);
 
     // Task 1 的表仍在，由 0001 消费而不是重定义。
@@ -154,7 +163,7 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
     expect(leaks).toEqual([]);
   });
 
-  it('挂上按 sub 与到期时间的索引', () => {
+  it('挂上按 sub、到期时间与删除任务状态的索引', () => {
     const { sqlite } = fresh();
     const indexes = (table: string): string[] =>
       sqlite
@@ -166,6 +175,21 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
     expect(indexes('due_windows').some((name) => name.includes('due_windows_due'))).toBe(true);
     expect(indexes('object_index').some((name) => name.includes('object_index_sub'))).toBe(true);
     expect(indexes('usage_log').some((name) => name.includes('usage_log_sub'))).toBe(true);
+    expect(indexes('pending_deletions').some((name) => name.includes('pending_deletions_state'))).toBe(true);
+  });
+
+  it('usage_log 允许空事件 id，但同一事件 id 只记一次', () => {
+    const { sqlite } = fresh();
+    const insert = (eventId: string | null) =>
+      sqlite
+        .prepare('INSERT INTO usage_log (sub_hash, event_id, kind, quantity, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run('sub-hash', eventId, 'delivery', 1, 1);
+
+    insert(null);
+    insert(null);
+    insert('event-1');
+    expect(() => insert('event-1')).toThrow(/UNIQUE/i);
+    expect(count(sqlite, 'usage_log')).toBe(3);
   });
 });
 
@@ -306,6 +330,17 @@ describe('对象索引', () => {
     expect(await listObjects(db, bob)).toHaveLength(1);
   });
 
+  it('listObjects 按 kind 过滤', async () => {
+    const { db } = fresh();
+    const sub = 'user-kind';
+    const prefix = `u/${await subHash(sub)}`;
+    await putObject(db, sub, { objectKey: `${prefix}/attachments/a`, kind: 'attachment', bytes: 1, sha256: SHA });
+    await putObject(db, sub, { objectKey: `${prefix}/exports/b`, kind: 'export', bytes: 2, sha256: SHA });
+
+    const exports = await listObjects(db, sub, { kind: 'export' });
+    expect(exports.map((row) => row.object_key)).toEqual([`${prefix}/exports/b`]);
+  });
+
   it('拒绝含原始 sub 的对象键与非 sha256 指纹', async () => {
     const { db } = fresh();
     const sub = 'user-secret-sub';
@@ -314,8 +349,32 @@ describe('对象索引', () => {
       putObject(db, sub, { objectKey: `u/${sub}/attachments/a`, kind: 'attachment', bytes: 1, sha256: SHA }),
     ).rejects.toThrow(/raw sub/);
     await expect(
-      putObject(db, sub, { objectKey: 'u/x/attachments/a', kind: 'attachment', bytes: 1, sha256: 'short' }),
+      putObject(db, sub, {
+        objectKey: `u/${await subHash(sub)}/attachments/a`,
+        kind: 'attachment',
+        bytes: 1,
+        sha256: 'short',
+      }),
     ).rejects.toThrow(/sha256/);
+  });
+
+  it('对象键必须位于 u/<sub_hash>/ 命名空间，拒绝其他 sub 的键', async () => {
+    const { sqlite, db } = fresh();
+    const sub = 'namespace-owner';
+    const otherHash = await subHash('namespace-other');
+
+    await expect(
+      putObject(db, sub, {
+        objectKey: `u/${otherHash}/attachments/a`,
+        kind: 'attachment',
+        bytes: 1,
+        sha256: SHA,
+      }),
+    ).rejects.toThrow(/must be under u\//);
+    await expect(
+      putObject(db, sub, { objectKey: 'attachments/a', kind: 'attachment', bytes: 1, sha256: SHA }),
+    ).rejects.toThrow(/must be under u\//);
+    expect(count(sqlite, 'object_index')).toBe(0);
   });
 
   it('deleteIndexes 幂等软删并返回全部键，重放仍能枚举对象', async () => {
@@ -372,8 +431,41 @@ describe('账号删除索引', () => {
   });
 });
 
+describe('删除任务积压', () => {
+  it('按 state 计数，只对未完成行计算年龄与 24h 阈值', async () => {
+    const { sqlite, db } = fresh();
+    const now = 100 * HOUR_MS;
+    const insert = (hash: string, state: string, createdAt: number) =>
+      sqlite
+        .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(hash, `raw-${hash}`, `jti-${hash}`, state, createdAt);
+    insert('a', 'pending', now - 30 * HOUR_MS);
+    insert('b', 'pending', now - 10 * HOUR_MS);
+    insert('c', 'complete', now - 40 * HOUR_MS);
+
+    expect(await pendingDeletionBacklog(db, now)).toEqual({
+      total: 3,
+      byState: { pending: 2, complete: 1 },
+      open: 2,
+      oldestAgeMs: 30 * HOUR_MS,
+      olderThan24h: 1,
+    });
+  });
+
+  it('空积压返回空计数与 null 年龄', async () => {
+    const { db } = fresh();
+    expect(await pendingDeletionBacklog(db, 5_000)).toEqual({
+      total: 0,
+      byState: {},
+      open: 0,
+      oldestAgeMs: null,
+      olderThan24h: 0,
+    });
+  });
+});
+
 describe('admin 元数据只在 D1 侧', () => {
-  const envFor = (db: MetaD1): Env =>
+  const envFor = (db: MetaD1 | undefined): Env =>
     ({ DB: db, SESSION_SECRET: 'test-secret', APP_ENV: 'test' }) as unknown as Env;
 
   it('未登录 401，登录后读取 D1 汇总', async () => {
@@ -387,10 +479,18 @@ describe('admin 元数据只在 D1 侧', () => {
     await ensureAccount(db, 'meta-user', 1_000);
     await registerDevice(db, 'meta-user', { deviceId: 'phone', platform: 'ios', lastSeen: 2_000 });
     await putDueWindow(db, 'meta-user', { itemId: 'i', windowId: 'w', startAt: 1, endAt: 2, state: 'scheduled' });
-    await putObject(db, 'meta-user', { objectKey: 'u/abc/attachments/a', kind: 'attachment', bytes: 42, sha256: SHA });
+    await putObject(db, 'meta-user', {
+      objectKey: `u/${await subHash('meta-user')}/attachments/a`,
+      kind: 'attachment',
+      bytes: 42,
+      sha256: SHA,
+    });
 
-    const token = await createSessionToken('test-secret', 'admin');
-    const res = await app.request('/admin/api/meta', { headers: { Cookie: `jnify_admin=${token}` } }, env);
+    const res = await app.request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       accounts: { active: 1, deleted: 0 },
@@ -398,6 +498,207 @@ describe('admin 元数据只在 D1 侧', () => {
       dueWindows: 1,
       objects: { live: 1, bytes: 42 },
       usage24h: 0,
+      pendingDeletions: { total: 0, byState: {}, open: 0, oldestAgeMs: null, olderThan24h: 0 },
+      deletionAlert: { triggered: false, github: false, email: false },
     });
+  });
+
+  it('待执行删除超过 24h 时调用已有告警通道', async () => {
+    const { sqlite, db } = fresh();
+    sqlite
+      .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('stale-hash', 'raw-sub', 'jti-stale', 'pending', Date.now() - 25 * HOUR_MS);
+    const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
+
+    const calls: { url: string; body: string }[] = [];
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), body: String(init?.body ?? '') });
+      return new Response('{}', { status: 201 });
+    });
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      pendingDeletions: { olderThan24h: number; oldestAgeMs: number };
+      deletionAlert: { triggered: boolean; github: boolean; email: boolean };
+    };
+    expect(body.pendingDeletions.olderThan24h).toBe(1);
+    expect(body.pendingDeletions.oldestAgeMs).toBeGreaterThanOrEqual(25 * HOUR_MS);
+    expect(body.deletionAlert).toEqual({ triggered: true, github: true, email: false });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain('api.github.com');
+    expect(calls[0]?.body).toContain('24');
+  });
+
+  it('已完成的旧任务不触发告警', async () => {
+    const { sqlite, db } = fresh();
+    sqlite
+      .prepare('INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('done-hash', 'raw-sub', 'jti-done', 'complete', Date.now() - 40 * HOUR_MS);
+    const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { deletionAlert: { triggered: boolean } };
+    expect(body.deletionAlert.triggered).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('未绑定 DB：503 d1 not bound', async () => {
+    const env = envFor(undefined);
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'd1 not bound' });
+  });
+
+  it('已绑定 DB 但缺 0001 表：503 schema not ready', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    openDbs.push(sqlite);
+    sqlite.exec(MIGRATIONS[0] ?? '');
+    const db = new SqliteD1(sqlite) as unknown as MetaD1;
+    const env = envFor(db);
+
+    const res = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'd1 schema not ready' });
+  });
+
+  it('未配置 jnify-data 时历史管理路由 503，会话与 D1 元数据仍可用', async () => {
+    const { db } = fresh();
+    const env = envFor(db);
+    const app = makeApp(env);
+
+    const legacy = await app.request(
+      '/admin/api/config/llm',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(legacy.status).toBe(503);
+    expect(await legacy.json()).toEqual({ detail: 'data service not configured' });
+
+    const session = await app.request(
+      '/admin/api/session',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(session.status).toBe(200);
+    expect(await session.json()).toEqual({ authenticated: true, username: 'admin' });
+  });
+
+  it('配置 jnify-data 时历史管理路由照旧注入 db', async () => {
+    const { db } = fresh();
+    const env = {
+      ...envFor(db),
+      JNIFY_DATA_URL: 'https://data.example',
+      JNIFY_DATA_KEY: 'service-key',
+    } as Env;
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      calls.push(String(url));
+      return new Response(
+        JSON.stringify([
+          { value: { providers: [], order: [], timeoutMs: 1000, maxToolIterations: 2 }, version: 4 },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const res = await makeApp(env).request(
+      '/admin/api/config/llm',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ providers: [], order: [], timeoutMs: 1000, maxToolIterations: 2 });
+    expect(calls[0]).toContain('https://data.example/rest/v1/system_config');
+  });
+});
+
+describe('账号删除事件写入 D1 账号状态', () => {
+  let server: Server;
+  let issuer: string;
+  let eventKey: CryptoKey;
+
+  beforeAll(async () => {
+    const keys = await generateKeyPair('ES256');
+    eventKey = keys.privateKey;
+    const jwks = JSON.stringify({
+      keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'event', alg: 'ES256', use: 'sig' }],
+    });
+    server = createServer((req, res) => {
+      if (req.url === '/security-events/jwks.json') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(jwks);
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  it('事件处理器在持久 batch 之后调用 markDeleted，admin 汇总反映删除', async () => {
+    const { db } = fresh();
+    const env = {
+      CAUSALLY_ISSUER: issuer,
+      CAUSALLY_CLIENT_IDS: 'jellit-app',
+      DB: db,
+      DELETION_CONSUMER_READY: '1',
+      APP_ENV: 'test',
+      SESSION_SECRET: 'test-secret',
+    } as unknown as Env;
+    const sub = 'event-deleted-user';
+    const event = await new SignJWT({
+      jti: 'jti-event-1',
+      events: { [ACCOUNT_PURGED]: { subject: { subject_type: 'iss-sub', iss: issuer, sub } } },
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'secevent+jwt', kid: 'event' })
+      .setIssuer(`${issuer}/`)
+      .setAudience('jellit-app')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(eventKey);
+
+    const posted = await makeApp(env).request(
+      '/api/auth/events',
+      { method: 'POST', headers: { 'Content-Type': 'application/secevent+jwt' }, body: event },
+      env,
+    );
+    expect(posted.status).toBe(202);
+    expect(await isDeleted(db, sub)).toBe(true);
+
+    const meta = await makeApp(env).request(
+      '/admin/api/meta',
+      { headers: { Cookie: await adminCookie() } },
+      env,
+    );
+    expect(meta.status).toBe(200);
+    const body = (await meta.json()) as {
+      accounts: { active: number; deleted: number };
+      pendingDeletions: { total: number; byState: Record<string, number> };
+    };
+    expect(body.accounts).toEqual({ active: 0, deleted: 1 });
+    expect(body.pendingDeletions.total).toBe(1);
+    expect(body.pendingDeletions.byState).toEqual({ pending: 1 });
   });
 });
