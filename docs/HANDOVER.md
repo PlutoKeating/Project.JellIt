@@ -130,8 +130,26 @@
 - 迁移 golden rule：改表/函数一律 `backend/supabase/migrations/<ts>_<name>.sql` + `npm run db:migrate`（DIRECT_DATABASE_URL=pooler 串），禁 Dashboard 直改。
 - 临时文件约定：探针等放 `backend/.scratch/`（已 gitignore），收尾整体清一次；**工作途中不执行 rm**。
 - 邮件模板：默认 Supabase 文案在用；自设计模板（docs/devops/smtp.md 内 HTML）可后续贴入 Auth → Email Templates。
-- **Jennifer 运维要点（v0.3.0）**：① agent 人设/流程/工具规范 = `agent_docs` 三件套，admin `/admin` → Jennifer 文档集 在线编辑，**保存即热重载**，无需重新部署；② 用户记忆在 `agent_memories`（新会话注入 system prompt），admin 可查看/删除；③ 撤销入口仅在活跃会话内（前端卡片），服务端 `agent_action_logs` 保留 24h；④ 成本/降级看板数据源 = `agent_call_logs`，告警自动评估按 R6 暂缓（后续接 CF cron 即可复用）；⑤ LLM provider 配置仍在 `system_config.llm`（admin 热加载），API key 明文存库（RLS+service key 保护，已知风险）。
+- **Jennifer 运维要点（v0.3.0）**：① agent 人设/流程/工具规范 = `agent_docs` 三件套，admin `/admin` → Jennifer 文档集 在线编辑，**保存即热重载**，无需重新部署；② 用户记忆在 `agent_memories`（新会话注入 system prompt），admin 可查看/删除；③ 撤销入口仅在活跃会话内（前端卡片），服务端 `agent_action_logs` 保留 24h；④ 成本/降级看板数据源 = `agent_call_logs`，告警自动评估按 R6 暂缓（后续接 CF cron 即可复用）；⑤ LLM provider 配置已迁到 D1 `admin_config.llm`（admin 热加载）；旧 jnify-data `system_config` 在 Task 6 退役前用 `/admin/api/config/backfill` 一次性导入，API key 明文存库（已知风险）。
 - **Admin 凭据轮换顺序**：先在 GitHub 更新 `ADMIN_USERNAME` / `ADMIN_PASSWORD`，再手动运行 `Configure Worker Secrets (Ops)` 且 `confirm=YES`，最后运行 `Production Smoke`。不要只改 Worker 后直接运行同步，否则 GH 中的旧值会覆盖 Worker。
+
+### 6.1 Task 5 配置回填（退役 jnify-data 前必须执行）
+
+运行配置（`llm` / `alerts` / `agent_docs`）已从 jnify-data `system_config` 迁到 D1 `admin_config`。部署 Worker 并应用 `migrations/0002_usage_log_scoped_event.sql` 后，用管理员会话执行一次：
+
+```bash
+# 1) 只读预演：看哪些 key 会写入、哪些缺失
+curl -sS -b "jnify_admin=<cookie>" -X POST \
+  https://jellit.plutokeating.beer/admin/api/config/backfill \
+  -H 'Content-Type: application/json' -d '{"dry_run":true}'
+
+# 2) 真正写入（重复执行幂等，值未变的 key 跳过，不递增 version）
+curl -sS -b "jnify_admin=<cookie>" -X POST \
+  https://jellit.plutokeating.beer/admin/api/config/backfill \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+`/admin/api/meta` 会返回 `configBackfill.needs_backfill`，当 `admin_config` 为空且 `JNIFY_DATA_*` 仍配置时 Worker 也会打 warning。导出的响应包含 `imported` / `skipped` / `missing`：`missing` 表示旧库也没有该 key，需要人工在 admin 面板重填。
 
 ---
 

@@ -8,6 +8,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:workers": "vitest run --config vitest.workers.config.ts",
     "test:integration": "vitest run test/integration.test.ts",
     "smoke:production": "tsx scripts/smoke-production.ts"
   },
@@ -16,6 +17,7 @@
     "jose": "^6.2.10"
   },
   "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20260826.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.3.0",

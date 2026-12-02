@@ -32,7 +32,7 @@ vi.mock('../src/lib/alerts', async (importOriginal) => {
   return { ...actual, sendSmtpMail: smtpMock };
 });
 
-const MIGRATIONS = ['0000_account_deletion.sql', '0001_meta.sql'].map((name) =>
+const MIGRATIONS = ['0000_account_deletion.sql', '0001_meta.sql', '0002_usage_log_scoped_event.sql'].map((name) =>
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
 );
 
@@ -223,18 +223,33 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
     expect(indexes('pending_deletions').some((name) => name.includes('pending_deletions_state'))).toBe(true);
   });
 
-  it('usage_log 允许空事件 id，但同一事件 id 只记一次', () => {
+  it('0002 把 admin_config 的旧 ISO updated_at 归一为毫秒整数', () => {
     const { sqlite } = fresh();
-    const insert = (eventId: string | null) =>
+    sqlite
+      .prepare('INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)')
+      .run('legacy', '{}', '2026-01-01T00:00:00.000Z');
+    sqlite.exec(MIGRATIONS[2] ?? '');
+    const row = sqlite.prepare("SELECT updated_at FROM admin_config WHERE key = 'legacy'").get() as {
+      updated_at: unknown;
+    };
+    expect(row.updated_at).toBe(Date.UTC(2026, 0, 1));
+    expect(Number.isInteger(row.updated_at)).toBe(true);
+  });
+
+  it('usage_log 允许空事件 id，同一账号同一事件只记一次、不同账号可复用同一事件 id', () => {
+    const { sqlite } = fresh();
+    const insert = (subHashValue: string, eventId: string | null) =>
       sqlite
         .prepare('INSERT INTO usage_log (sub_hash, event_id, kind, quantity, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run('sub-hash', eventId, 'delivery', 1, 1);
+        .run(subHashValue, eventId, 'delivery', 1, 1);
 
-    insert(null);
-    insert(null);
-    insert('event-1');
-    expect(() => insert('event-1')).toThrow(/UNIQUE/i);
-    expect(count(sqlite, 'usage_log')).toBe(3);
+    insert('sub-a', null);
+    insert('sub-a', null);
+    insert('sub-a', 'event-1');
+    expect(() => insert('sub-a', 'event-1')).toThrow(/UNIQUE/i);
+    // 0002 起唯一性按 (sub_hash, event_id)：B 不会被 A 的事件 id 挡住。
+    insert('sub-b', 'event-1');
+    expect(count(sqlite, 'usage_log')).toBe(4);
   });
 });
 
@@ -548,6 +563,12 @@ describe('admin 元数据只在 D1 侧', () => {
       usage24h: 0,
       pendingDeletions: { total: 0, byState: {}, open: 0, oldestAgeMs: null, olderThan24h: 0 },
       deletionAlert: { scheduled: false, reason: 'none' },
+      configBackfill: {
+        legacy_source_configured: false,
+        admin_config_rows: 0,
+        missing_keys: [],
+        needs_backfill: false,
+      },
     });
   });
 
@@ -838,6 +859,146 @@ describe('admin 元数据只在 D1 侧', () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(body);
+  });
+});
+
+describe('配置迁移与 schema 失败关闭', () => {
+  const envFor = (db: MetaD1 | undefined): Env =>
+    ({ DB: db, SESSION_SECRET: 'test-secret', APP_ENV: 'test' }) as unknown as Env;
+
+  const legacyRows = [
+    {
+      key: 'llm',
+      value: { providers: [{ id: 'openai', models: ['gpt-4o-mini'] }], order: ['openai/gpt-4o-mini'], timeoutMs: 12000, maxToolIterations: 4 },
+      version: 3,
+    },
+    {
+      key: 'alerts',
+      value: { enabled: true, complaintRateThreshold: 0.02, degradationRateThreshold: 0.2, toEmail: 'ops@example.com' },
+      version: 2,
+    },
+    {
+      key: 'agent_docs',
+      value: [{ id: 'doc-1', name: 'identity', kind: 'identity', content: '你是 Jennifer', enabled: true, sort_order: 10, version: 1, updated_at: '2026-01-01T00:00:00.000Z' }],
+      version: 1,
+    },
+  ];
+
+  const legacyEnv = (db: MetaD1): Env =>
+    ({
+      ...envFor(db),
+      JNIFY_DATA_URL: 'https://data.example',
+      JNIFY_DATA_KEY: 'k',
+      SESSION_SECRET: 'test-secret',
+    }) as unknown as Env;
+
+  it('0001 缺失时 config/docs 路由返回 503 d1 schema not ready', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    openDbs.push(sqlite);
+    sqlite.exec(MIGRATIONS[0] ?? '');
+    const env = envFor(new SqliteD1(sqlite) as unknown as MetaD1);
+    const app = makeApp(env);
+    const headers = { Cookie: await adminCookie(), 'Content-Type': 'application/json' };
+
+    for (const [method, path, body] of [
+      ['GET', '/admin/api/config/llm', undefined],
+      ['PUT', '/admin/api/config/alerts', '{}'],
+      ['GET', '/admin/api/docs', undefined],
+      ['POST', '/admin/api/docs', JSON.stringify({ name: 'x', content: 'y' })],
+    ] as const) {
+      const res = await app.request(path, { method, headers, body }, env);
+      expect(res.status, `${method} ${path}`).toBe(503);
+      expect(await res.json()).toEqual({ detail: 'd1 schema not ready' });
+    }
+  });
+
+  it('backfill 支持 dry_run、写入 D1 admin_config、重复执行幂等，updated_at 为整数毫秒', async () => {
+    const { db, sqlite } = fresh();
+    const env = legacyEnv(db);
+    const legacyCalls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      legacyCalls.push(String(url));
+      return new Response(JSON.stringify(legacyRows), { headers: { 'Content-Type': 'application/json' } });
+    });
+    const headers = { Cookie: await adminCookie(), 'Content-Type': 'application/json' };
+
+    const dry = await makeApp(env).request(
+      '/admin/api/config/backfill',
+      { method: 'POST', headers, body: JSON.stringify({ dry_run: true }) },
+      env,
+    );
+    expect(dry.status).toBe(200);
+    const dryBody = (await dry.json()) as {
+      dry_run: boolean;
+      imported: { key: string; action: string }[];
+      skipped: unknown[];
+      missing: string[];
+    };
+    expect(dryBody.dry_run).toBe(true);
+    expect(dryBody.imported.map((row) => row.key).sort()).toEqual(['agent_docs', 'alerts', 'llm']);
+    expect(dryBody.imported.every((row) => row.action === 'would_write')).toBe(true);
+    expect(dryBody.skipped).toEqual([]);
+    expect(dryBody.missing).toEqual([]);
+    expect(count(sqlite, 'admin_config')).toBe(0);
+    expect(legacyCalls[0]).toContain('/rest/v1/system_config');
+    expect(legacyCalls[0]).toContain('in.%28llm%2Calerts%2Cagent_docs%29');
+
+    const write = await makeApp(env).request(
+      '/admin/api/config/backfill',
+      { method: 'POST', headers, body: JSON.stringify({}) },
+      env,
+    );
+    expect(write.status).toBe(200);
+    const writeBody = (await write.json()) as { imported: { key: string; version: number; action: string }[] };
+    expect(writeBody.imported.map((row) => row.key).sort()).toEqual(['agent_docs', 'alerts', 'llm']);
+    expect(writeBody.imported.every((row) => row.action === 'written' && row.version === 1)).toBe(true);
+    expect(count(sqlite, 'admin_config')).toBe(3);
+
+    const llm = adminConfigRow(sqlite, 'llm');
+    expect(JSON.parse(String(llm?.value))).toEqual(legacyRows[0]?.value);
+    expect(Number.isInteger(llm?.updated_at)).toBe(true);
+    expect(Number(llm?.updated_at)).toBeGreaterThan(Date.now() - 60_000);
+
+    const again = await makeApp(env).request(
+      '/admin/api/config/backfill',
+      { method: 'POST', headers, body: JSON.stringify({}) },
+      env,
+    );
+    const againBody = (await again.json()) as { imported: unknown[]; skipped: { key: string }[] };
+    expect(againBody.imported).toEqual([]);
+    expect(againBody.skipped.map((row) => row.key).sort()).toEqual(['agent_docs', 'alerts', 'llm']);
+    expect(adminConfigRow(sqlite, 'llm')?.version).toBe(1);
+  });
+
+  it('admin_config 为空但配置了 JNIFY_DATA_*：/api/meta 标记 needs_backfill 并告警', async () => {
+    const { db } = fresh();
+    const env = legacyEnv(db);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await makeApp(env).request(
+        '/admin/api/meta',
+        { headers: { Cookie: await adminCookie() } },
+        env,
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        configBackfill: {
+          legacy_source_configured: boolean;
+          admin_config_rows: number;
+          missing_keys: string[];
+          needs_backfill: boolean;
+        };
+      };
+      expect(body.configBackfill).toEqual({
+        legacy_source_configured: true,
+        admin_config_rows: 0,
+        missing_keys: ['llm', 'alerts', 'agent_docs'],
+        needs_backfill: true,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('/admin/api/config/backfill'));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

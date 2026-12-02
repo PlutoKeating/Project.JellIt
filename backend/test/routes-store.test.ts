@@ -9,7 +9,10 @@ import { createHash } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
+import { subHash } from '../src/lib/causally';
 import { createLocalHubBinding } from './helpers/local-hub';
+import { MemoryBucket } from './helpers/memory-r2';
+import { openMigratedD1 } from './helpers/sqlite-d1';
 
 const CLIENT_IDS = ['jellit-app', 'jellit-web'];
 const SUB = 'user-task5';
@@ -223,7 +226,9 @@ describe('Worker 路由与每用户 store', () => {
 
     const profile = await call('/v1/me/profile');
     expect(profile.status).toBe(200);
-    expect(((await profile.json()) as { id: string }).id).toBe(SUB);
+    const profileBody = (await profile.json()) as Record<string, unknown>;
+    expect(profileBody.account_id).toBe(await subHash(SUB));
+    expect(profileBody).not.toHaveProperty('id');
   });
 
   it('健康检查与账号删除回调仍可达', async () => {
@@ -239,5 +244,93 @@ describe('Worker 路由与每用户 store', () => {
     );
     // 未绑定 D1 时 fail closed，不声称已删除。
     expect(deletion.status).toBe(503);
+  });
+
+  it('usage_log.event_id 只接受 UUID/hash，同一账号内去重', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    env = { ...env, DB: d1 as unknown as D1Database } as Env;
+    app = makeApp(env);
+
+    const invalid = await call('/v1/metrics/events', {
+      method: 'POST',
+      body: JSON.stringify({ event_type: 'capture', event_id: 'arbitrary text' }),
+    });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toEqual({ detail: 'event_id must be a UUID or hex hash' });
+
+    const eventId = crypto.randomUUID();
+    for (let i = 0; i < 2; i += 1) {
+      const ok = await call('/v1/metrics/events', {
+        method: 'POST',
+        body: JSON.stringify({ event_type: 'capture', event_id: eventId }),
+      });
+      expect(ok.status).toBe(200);
+    }
+    const rows = sqlite.prepare('SELECT count(*) AS n FROM usage_log').get() as { n: number };
+    expect(Number(rows.n)).toBe(1);
+    sqlite.close();
+  });
+
+  it('DELETE /v1/me/data 清掉资料、事项、R2 对象与 D1 索引', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const bucket = new MemoryBucket();
+    env = {
+      ...env,
+      DB: d1 as unknown as D1Database,
+      JELLIT_OBJECTS: bucket as unknown as R2Bucket,
+    } as Env;
+    app = makeApp(env);
+
+    const putProfile = await call('/v1/me/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ nickname: '小P' }),
+    });
+    expect(putProfile.status).toBe(200);
+
+    const upload = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1, 2, 3, 4]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(upload.status).toBe(201);
+    const attachmentId = ((await upload.json()) as { id: string }).id;
+    expect(bucket.objects.size).toBe(1);
+
+    const deleted = await call('/v1/me/data', { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body.deleted_attachments).toBe(1);
+    expect(body.deleted_object_index_rows).toBe(1);
+    expect(String(body.message)).toContain('含附件');
+
+    const profile = await call('/v1/me/profile');
+    expect(profile.status).toBe(200);
+    expect(((await profile.json()) as { nickname: string | null }).nickname).toBeNull();
+    expect(await binding.hubFor(SUB).listItems()).toEqual([]);
+
+    const gone = await call(`/v1/attachments/${attachmentId}`);
+    expect(gone.status).toBe(404);
+    expect(bucket.objects.size).toBe(0);
+    const index = sqlite.prepare('SELECT count(*) AS n FROM object_index').get() as { n: number };
+    expect(Number(index.n)).toBe(0);
+    sqlite.close();
+  });
+
+  it('R2 不可用时 DELETE /v1/me/data 503，并说明附件未删除', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    env = { ...env, DB: d1 as unknown as D1Database } as Env;
+    app = makeApp(env);
+
+    await call('/v1/me/profile', { method: 'PUT', body: JSON.stringify({ nickname: '小P' }) });
+    const deleted = await call('/v1/me/data', { method: 'DELETE' });
+    expect(deleted.status).toBe(503);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body.deleted_attachments).toBe(false);
+    expect(String(body.message)).toContain('附件和导出对象未删除');
+    expect(String(body.message)).not.toContain('全部数据已删除');
+    // DO 侧已清空，资料读回空。
+    const profile = await call('/v1/me/profile');
+    expect(((await profile.json()) as { nickname: string | null }).nickname).toBeNull();
+    sqlite.close();
   });
 });

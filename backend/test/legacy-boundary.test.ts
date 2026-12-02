@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeApp } from '../src/app';
+import { createSessionToken } from '../src/lib/admin-auth';
+import { LEGACY_ADMIN_ROUTES, LEGACY_BACKFILL_ROUTE } from '../src/routes/admin';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8');
@@ -68,5 +70,37 @@ describe('旧数据服务边界', () => {
     const env = { APP_ENV: 'development' } as never;
     const res = await makeApp(env).request('/auth/verify');
     expect(res.status).toBe(404);
+  });
+
+  it('admin.ts 只保留两个命名看板 + 一个一次性迁移端点（Task 6 删除）', () => {
+    const src = read('src/routes/admin.ts');
+    expect(LEGACY_ADMIN_ROUTES).toEqual(['/api/metrics/closure', '/api/costs']);
+    expect(LEGACY_BACKFILL_ROUTE).toBe('/api/config/backfill');
+    // 两个看板各一次 restGet；迁移端点只把 c.get('db') 交给 lib/legacy-config.ts。
+    expect(src.match(/\brestGet\s*[<(]/g) ?? []).toHaveLength(2);
+    expect(src.match(/\bmakeDb\s*\(/g) ?? []).toHaveLength(1);
+    expect(src.match(/c\.get\(['"]db['"]\)/g) ?? []).toHaveLength(3);
+    expect(read('src/lib/legacy-config.ts')).toContain("'system_config'");
+    for (const route of LEGACY_ADMIN_ROUTES) {
+      expect(src).toContain(`admin.get('${route}'`);
+    }
+    expect(src).toContain(`admin.post(LEGACY_BACKFILL_ROUTE`);
+    expect(src).toContain('LEGACY（Task 6 删除）');
+  });
+
+  it('旧数据服务未配置时两个看板路由都 503，而不是回退到 DO', async () => {
+    const env = { APP_ENV: 'development', SESSION_SECRET: 'test-secret' } as never;
+    const cookie = `jnify_admin=${await createSessionToken('test-secret', 'admin')}`;
+    const app = makeApp(env);
+    for (const route of LEGACY_ADMIN_ROUTES) {
+      const res = await app.request(`/admin${route}`, { headers: { Cookie: cookie } }, env);
+      expect(res.status, route).toBe(503);
+      expect(await res.json()).toEqual({ detail: 'data service not configured' });
+    }
+    const backfill = await app.request(`/admin${LEGACY_BACKFILL_ROUTE}`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    }, env);
+    expect(backfill.status).toBe(503);
   });
 });

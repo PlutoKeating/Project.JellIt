@@ -19,7 +19,7 @@
 | `JNIFY_DATA_URL` | Worker 访问 jnify-data 的地址（生产 `https://data.jnify.plutokeating.beer`，经 Cloudflare Tunnel） | CF Worker Secrets；本地 `backend/.dev.vars` 指向 `http://127.0.0.1:8789` | `wrangler secret put JNIFY_DATA_URL` |
 | `JNIFY_DATA_KEY` | jnify-data 的服务密钥（只有 Worker 持有；App 不持有） | 服务器上 `data/.env`（`./start.sh` 第一次运行时生成，权限 600）+ CF Worker Secrets，两边必须相同 | 轮换：改 `data/.env` 后 `./start.sh`，再 `wrangler secret put JNIFY_DATA_KEY`；`./start.sh --key` 只在服务器终端查看 |
 | `ID_ISSUER`（可选） | Worker 验签用的账号服务地址（PlutoKeating 账号，OIDC issuer） | 非敏感；缺省 `https://id.plutokeating.beer/`，一般不设 | 只在换账号服务时设置 |
-| `LLM_API_BASE/LLM_API_KEY/LLM_MODEL` | 旧版兼容环境变量，非 v0.3 Jennifer 主配置通道 | CF 变量/密钥（可留空） | 当前 provider/key/model 由 Admin 写入 `system_config.llm` 并热加载；不应在文档或仓库写真值 |
+| `LLM_API_BASE/LLM_API_KEY/LLM_MODEL` | 旧版兼容环境变量，非 v0.3 Jennifer 主配置通道 | CF 变量/密钥（可留空） | 当前 provider/key/model 由 Admin 写入 D1 `admin_config.llm` 并热加载（旧 `system_config` 用 `/admin/api/config/backfill` 导入）；不应在文档或仓库写真值 |
 | Android 签名 keystore 及口令 | 前端 release APK/AAB 签名（v0.1.2 起固定签名，支持覆盖更新） | GitHub Actions Secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`（已存）+ 本机 `~/.android/jnify-release.jks`（**不入库，务必备份**） | `gh secret set` |
 | App Link 校验指纹（SHA-256） | 原用于邮件确认/重置回调唤起 App；2026-10-07 起 App 不再声明 App Link，文件仍在 `website/public/.well-known/assetlinks.json` | **公开值，非密钥** → 直接入仓库该 JSON（无需 secret）；值=`9d9018a5…369d6b3`（release 证书，轮换签名才需更新） | 证书轮换时更新 JSON |
 | 本地开发配置 | 本地 `wrangler dev`（`JNIFY_DATA_URL/KEY` 指向本地 jnify-data，开发密钥写在 `data` 的 dev 脚本里） | `backend/.dev.vars`（gitignored，模板 `.dev.vars.example`） | 本机维护 |

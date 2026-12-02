@@ -20,4 +20,4 @@
 
 ## 3. 收件人与阈值
 
-告警收件邮箱与阈值在 admin 面板配置（`/admin/api/config/alerts`），存在 `system_config` 里；另一条告警通道是 GitHub Issues（`GH_PAT`）。
+告警收件邮箱与阈值在 admin 面板配置（`/admin/api/config/alerts`），存在 D1 `admin_config` 里；旧 jnify-data `system_config.alerts` 用 `/admin/api/config/backfill` 一次性导入。另一条告警通道是 GitHub Issues（`GH_PAT`）。

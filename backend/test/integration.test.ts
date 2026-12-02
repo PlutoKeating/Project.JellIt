@@ -167,12 +167,15 @@ describe('integration e2e（Worker + 每用户 DO store）', () => {
     expect(await hub.countNudgesForItem(itemId)).toBe(1); // 该轮抑制 nudge，nudge 数不变
   });
 
-  it('signals accepted and me/data deletes all JellIt data', async () => {
+  it('signals accepted and me/data purges DO rows; missing R2 fails closed instead of claiming full deletion', async () => {
     const s = await call('/v1/signals', { method: 'POST', body: JSON.stringify({ signal_type: 'usage', payload: { free_slot: true } }) });
     expect(s.status).toBe(200);
     const d = await call('/v1/me/data', { method: 'DELETE' });
-    expect(d.status).toBe(200);
-    expect(((await d.json()) as { message: string }).message).toBe('已删除你在 JellIt 的全部数据');
+    // 本测试没有 R2/D1 绑定：DO 已清空，但附件无法删除，必须 503 说明部分完成。
+    expect(d.status).toBe(503);
+    const body = (await d.json()) as { message: string; deleted_attachments: boolean };
+    expect(body.deleted_attachments).toBe(false);
+    expect(body.message).toContain('附件和导出对象未删除');
     expect(await binding.hubFor('user-integration').listItems()).toEqual([]);
   });
 });

@@ -18,7 +18,7 @@
     │  身份：Supabase JWT → userId（无会话 id、服务端无状态）
     ▼
 [ backend/src/services/agent.ts · runAgent(db, userId, message, history) ]
-    │  1. 读 LLM 配置（system_config.llm，热加载）
+    │  1. 读 LLM 配置（D1 admin_config.llm，热加载）
     │  2. 组装 messages = [system] + history + [user]
     │  3. 循环（≤ maxToolIterations 轮）：
     │     └→ callLlm → 按 order 条目/provider key 依次尝试 → chatOpenAI
@@ -57,7 +57,7 @@ messages = [
 
 ### 2.2 调用与失败切换（`lib/llm.ts`）
 
-- `callLlm(db, ...)` → `loadLlmConfig(db)`（`system_config.llm`，TTL 缓存 + admin PUT 主动失效）→ `callLlmWithConfig(cfg, ...)`。
+- `callLlm(db, ...)` → `loadLlmConfig(db)`（D1 `admin_config.llm`，TTL 缓存 + admin PUT 主动失效）→ `callLlmWithConfig(cfg, ...)`。
 - 尝试顺序 = 配置的 `order` 数组，元素为 **`providerID/modelID` 复合条目**（v0.2.0 起，兼容旧纯 provider id）。
 - 单个条目内按该 provider 的 `apiKeys` 数组轮换 key；`HTTP 非 2xx / 超时 / 空完成` 均记为失败，切换到下一个条目。
 - 全部失败 → 抛出聚合错误，`runAgent` 返回降级文案（`degraded: true`）：
@@ -134,7 +134,7 @@ messages = [
 ## 七、人格设定修改途径（现状：仅代码）
 
 - 唯一途径：修改 `services/agent.ts` 的 `SYSTEM_PROMPT` 常量（及 `buildSystemPrompt`）→ 部署 Worker 后对所有用户生效。
-- **无** admin UI 配置、**无** `system_config` 覆盖、**无**多人格/多模型人格分流。
+- **无** admin UI 配置、**无** `admin_config` 覆盖、**无**多人格/多模型人格分流。
 
 ## 八、注入的人格设定文件 / 用户特殊设定 / 永久记忆（现状：均无）
 
@@ -147,7 +147,7 @@ messages = [
 
 ### 9.1 生产配置快照
 
-`system_config.llm`（version 2）：`timeoutMs=30000`，`maxToolIterations=12`，order 共 8 条：
+`admin_config.llm`（version 2）：`timeoutMs=30000`，`maxToolIterations=12`，order 共 8 条：
 
 ```text
 opencode-go/gpt-5.6-luna
@@ -198,7 +198,7 @@ openrouter/thinkingmachines/inkling:free
 | --- | --- | --- |
 | 会话管理 | 无 conversation id、前端内存态、刷新即丢 | 客户端本地持久化历史（sqflite/SharedPreferences）+ 可选服务端会话表 |
 | 永久记忆 | 无记忆表 | 新增 `agent_memories` 表（用户级、agent 可写、可向量化），或先用"用户备忘"表最小实现 |
-| 人格配置化 | 代码常量唯一途径 | admin 增加"人格设定"配置项（system prompt 模板可编辑 + 版本化），或 `system_config` 覆盖 |
+| 人格配置化 | 代码常量唯一途径 | admin 增加"人格设定"配置项（system prompt 模板可编辑 + 版本化），或 `admin_config` 覆盖 |
 | 用户特殊设定 | 无 per-user 指令 | 新增 `users.agent_prefs`（语气/称呼/偏好类目/禁提主题）注入 prompt |
 | 上下文增强 | 无事项概览/RAG | 首轮注入用户事项摘要（≤N 条）+ 护栏概要，控制 token 预算 |
 | 流式输出 | 一次性返回 | 前端 SSE/流式渲染（M2） |

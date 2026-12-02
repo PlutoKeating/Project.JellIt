@@ -49,7 +49,8 @@ export async function getConfig(
 }
 
 export async function putConfig(db: ConfigDb, key: string, value: unknown): Promise<{ version: number }> {
-  const at = new Date().toISOString();
+  // admin_config.updated_at 在 migrations/0001 是 INTEGER，统一写毫秒时间戳（与 meta/d1 的告警冷却一致）。
+  const at = Date.now();
   await db
     .prepare(
       `INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)

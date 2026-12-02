@@ -15,15 +15,15 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |
-| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据（删 `users` 行，级联清空业务表）；返回 `{ deleted_commitments, deleted_signals, message }`。**不删账号**：CausallyID 账号在账号设置里管理；账号级删除由 `/api/auth/events` 接收 RISC 事件 |
+| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据：每用户 DO 全部表（含 `meta` 资料、记忆、事件）、R2 附件/导出对象、D1 `object_index` 行；返回 `{ deleted_commitments, deleted_signals, deleted_attachments, deleted_object_index_rows, message }`。R2/D1 不可用时返回 503 且明确说明“事项已删、附件未删”，不谎报全部删除。**不删账号**：CausallyID 账号在账号设置里管理；账号级删除由 `/api/auth/events` 接收 RISC 事件 |
 | POST | `/v1/llm/draft` | 旧版兼容草稿端点（模板降级）；Jennifer 对话内的草稿使用 `/v1/jennifer/chat` 工具链 |
-| GET | `/v1/me/profile` | 当前用户资料（`{ id, nickname }`；昵称来自 `users` 表，可空） |
+| GET | `/v1/me/profile` | 当前用户资料（`{ account_id, nickname }`；`account_id` 是 sub 的 sha256，不返回原始 sub；昵称来自每用户 DO 的 `meta`，可空） |
 | PUT | `/v1/me/profile` | 更新昵称（用户名，**非唯一**）：`{ nickname }`，空/超 64 字符 → 400 |
 | PUT | `/v1/me/timezone` | 更新用户时区（IANA，如 `Asia/Shanghai`）；静默时段按该时区计算 |
 | POST | `/v1/jennifer/chat` | 与 Jennifer 对话：`{ message, history?, context?, session_id?, new_session?, stream? }` → 自然语言事项 CRUD / 节奏策略 / 记忆 / 草稿；`stream: true` 时返回 SSE 事件流；默认返回 `{ reply, toolResults, degraded }` |
 | POST | `/v1/jennifer/undo` | 一键撤销 agent 数据改动：`{ action_id }`（活跃会话内卡片入口，服务端 24h 保留期） |
 | GET | `/v1/rhythm` | 返回当前用户全部类目的提醒节奏策略（本地执行引擎消费 agent 写入的策略） |
-| POST | `/v1/metrics/events` | 匿名指标事件：`event_type ∈ capture/nudge_sent/nudge_opened/decision/rescue_action/complaint`（不含事项内容） |
+| POST | `/v1/metrics/events` | 匿名指标事件：`event_type ∈ capture/nudge_sent/nudge_opened/decision/rescue_action/complaint`（不含事项内容）。可选 `event_id` 只接受 UUID 或十六进制 hash（32/40/64 位）；唯一性按 `(sub_hash, event_id)`，同一账号重试不重复计数 |
 | POST | `/v1/geo/reverse` | 天地图逆地理编码代理（服务端 `TIANDITU_KEY`，坐标二次模糊化，仅返回城市/地址文本） |
 | POST | `/api/auth/events` | CausallyID RISC 账号删除推送：body 是 `secevent+jwt`（ES256、`account-purged`、带 `jti`）。校验失败 `400`、事件体超过 64 KiB `413`、D1 未绑定或写入失败 `503 {"detail":"deletion_not_ready"}`。`deleted_subs` 与 `pending_deletions` 同一 D1 batch 提交后，只有 `DELETION_CONSUMER_READY=1` 才回 `202 {"state":"pending"}`；消费者未就绪（生产默认 `0`）时任务已持久化但仍回 503，平台会继续重试，绝不谎报已清理。同一 `sub`/`jti` 重放幂等；消费者删除 pending 行后重放会安全重建，`deleted_subs` 继续阻断访问 |
 | GET | `/health` | 健康检查 |
@@ -40,14 +40,15 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/admin/api/models/providers` | models.dev 供应商列表（公开 API；每项含 id/name/baseUrl（由 api 字段推导，无法推导为 null）/models） |
 | GET | `/admin/api/models/provider/{id}` | 某供应商及其模型列表 |
 | GET/PUT | `/admin/api/config/alerts` | 告警阈值（投诉率/降级率/收件邮箱） |
+| POST | `/admin/api/config/backfill` | 一次性把 jnify-data `system_config` 的 `llm`/`alerts`/`agent_docs` 导入 D1 `admin_config`；body `{ dry_run?: true, keys?: [] }`，重复执行幂等。`JNIFY_DATA_*` 未配置 → 503 |
 | POST | `/admin/api/alerts/test` | 测试告警（GitHub Issues + SMTP 双通道） |
-| GET | `/admin/api/metrics/closure?days=N` | 闭环率看板（72h 内 done/deferred/abandoned/rescued 比例） |
+| GET | `/admin/api/metrics/closure?days=N` | **Legacy（Task 6 删除）**：仍读 jnify-data `v_closure_rate`；`JNIFY_DATA_*` 未配置 → 503 |
 | GET/POST/PUT/DELETE | `/admin/api/docs` | Jennifer 官方文档集 CRUD（identity/workflow/tools + 自定义/skill；保存即热重载） |
 | PUT | `/admin/api/docs/reorder` | 文档排序 `{ ids }` |
 | GET | `/admin/api/memories?user_id=` | 按用户查看结构化记忆 |
 | DELETE | `/admin/api/memories/:id` | 删除单条记忆（不提供编辑） |
 | POST | `/admin/api/playground` | LLM playground：`{ message, context?, new_session?, history? }` → `{ systemPrompt, promptTokens, latencyMs, reply, toolResults, degraded }` |
-| GET | `/admin/api/costs?days=N` | 成本/降级聚合（按日/provider/model：调用量、成功率、降级率、均耗时、tokens） |
+| GET | `/admin/api/costs?days=N` | **Legacy（Task 6 删除）**：仍读 jnify-data `agent_call_logs`；`JNIFY_DATA_*` 未配置 → 503 |
 | GET | `/admin` | 管理面板 SPA |
 
 > 频控口径（Q1 定案）：**无硬编码提醒次数上限**；仅保留安静时段（按用户时区）与窗口级 nudge 去重；频率管理由 Jennifer agent 通过节奏策略（`rhythm_policies`）动态决定。

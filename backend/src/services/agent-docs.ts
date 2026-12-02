@@ -123,15 +123,17 @@ export async function buildSystemPromptWithDocs(
 ): Promise<string> {
   const docs = await getEnabledDocs(db);
   const parts = docs.map((d) => d.content.trim());
-  if (!parts.length) {
-    return buildFallbackPrompt(opts.now ?? new Date(), opts.timezone ?? 'UTC');
-  }
   const now = opts.now ?? new Date();
   const tz = opts.timezone ?? 'UTC';
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  parts.push(
-    `【当前时间上下文】今天是 ${date}（用户时区：${tz}）。涉及"今天/明天/这周/月底"等相对时间表达时，必须以上述当前日期为准计算具体日期，不得使用训练数据中的年份。`,
-  );
+  if (!parts.length) {
+    // 无官方文档集时仍要保留时间上下文与新会话记忆注入，不能直接 return 兜底文案。
+    parts.push(buildFallbackPrompt(now, tz));
+  } else {
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    parts.push(
+      `【当前时间上下文】今天是 ${date}（用户时区：${tz}）。涉及"今天/明天/这周/月底"等相对时间表达时，必须以上述当前日期为准计算具体日期，不得使用训练数据中的年份。`,
+    );
+  }
   if (opts.newSession) {
     const memoryDoc = await buildUserMemoryDoc(hub);
     if (memoryDoc.trim()) {

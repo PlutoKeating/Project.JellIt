@@ -2,7 +2,7 @@
 // 先查 event_id 重放，再写领域状态，最后追加事件、推进修订与 outbox。
 // 路由和 Jennifer agent 只能经这些方法改事项，不直接写 DO 表。
 import { captureValues } from '../services/capture';
-import { initSchema } from '../do/schema';
+import { initSchema, SCHEMA_VERSION } from '../do/schema';
 import {
   BadRequestError,
   ConflictError,
@@ -1417,10 +1417,17 @@ export class UserStore {
         'outbox',
         'guardrails',
         'rhythm',
+        'deletion_receipts',
         'items',
+        // meta 也属于用户数据（profile.nickname / profile.timezone 都在这里）。
+        // schema_version 是内部版本号，重建后立即写回，不保留任何用户键。
+        'meta',
       ]) {
         sql.prepare(`DELETE FROM ${table}`).run();
       }
+      sql
+        .prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?)')
+        .run('schema_version', String(SCHEMA_VERSION), nowIso());
       return { deleted_commitments: commitments, deleted_signals: signals };
     });
   }

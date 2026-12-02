@@ -27,7 +27,7 @@ new_sqlite_classes = ["UserHub"]
 # 跨用户账号/设备/到期待处理/对象索引与账号删除墓碑。
 # deleted_subs 是 410 的来源；pending_deletions 保留原始 sub 与 jti，供删除消费者执行后清除。
 # migrations/0001_meta.sql 补 accounts/devices/due_windows/object_index/usage_log/admin_config，
-# 仍然只放索引与元数据，不存正文。
+# 仍然只放索引与元数据，不存正文；0002 把 usage_log 事件唯一性改为 (sub_hash, event_id)。
 [[d1_databases]]
 binding = "DB"
 database_name = "jellit"

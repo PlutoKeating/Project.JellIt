@@ -278,6 +278,17 @@ export async function deleteIndexes(
   };
 }
 
+/**
+ * 用户主动删除账号数据时硬删对象索引（不是软删）。
+ * 只应在 deleteAccountObjects 已成功删除 R2 对象后调用；失败时保留索引，
+ * 让调用方返回“附件未删完”，而不是谎报全部删除。
+ */
+export async function purgeObjectIndexes(db: MetaDb, sub: string): Promise<number> {
+  const hash = await hashedSub(sub);
+  const result = await db.prepare('DELETE FROM object_index WHERE sub_hash = ?').bind(hash).run();
+  return Number(result.meta.changes);
+}
+
 /** 删除任务超过这个年龄仍未完成就告警。 */
 export const DELETION_BACKLOG_ALERT_MS = 86_400_000;
 

@@ -116,6 +116,8 @@ now.get('/', async (c) => {
       tz,
     );
     if (nudgeId) {
+      // 已知遗留：状态推进是独立的 system_fact item.updated 事件，没有和 nudge.created 放在同一事务。
+      // Task 7 把“选窗口 + 建提醒 + 置 nudged”收进一个专用事务；在此之前保留这条显式注释，避免被误认为原子。
       await hub.updateItem({ itemId: best.item.id, patch: { status: 'nudged' }, authority: 'system_fact' });
     }
   }

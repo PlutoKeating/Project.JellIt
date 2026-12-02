@@ -26,9 +26,19 @@ describe('GET /v1/me/profile', () => {
 });
 
 describe('DELETE /v1/me/data', () => {
-  it('uses JellIt in the public receipt', () => {
+  it('deletes DO rows, then R2 objects and D1 index; partial failure is not reported as full deletion', () => {
     const src = read('src/routes/me.ts');
-    expect(src).toContain("message: '已删除你在 JellIt 的全部数据'");
+    expect(src).toContain('deleteAllData()');
+    expect(src).toContain('deleteAccountObjects');
+    expect(src).toContain('purgeObjectIndexes');
+    expect(src).toContain("message: '已删除你在 JellIt 的全部数据（含附件）'");
+    expect(src).toContain('附件和导出对象未删除');
+  });
+
+  it('profile never returns the raw CausallyID sub', () => {
+    const src = read('src/routes/me.ts');
+    expect(src).toContain('account_id');
+    expect(src).not.toContain("id: c.get('userId')");
   });
 });
 

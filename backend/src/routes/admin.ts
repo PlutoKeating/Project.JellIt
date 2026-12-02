@@ -6,6 +6,7 @@ import { restGet, makeDb, type Db } from '../db';
 import { getConfig, putConfig, invalidateConfig } from '../lib/config-store';
 import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie, clearAdminCookie, requireAdmin } from '../lib/admin-auth';
 import { listModelProviders } from '../lib/llm';
+import { backfillAdminConfig, BACKFILL_CONFIG_KEYS } from '../lib/legacy-config';
 import { DEFAULT_ALERT_CONFIG, sendGitHubIssue, sendSmtpMail, type AlertConfig } from '../lib/alerts';
 import { listAgentDocs, upsertAgentDoc, deleteAgentDoc, reorderAgentDocs, buildSystemPromptWithDocs } from '../services/agent-docs';
 import { listMemories } from '../services/memory';
@@ -56,6 +57,30 @@ function schemaNotReady(error: unknown): boolean {
   return /no such table|no such column/i.test(message);
 }
 
+/** 0001 未应用时，配置/文档路由与 /api/meta 一样返回 503，而不是 500。 */
+async function requireMetaSchema(c: Context<AdminEnv>, next: () => Promise<void>): Promise<Response | void> {
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  try {
+    await c.env.DB.prepare('SELECT 1 FROM admin_config LIMIT 1').first();
+  } catch (err) {
+    if (schemaNotReady(err)) return c.json({ detail: 'd1 schema not ready' }, 503);
+    throw err;
+  }
+  await next();
+}
+
+admin.use('/api/config/*', requireMetaSchema);
+admin.use('/api/docs', requireMetaSchema);
+admin.use('/api/docs/*', requireMetaSchema);
+admin.use('/api/alerts/*', requireMetaSchema);
+admin.use('/api/playground', requireMetaSchema);
+
+// Task 6 会删除的旧只读看板：仍从 jnify-data 的 PostgREST 视图读取。
+// 这些是 admin.ts 里仅剩的旧数据服务依赖，边界测试按名字钉住它们。
+export const LEGACY_ADMIN_ROUTES = ['/api/metrics/closure', '/api/costs'] as const;
+// 一次性迁移端点也依赖旧数据服务；Task 6 退役 system_config 后与上面两个一起删除。
+export const LEGACY_BACKFILL_ROUTE = '/api/config/backfill' as const;
+
 const ALERT_SEND_TIMEOUT_MS = 10_000;
 
 type DeletionAlertStatus = {
@@ -100,7 +125,7 @@ async function sendDeletionAlert(env: Env, config: AlertConfig, backlog: Pending
   return github || email;
 }
 
-/** 告警配置来自 /admin/api/config/alerts（system_config）；数据服务不可用时按默认配置。 */
+/** 告警配置来自 D1 admin_config（/admin/api/config/alerts）；缺表时按默认配置。 */
 async function configuredAlertConfig(c: Context<AdminEnv>): Promise<AlertConfig> {
   try {
     return (await getConfig(c.env.DB, 'alerts', DEFAULT_ALERT_CONFIG)).value as AlertConfig;
@@ -127,6 +152,26 @@ admin.get('/api/meta', async (c) => {
     ]);
     const alertConfig = await configuredAlertConfig(c);
     const lastAlertAt = await lastDeletionAlertAt(db);
+    const configKeys = await db
+      .prepare(
+        `SELECT key FROM admin_config WHERE key IN (${BACKFILL_CONFIG_KEYS.map(() => '?').join(', ')})`,
+      )
+      .bind(...BACKFILL_CONFIG_KEYS)
+      .all<{ key: string }>();
+    const presentKeys = new Set(configKeys.results.map((row) => row.key));
+    const legacyConfigured = Boolean(c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY);
+    const missingKeys = legacyConfigured ? BACKFILL_CONFIG_KEYS.filter((key) => !presentKeys.has(key)) : [];
+    const configBackfill = {
+      legacy_source_configured: legacyConfigured,
+      admin_config_rows: presentKeys.size,
+      missing_keys: [...missingKeys],
+      needs_backfill: missingKeys.length > 0,
+    };
+    if (configBackfill.needs_backfill) {
+      console.warn(
+        `[jellit] admin_config 缺少 ${missingKeys.join('/')} 而 JNIFY_DATA_* 仍配置；先执行 POST /admin/api/config/backfill，再退役旧数据服务。`,
+      );
+    }
 
     let deletionAlert: DeletionAlertStatus;
     if (pendingDeletions.olderThan24h === 0) {
@@ -146,7 +191,7 @@ admin.get('/api/meta', async (c) => {
       })().catch(() => {});
       scheduleAfterResponse(c, task);
     }
-    return c.json({ ...summary, pendingDeletions, deletionAlert });
+    return c.json({ ...summary, pendingDeletions, deletionAlert, configBackfill });
   } catch (err) {
     if (schemaNotReady(err)) return c.json({ detail: 'd1 schema not ready' }, 503);
     throw err;
@@ -249,6 +294,28 @@ admin.put('/api/config/alerts', async (c) => {
   return c.json({ ok: true, version });
 });
 
+// ---- 一次性配置迁移：jnify-data system_config → D1 admin_config（Task 6 前执行） ----
+// dry_run 只报告；重复执行时值未变的 key 跳过，不递增 version。
+admin.post(LEGACY_BACKFILL_ROUTE, async (c) => {
+  const db = c.env.DB;
+  if (!db) return c.json({ detail: 'd1 not bound' }, 503);
+  const legacy = c.get('db');
+  if (!legacy) return c.json({ detail: 'legacy data service not configured' }, 503);
+  const body = await c
+    .req
+    .json<{ dry_run?: boolean; keys?: string[] }>()
+    .catch((): { dry_run?: boolean; keys?: string[] } => ({}));
+  try {
+    const report = await backfillAdminConfig(db, legacy, {
+      dryRun: body.dry_run === true,
+      keys: Array.isArray(body.keys) ? body.keys : undefined,
+    });
+    return c.json(report);
+  } catch (err) {
+    return c.json({ detail: 'legacy config backfill failed', error: (err as Error).message }, 502);
+  }
+});
+
 admin.post('/api/alerts/test', async (c) => {
   const env = c.env;
   const body = await c.req.json<{ channel?: 'github' | 'email' | 'both' }>().catch((): { channel?: 'github' | 'email' | 'both' } => ({}));
@@ -264,8 +331,11 @@ admin.post('/api/alerts/test', async (c) => {
   return c.json({ ok: true, results });
 });
 
-// ---- 指标看板 ----
+// ---- LEGACY（Task 6 删除）：指标看板仍读 jnify-data 的 v_closure_rate 视图 ----
 admin.get('/api/metrics/closure', async (c) => {
+  if (!c.env.JNIFY_DATA_URL || !c.env.JNIFY_DATA_KEY) {
+    return c.json({ detail: 'legacy data service not configured' }, 503);
+  }
   const days = Number(c.req.query('days') ?? 14);
   const since = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
   const rows = await restGet(c.get('db')!, 'v_closure_rate', {
@@ -368,8 +438,11 @@ admin.post('/api/playground', async (c) => {
   });
 });
 
-// ---- 成本/降级看板（agent_call_logs 聚合） ----
+// ---- LEGACY（Task 6 删除）：成本/降级看板仍读 jnify-data 的 agent_call_logs ----
 admin.get('/api/costs', async (c) => {
+  if (!c.env.JNIFY_DATA_URL || !c.env.JNIFY_DATA_KEY) {
+    return c.json({ detail: 'legacy data service not configured' }, 503);
+  }
   const days = Number(c.req.query('days') ?? 7);
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const rows = await restGet<{

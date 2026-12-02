@@ -59,6 +59,20 @@ describe('agent-docs 装配与热重载', () => {
     expect(prompt).toContain('称呼我为小P');
   });
 
+  it('无官方文档时仍注入新会话记忆与时间上下文（兜底不提前 return）', async () => {
+    await upsertMemory(hub, { key: '称呼', memory_type: 'preference', content: '称呼我为小P' });
+    const prompt = await buildSystemPromptWithDocs(configDb, hub, {
+      now: new Date('2026-08-29T10:00:00Z'),
+      timezone: 'Asia/Shanghai',
+      newSession: true,
+    });
+    expect(prompt).toContain('你是 Jennifer，JellIt 的低打扰行动秘书');
+    expect(prompt).toContain('今天是 2026-08-29');
+    expect(prompt).toContain('用户时区：Asia/Shanghai');
+    expect(prompt).toContain('对您的了解');
+    expect(prompt).toContain('称呼我为小P');
+  });
+
   it('无文档时回退兜底 prompt（v0.2.0 行为）', () => {
     const p = buildFallbackPrompt(new Date('2026-08-29T10:00:00Z'), 'Asia/Shanghai');
     expect(p).toContain('今天是 2026-08-29');
