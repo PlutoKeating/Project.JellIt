@@ -2,10 +2,79 @@ import json
 from pathlib import Path
 import unittest
 import tempfile
+import hashlib
+import os
+import subprocess
+from unittest.mock import patch
 import yaml
 
 
 class ReleaseGraph(unittest.TestCase):
+    def exercise_draft(self, variant):
+        from github import main
+        # Local gh command double. Only these tag/asset endpoints are supported.
+        tag, repo = 'v4.0.0', 'example/jellit'
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            files = []
+            for name in ['app-release.apk','app-release.aab']:
+                (folder/name).write_bytes(f'signed:{name}'.encode())
+                files.append({'name':name,'sha256':hashlib.sha256((folder/name).read_bytes()).hexdigest()})
+            (folder/'release.json').write_text(json.dumps({'version':tag,'files':files}))
+            apk, aab = files
+            good = {'id':91,'name':apk['name'],'size':(folder/apk['name']).stat().st_size,'state':'uploaded','digest':'sha256:'+apk['sha256']}
+            stub = {'id':92,'name':aab['name'],'size':0,'state':'starter','digest':None}
+            release = {'id':42,'tag_name':tag,'draft':True,'assets':[good]}
+            if variant!='retry': release['assets'].append(stub)
+            if variant=='public': release['draft']=False
+            if variant=='nonzero': stub['size']=1
+            if variant=='unknown': stub.pop('state')
+            if variant=='no-id': stub.pop('id')
+            if variant=='wrong-tag': release['tag_name']='v3.0.0'
+            if variant=='uploaded': stub.update(state='uploaded',digest='sha256:'+'1'*64)
+            if variant=='other-conflicts': good['digest']='sha256:'+'1'*64
+            actions=[]; reads=0
+            def gh(command, **kwargs):
+                nonlocal reads
+                cmd=list(map(str,command[1:]))
+                if cmd[:3]==['release','view',tag]:
+                    return json.dumps({'tagName':release['tag_name'],'databaseId':42,'isDraft':release['draft'],'assets':release['assets']})
+                if cmd==['api',f'repos/{repo}/releases/42']:
+                    reads+=1
+                    if reads==2 and variant=='published-between': release['draft']=False
+                    if reads==2 and variant=='replaced-between': stub['id']=93
+                    if reads==2 and variant=='uploaded-between': stub.update(state='uploaded',size=1)
+                    if reads==2 and variant=='unknown-between': stub.pop('state')
+                    if reads==2 and variant=='different-release': release['id']=43
+                    return json.dumps(release)
+                if cmd==['api','--method','DELETE',f'repos/{repo}/releases/assets/92']:
+                    self.assertTrue(release['draft']); self.assertIn(stub,release['assets'])
+                    actions.append('delete:92'); release['assets'].remove(stub); return ''
+                if cmd==['release','upload',tag,str(folder/aab['name'])]:
+                    self.assertNotIn(stub,release['assets']); actions.append('upload:aab')
+                    if variant=='retry' and actions==['upload:aab']:
+                        release['assets'].append(stub); raise subprocess.CalledProcessError(1,cmd,stderr='HTTP 502')
+                    release['assets'].append({**stub,'id':94,'state':'uploaded','size':(folder/aab['name']).stat().st_size,'digest':'sha256:'+aab['sha256']}); return ''
+                if cmd==['release','edit',tag,'--draft=false']:
+                    release['draft']=False; actions.append('publish'); return ''
+                self.fail(cmd)
+            with patch.dict(os.environ,GITHUB_REF_NAME=tag,GITHUB_REPOSITORY=repo), patch('github.subprocess.check_output',side_effect=gh):
+                if variant=='retry':
+                    with self.assertRaises(subprocess.CalledProcessError): main(folder)
+                    main(folder); main(folder)
+                    self.assertEqual(actions,['upload:aab','delete:92','upload:aab','publish'])
+                    self.assertIn(good,release['assets'])
+                else:
+                    with self.assertRaises(ValueError): main(folder)
+                    self.assertEqual(actions,[])
+
+    def test_github_draft_starter_recovers_after_502(self):
+        self.exercise_draft('retry')
+
+    def test_github_refuses_ambiguous_or_non_draft_repairs(self):
+        for variant in ('public','nonzero','unknown','no-id','wrong-tag','uploaded','other-conflicts','published-between','replaced-between','uploaded-between','unknown-between','different-release'):
+            with self.subTest(variant=variant): self.exercise_draft(variant)
+
     def test_migration_refuses_signed_but_different_historical_build(self):
         from verify import check_archive
         with self.assertRaises(ValueError):
