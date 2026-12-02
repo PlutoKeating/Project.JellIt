@@ -1,21 +1,27 @@
 # 官网部署
 
-官网与接口由**同一个 Cloudflare Worker** 托管。当前线上域名是 **https://jnify.plutokeating.beer**；切流目标是 **https://jellit.plutokeating.beer**，DNS/Worker Route 就绪后按 [`cutover.md`](cutover.md) 切换。不再用 Cloudflare Pages，也不再用原来的 `j-nify.arr2018.dpdns.org`（官网）与 `j-nify.williamhvollita.dpdns.org`（接口）。
+目标拓扑（ADR-019）：官网由 Cloudflare Pages 项目 `jellit-web` 托管，接口由同域 Worker `jellit-api` 通过 Worker Route 接管。当前线上仍是 **https://jnify.plutokeating.beer** 的 Worker 静态托管；切流目标是 **https://jellit.plutokeating.beer**，DNS/Route 就绪后按 [`cutover.md`](cutover.md) 切换。切换前不得移除 Worker 的 `[assets]`，否则官网会 404。
 
-## 怎么分流
+## Pages（`jellit-web`）
 
-`backend/wrangler.toml`：
+- 构建：`cd website && npm ci && npm run build`，产物在 `website/dist`。
+- SPA 回退：`website/public/_redirects` 中的 `/* /index.html 200` 会复制到 `dist`，由 Pages 负责深链回退。
+- 部署：`npm run deploy:pages`（内部执行 `wrangler pages deploy dist --project-name jellit-web`）。首次部署在控制台创建项目并绑定自定义域 `jellit.plutokeating.beer`。
+- `/auth/verify` 是 Pages 静态页；不要给 Worker 配这个路由。
 
-- `[assets]` 指向 `website/dist`（Vite 构建产物），`not_found_handling = "single-page-application"`：`/features`、`/privacy` 这类子路由直接打开也返回 `index.html`，由前端路由接管。
-- `run_worker_first = ["/v1/*", "/admin", "/admin/*", "/health"]`：这些路径先进 Worker（接口、管理面板、健康检查），其余都是静态页。
-- 域名是 Worker 的自定义域名，在 Cloudflare 上绑定（不写进 `wrangler.toml`，免得部署令牌需要域名区域的权限）。
+## Worker（`jellit-api`）与路由
+
+- 动态路径：`/api/*`、`/v1/*`、`/admin*`、`/health`。
+- Worker Route 优先于 Pages 静态资源；`_routes.json` 只约束 Pages Functions，不能代替 Route。
+- 当前 `backend/wrangler.toml` 仍有 `[assets] directory = "../website/dist"`，用于切流前的线上官网。切流完成、Pages 域名验证通过后，才移除 `[assets]` 并改由 Route 只接动态路径。
+- 域名是 Worker 的自定义域名/Route，在 Cloudflare 上绑定（不写进本地 `wrangler.toml`，避免部署令牌需要区域权限）。
 
 ## 发布
 
-push `main` 且改动在 `backend/**` 或 `website/**` → `.github/workflows/deploy-backend.yml`：先 `cd website && npm ci && npm run build`，再 `wrangler deploy`。CI 的 website 作业照旧跑 test / lint / build。
+- 官网：Pages 部署（上）。切流后 push `website/**` 应触发 Pages 构建；当前仓库仍由 `.github/workflows/deploy-backend.yml` 构建并随 Worker 发布。
+- 接口：push `main` 且改动在 `backend/**` 或 `website/**` → `.github/workflows/deploy-backend.yml`，先跑 D1 迁移，再 `wrangler deploy`。
+- 本地看合并效果：`cd website && npm run build`，然后 `cd ../backend && npx wrangler dev`，打开 http://localhost:8787（官网）与 http://localhost:8787/health（接口）。Pages 预览可用 `npx wrangler pages dev dist`。
 
-本地看合并后的效果：`cd website && npm run build`，然后 `cd ../backend && npx wrangler dev`，打开 http://localhost:8787 （官网）与 http://localhost:8787/health （接口）。
+## 历史
 
-## 已移除
-
-Pages 专用的 `website/functions/`、`public/_redirects`、`public/_headers`、`.nojekyll`、`scripts/postbuild.mjs`，以及给 App Link 用的 `.well-known/assetlinks.json` / `apple-app-site-association`（App 已不用 App Link）；工作流 `deploy-website.yml`、`sync-worker-domain.yml`。
+Pages 专用的 `website/functions/`、`public/_headers`、`.nojekyll`、`scripts/postbuild.mjs`，以及给 App Link 用的 `.well-known/assetlinks.json` / `apple-app-site-association` 已移除。`public/_redirects` 在 2026-12 的 Pages 切换中重新加入，只用于 SPA 回退。
