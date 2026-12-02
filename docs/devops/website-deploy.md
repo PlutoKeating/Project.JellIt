@@ -5,7 +5,7 @@
 ## Pages（`jellit-web`）
 
 - 构建：`cd website && npm ci && npm run build:pages`，产物在 `website/dist`。Pages 从域名根路径提供资源；直接打开 `/auth/verify` 时也应请求 `/assets/` 下的 JS 和 CSS。
-- SPA 回退：`website/public/_redirects` 中的 `/* /index.html 200` 会复制到 `dist`，由 Pages 负责深链回退。
+- SPA 回退：产物没有顶层 `404.html`，由 [Pages 的内置 SPA 回退](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) 将 `/auth/verify` 等深链交给前端路由。不要添加 `/* /index.html 200`；Wrangler 会将该规则作为可能的循环忽略。
 - 部署：`npm run deploy:pages`（内部执行 `wrangler pages deploy dist --project-name jellit-web`）。首次部署在控制台创建项目并绑定自定义域 `jellit.plutokeating.beer`。
 - `/auth/verify` 是 Pages 静态页；不要给 Worker 配这个路由。
 
@@ -24,4 +24,4 @@
 
 ## 历史
 
-Pages 专用的 `website/functions/`、`public/_headers`、`.nojekyll`、`scripts/postbuild.mjs`，以及给 App Link 用的 `.well-known/assetlinks.json` / `apple-app-site-association` 已移除。`public/_redirects` 在 2026-12 的 Pages 切换中重新加入，只用于 SPA 回退。
+Pages 专用的 `website/functions/`、`public/_headers`、`.nojekyll`、`scripts/postbuild.mjs`，以及给 App Link 用的 `.well-known/assetlinks.json` / `apple-app-site-association` 已移除。
