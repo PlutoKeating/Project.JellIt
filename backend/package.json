@@ -7,6 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "build:jellit-api": "npm run typecheck && wrangler deploy --config wrangler.jellit-api.jsonc --dry-run --outdir dist/jellit-api",
+    "test:jellit-api": "npm run build:jellit-api && node scripts/check-jellit-api.mjs",
     "test": "vitest run",
     "test:workers": "vitest run --config vitest.workers.config.ts",
     "test:integration": "vitest run test/integration.test.ts",

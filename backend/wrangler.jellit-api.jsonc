@@ -1,0 +1,27 @@
+{
+  "name": "jellit-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "USER_HUB", "class_name": "UserHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserHub"] }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "jellit",
+    "database_id": "b10ec3ef-af2a-40cf-b3b6-22333e30abfb",
+    "migrations_dir": "migrations"
+  }],
+  "r2_buckets": [{ "binding": "JELLIT_OBJECTS", "bucket_name": "jellit-objects" }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": {
+    "APP_ENV": "production",
+    "APP_VERSION": "0.3.0",
+    "ALLOWED_HOSTS": "jellit.plutokeating.beer",
+    "CORS_ORIGINS": "https://jellit.plutokeating.beer",
+    "CAUSALLY_ISSUER": "https://id.causally.xyz",
+    "CAUSALLY_CLIENT_IDS": "jellit-app,jellit-web",
+    "DELETION_CONSUMER_READY": "0"
+  }
+}
