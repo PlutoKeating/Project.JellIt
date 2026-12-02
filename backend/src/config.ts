@@ -9,6 +9,8 @@ export interface Env {
   CAUSALLY_CLIENT_IDS?: string;
   /** D1：跨用户索引、删除墓碑与待执行删除任务；生产必须绑定。 */
   DB?: D1Database;
+  /** R2：附件与导出对象；私有桶，对象键 u/<sha256(sub)>/<kind>/<contentId>，无公开 URL。 */
+  JELLIT_OBJECTS?: R2Bucket;
   APP_ENV?: string;
   /** 逗号分隔的 Host 白名单；过渡期同时含 jellit（主）与 jnify（别名）。 */
   ALLOWED_HOSTS?: string;

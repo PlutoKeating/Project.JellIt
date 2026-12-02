@@ -34,6 +34,12 @@ database_name = "jellit"
 database_id = "b10ec3ef-af2a-40cf-b3b6-22333e30abfb"
 migrations_dir = "migrations"
 
+# R2：附件与导出对象。私有桶，无公开 URL；对象键 u/<sha256(sub)>/<kind>/<contentId>，
+# 键里不放原始 sub、文件名或正文。账号维度枚举以 D1 object_index 为准。
+[[r2_buckets]]
+binding = "JELLIT_OBJECTS"
+bucket_name = "jellit-objects"
+
 [vars]
 APP_ENV = "production"
 APP_VERSION = "0.3.0"

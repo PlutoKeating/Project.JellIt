@@ -30,9 +30,13 @@
 
 ## R2
 
-- 状态：占位，Task 1 未绑定。
-- 计划 binding 名：`ATTACHMENTS`（Task 4 实现 R2 附件、导出与删除枚举时加入）。
-- 桶：私有，无公开 URL；对象键使用 `u/<sha256(sub)>/<kind>/<contentId>`。
+- binding：`JELLIT_OBJECTS`
+- 桶：`jellit-objects`（私有，无公开 URL；不配置 `r2.dev` 或自定义公开域）
+- 对象键：`u/<sha256(sub)>/<kind>/<contentId>`，`kind` 当前为 `attachments` / `exports`；
+  键里不放原始 sub、文件名或正文。
+- 账号对象枚举与删除只读 D1 `object_index`，不做桶级前缀列举；孤儿对象不会被猜出来。
+- 导出：`POST /v1/me/export` 返回 JSON manifest、DO 转储引用与对象清单，不内联正文或 HTML。
+- 平台前置：部署前桶必须已在 Cloudflare 账号创建；绑定缺失时上传/读取/导出返回 503。
 
 ## 相关 vars
 
