@@ -292,7 +292,7 @@ interface HandoffBinding {
 }
 
 /** 隐私删除后只留稳定来源 ID 与时间；没有标题、正文、派生值或用户编辑。 */
-interface HandoffTombstone {
+export interface HandoffTombstone {
   schema_version: string;
   source_product: string;
   source_item_id: string;
@@ -934,6 +934,26 @@ export function privacyDeleteHandoff(storage: DbStorage, input: HandoffDeleteInp
     writeMeta(sql, sourceKey(record.source_product, record.source_item_id), JSON.stringify(tombstone), at);
     return receiptFor(sql, tombstone);
   });
+}
+
+/** 读取当前 DO 中所有 handoff 墓碑；备份恢复时用来阻止旧快照复活已删除正文。 */
+export function listHandoffTombstones(sql: SqlDb): HandoffTombstone[] {
+  const rows = sql
+    .prepare("SELECT value FROM meta WHERE key LIKE 'handoff.source:%'")
+    .all<{ value: string }>();
+  return rows
+    .map((row) => parseJson<HandoffRecord>(row.value))
+    .filter((record): record is HandoffTombstone => record !== null && isHandoffTombstone(record));
+}
+
+/** 把当前墓碑重新压回导入后的 DO：删掉同一 item 的正文/来源链接，只保留墓碑键。 */
+export function enforceHandoffTombstones(sql: SqlDb, tombstones: HandoffTombstone[]): void {
+  for (const tombstone of tombstones) {
+    sql.prepare('DELETE FROM items WHERE id = ?').run(tombstone.item_id);
+    sql.prepare('DELETE FROM source_links WHERE item_id = ?').run(tombstone.item_id);
+    sql.prepare('DELETE FROM meta WHERE key = ?').run(itemKey(tombstone.item_id));
+    writeMeta(sql, sourceKey(tombstone.source_product, tombstone.source_item_id), JSON.stringify(tombstone), tombstone.updated_at);
+  }
 }
 
 /**

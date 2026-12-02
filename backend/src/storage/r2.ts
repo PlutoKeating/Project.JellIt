@@ -449,3 +449,39 @@ export async function exportAccount(env: StorageEnv, sub: string, now = Date.now
     objects,
   };
 }
+
+export interface RestoredObject {
+  restored: boolean;
+  key: string;
+}
+
+/**
+ * 备份恢复单个 R2 对象：只有 D1 object_index 仍有存活行、且内容哈希匹配时才写入桶。
+ * 已软删/不存在的索引行返回 restored:false，避免从旧清单恢复已删除附件。
+ */
+export async function restoreAccountObject(
+  env: StorageEnv,
+  sub: string,
+  key: string,
+  body: ArrayBuffer | Uint8Array,
+  contentType = DEFAULT_CONTENT_TYPE,
+): Promise<RestoredObject> {
+  const db = requireDb(env);
+  const bucket = requireBucket(env);
+  const hash = await subHash(sub);
+  const base = `u/${hash}/`;
+  if (!key.startsWith(base) || key.includes('..')) throw new StorageError('invalid_key', 'object key outside account namespace');
+
+  const row = await findIndexedObject(db, hash, key, false);
+  if (!row) return { restored: false, key };
+
+  const bytes = body instanceof Uint8Array ? new Uint8Array(body) : new Uint8Array(body);
+  if ((await sha256Hex(bytes)) !== row.sha256) {
+    throw new StorageError('invalid_content', 'restored object does not match index sha256');
+  }
+  if (bytes.byteLength !== row.bytes) {
+    throw new StorageError('invalid_content', 'restored object does not match index size');
+  }
+  await bucket.put(key, bytes, { httpMetadata: { contentType } });
+  return { restored: true, key };
+}

@@ -18,6 +18,7 @@ import {
 } from '../services/agent-docs';
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
+import { consumePendingDeletions } from '../services/deletion-consumer';
 import {
   DELETION_ALERT_COOLDOWN_MS,
   lastDeletionAlertAt,
@@ -134,6 +135,36 @@ function adminHub(c: Context<AdminEnv>, userId: string): UserData | null {
   if (!c.env.USER_HUB) return null;
   return c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId)) as unknown as UserData;
 }
+
+// ---- Task 8 运维：DO 备份恢复与删除消费者（管理员会话保护） ----
+admin.post('/api/accounts/:userId/dump', async (c) => {
+  const hub = adminHub(c, c.req.param('userId'));
+  if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
+  return c.json(await hub.exportDump());
+});
+
+admin.post('/api/accounts/:userId/restore', async (c) => {
+  const hub = adminHub(c, c.req.param('userId'));
+  if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
+  try {
+    const dump = await c.req.json();
+    return c.json(await hub.importDump(dump));
+  } catch (err) {
+    return c.json({ detail: err instanceof Error ? err.message : 'restore failed' }, 400);
+  }
+});
+
+admin.post('/api/deletions/consume', async (c) => {
+  if (!c.env.DB || !c.env.USER_HUB || !c.env.JELLIT_OBJECTS) {
+    return c.json({ detail: 'deletion consumer bindings not ready' }, 503);
+  }
+  try {
+    return c.json(await consumePendingDeletions(c.env, { limit: 20 }));
+  } catch (err) {
+    console.error('deletion consumer failed', { message: err instanceof Error ? err.message : String(err) });
+    return c.json({ detail: 'deletion consumer failed' }, 503);
+  }
+});
 
 // ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量/删除积压；只有计数，无正文） ----
 admin.get('/api/meta', async (c) => {

@@ -32,6 +32,7 @@ import type {
   UpdateItemResult,
   Window,
 } from './user-store';
+import type { UserDump } from '../do/dump';
 import type {
   BehaviorEventPage,
   BehaviorSnapshot,
@@ -116,6 +117,8 @@ export interface UserData {
 
   readProfile(): Promise<ProfileRecord>;
   writeProfile(patch: { nickname?: string; timezone?: string }): Promise<ProfileRecord>;
+  exportDump(): Promise<UserDump>;
+  importDump(dump: UserDump): Promise<{ tables: number; rows: number }>;
   behaviorSnapshot(): Promise<BehaviorSnapshot>;
   listBehaviorEvents(input: { after: number; limit?: number }): Promise<BehaviorEventPage>;
   handoff(input: HandoffInput): Promise<HandoffReceipt>;

@@ -180,6 +180,14 @@ export class UserHub extends DurableObject<Env> {
     return this.store.writeProfile(patch);
   }
 
+  exportDump() {
+    return this.store.exportDump();
+  }
+
+  importDump(dump: Parameters<UserStore['importDump']>[0]) {
+    return this.store.importDump(dump);
+  }
+
   behaviorSnapshot() {
     return this.store.behaviorSnapshot();
   }

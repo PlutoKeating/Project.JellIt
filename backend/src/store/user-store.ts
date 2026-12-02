@@ -3,6 +3,7 @@
 // 路由和 Jennifer agent 只能经这些方法改事项，不直接写 DO 表。
 import { captureValues } from '../services/capture';
 import { initSchema, SCHEMA_VERSION } from '../do/schema';
+import { exportDump as dumpUserStore, importDump as restoreUserStore, type UserDump } from '../do/dump';
 import {
   handoff as acceptHandoff,
   handoffRestoreBlocked,
@@ -1426,6 +1427,14 @@ export class UserStore {
   }
 
   // ---- 行为结果流与行动合同（Task 7） ----
+
+  exportDump(): UserDump {
+    return dumpUserStore(this.storage);
+  }
+
+  importDump(dump: UserDump): { tables: number; rows: number } {
+    return restoreUserStore(this.storage, dump);
+  }
 
   behaviorSnapshot(): BehaviorSnapshot {
     return readBehaviorSnapshot(this.storage);

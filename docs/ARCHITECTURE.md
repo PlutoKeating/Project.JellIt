@@ -84,6 +84,8 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 - **每用户 Durable Object（`USER_HUB`）**：`USER_HUB.get(idFromName(sub))` 是事项、窗口、触达、决定、行为事件、来源链接、游标与 outbox 的唯一写者。表见 `backend/src/do/schema.ts`；领域事务在同一个 SQLite 事务里写状态 + 事件 + revision + outbox，transaction 内先查 event_id 再写领域，重放返回原结果、同 ID 不同内容冲突。
 - **D1（`DB`，库 `jellit`）**：只放跨用户索引与元数据——`accounts`、`devices`、`due_windows`、`object_index`、`usage_log`、`admin_config`、删除墓碑 `deleted_subs` / `pending_deletions`、删除 capability `deletion_receipts` 与删除屏障。D1 不存标题、正文、理由或 payload。迁移在 `backend/migrations/`。
 - **R2（`JELLIT_OBJECTS`，私有桶）**：附件与导出对象，键 `u/<sha256(sub)>/<kind>/<contentId>`，不含原始 `sub`、文件名或正文；账号删除按 `object_index` 枚举，不靠对象键反查用户。
+- **删除消费者（Task 8）**：`services/deletion-consumer.ts` 消费 `pending_deletions`：设置/确认 barrier → 清空 DO 领域表 → D1 `object_index`/设备/到期窗口 → R2 对象（按 `object_index` 枚举，重复到键集稳定）→ 校验 DO 为空 → `deletion_receipts.state=complete` → 清除匹配 token 的 barrier → 删除 pending 行。失败保留 pending 与 `scheduled`，上传继续被 barrier 拒绝。管理员入口 `POST /admin/api/deletions/consume`。
+- **备份/恢复（Task 8）**：DO `exportDump()`/`importDump()` 导出/恢复全部领域表（含 `meta` 的 handoff 绑定、用户编辑所有权与墓碑）；导入保留当前 DO 的 handoff 墓碑，旧备份不会复活隐私删除的正文。D1 用 `wrangler d1 export/execute`，R2 清单来自 `POST /v1/me/export`，恢复用 `restoreAccountObject` 只写仍存活且哈希匹配的索引行。管理员入口 `POST /admin/api/accounts/:userId/dump|restore`。Runbook：[`docs/runbooks/restore.md`](runbooks/restore.md)。
 - **LEGACY（`data/`）**：旧 Node 服务冻结只读，不接收新写入、不在部署路径里。唯一保留的入口是 `POST /admin/api/config/backfill`：退役前把旧 `system_config` 的 `llm` / `alerts` / `agent_docs` 导入 D1 `admin_config`。`JNIFY_DATA_*` 只作为该端点的 Worker secrets 存在；核对 `admin_config` 后删除。详见 [`data/LEGACY.md`](../data/LEGACY.md)。
 
 ## 安全

@@ -142,12 +142,13 @@ export async function putDeletionReceipt(
 }
 
 /** 清理成功后把回执推进到 complete；失败路径不调用，保持 scheduled。 */
-export async function markDeletionReceiptComplete(db: MetaDb, sub: string): Promise<void> {
+export async function markDeletionReceiptComplete(db: MetaDb, sub: string): Promise<number> {
   const hash = await hashedSub(sub);
-  await db
+  const result = await db
     .prepare("UPDATE deletion_receipts SET state = 'complete' WHERE sub_hash = ?")
     .bind(hash)
     .run();
+  return Number(result.meta.changes);
 }
 
 /** 只读 capability 回执；非法/未知一律返回 null，路由统一 404，避免把格式错误与存在性分开。 */
@@ -569,4 +570,41 @@ export async function metaSummary(db: MetaDb, now = Date.now()): Promise<MetaSum
     objects: { live: Number(objects?.total ?? 0), bytes: Number(objects?.bytes ?? 0) },
     usage24h: Number(usage?.total ?? 0),
   };
+}
+
+export interface PendingDeletionRow {
+  sub_hash: string;
+  sub: string;
+  jti: string;
+  state: string;
+  created_at: number;
+}
+
+/** 删除消费者每轮只取未完成行；limit 有上限，避免一次请求做过长时间。 */
+export async function listPendingDeletions(db: MetaDb, limit = 20): Promise<PendingDeletionRow[]> {
+  const capped = Math.max(1, Math.min(100, Math.floor(limit)));
+  const rows = await db
+    .prepare(
+      `SELECT sub_hash, sub, jti, state, created_at
+       FROM pending_deletions
+       WHERE completed_at IS NULL
+       ORDER BY created_at ASC
+       LIMIT ?`,
+    )
+    .bind(capped)
+    .all<PendingDeletionRow>();
+  return rows.results;
+}
+
+/** 全部清理成功后删除任务行；重放事件会重新创建该行。 */
+export async function deletePendingDeletion(db: MetaDb, subHash: string): Promise<void> {
+  await db.prepare('DELETE FROM pending_deletions WHERE sub_hash = ?').bind(subHash).run();
+}
+
+/** 失败时保留 pending 行，只记录状态与错误，供下一轮重试。 */
+export async function failPendingDeletion(db: MetaDb, subHash: string, error: string): Promise<void> {
+  await db
+    .prepare("UPDATE pending_deletions SET state = 'failed', last_error = ? WHERE sub_hash = ?")
+    .bind(error.slice(0, 500), subHash)
+    .run();
 }

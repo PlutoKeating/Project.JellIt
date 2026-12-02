@@ -421,9 +421,13 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     const event = await signEvent(eventClaims('user-2', 'event-replay'));
     expect((await post(env, event)).status).toBe(202);
     expect((await post(env, event)).status).toBe(202);
+    const firstReceipt = db.receipts.get(sha256('user-2'));
+    expect((await post(env, event)).status).toBe(202);
     expect(db.rows.size).toBe(1);
     expect(db.rows.has(sha256('user-2'))).toBe(true);
     expect(db.pending.size).toBe(1);
     expect(db.pending.get(sha256('user-2'))?.jti).toBe('event-replay');
+    // account-purged 重放保留第一次删除时间，不因重复推送刷新。
+    expect(db.receipts.get(sha256('user-2'))?.deleted_at).toBe(firstReceipt?.deleted_at);
   });
 });

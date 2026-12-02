@@ -13,6 +13,8 @@ import { subHash } from '../../src/lib/causally';
 import { createSessionToken } from '../../src/lib/admin-auth';
 import { getConfig, invalidateConfig, putConfig } from '../../src/lib/config-store';
 import { objectKeyFor, type R2BucketLike } from '../../src/storage/r2';
+import { consumePendingDeletions } from '../../src/services/deletion-consumer';
+import { dumpIsEmpty } from '../../src/do/dump';
 
 const ORIGIN = 'https://jellit.plutokeating.beer';
 const HOST = 'jellit.plutokeating.beer';
@@ -544,6 +546,88 @@ describe('真实 Task 7 行为路由', () => {
       await bindings.DB.prepare('DELETE FROM deletion_receipts WHERE sub_hash = ?').bind(hash).run();
       await bindings.DB.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').bind(hash).run();
     }
+  });
+});
+
+describe('真实 Task 8 删除消费者与备份恢复', () => {
+  it('真实 D1/DO/R2：消费 pending_deletions 后回执 complete、索引与对象清空、访问 410', async () => {
+    const sub = uniqueSub('rt-consumer');
+    const token = await tokenFor(sub);
+    const hash = await subHash(sub);
+    const captured = await call(token, '/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '要删除的真实事项' }),
+    });
+    expect(captured.status).toBe(200);
+    const upload = await call(token, '/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1, 2, 3]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(upload.status).toBe(201);
+    const objectId = ((await upload.json()) as { id: string }).id;
+    const key = await objectKeyFor(sub, 'attachments', objectId);
+    const now = Date.now();
+    await bindings.DB.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').bind(hash, now).run();
+    await bindings.DB.prepare(
+      "INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, 'rt-jti', 'pending', ?)",
+    )
+      .bind(hash, sub, now)
+      .run();
+    await bindings.DB.prepare(
+      "INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, 'account_purged', 1, 'scheduled')",
+    )
+      .bind(hash, now)
+      .run();
+
+    const out = await consumePendingDeletions(testEnv);
+    expect(out).toMatchObject({ consumed: 1, failed: 0 });
+
+    const stub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(sub)) as unknown as {
+      exportDump(): Promise<Parameters<typeof dumpIsEmpty>[0]>;
+    };
+    expect(dumpIsEmpty(await stub.exportDump())).toBe(true);
+    const pending = await bindings.DB.prepare('SELECT count(*) AS n FROM pending_deletions WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ n: number }>();
+    expect(Number(pending?.n)).toBe(0);
+    const receipt = await bindings.DB.prepare('SELECT state FROM deletion_receipts WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ state: string }>();
+    expect(receipt?.state).toBe('complete');
+    const index = await bindings.DB.prepare('SELECT count(*) AS n FROM object_index WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ n: number }>();
+    expect(Number(index?.n)).toBe(0);
+    expect(await bindings.JELLIT_OBJECTS.get(key)).toBeNull();
+    expect((await call(token, '/v1/now')).status).toBe(410);
+  });
+
+  it('真实 DO：exportDump/importDump 保留事项与 behavior cursor', async () => {
+    const source = uniqueSub('rt-dump-source');
+    const target = uniqueSub('rt-dump-target');
+    const sourceToken = await tokenFor(source);
+    const targetToken = await tokenFor(target, ['jellit.items.read', 'jellit.behavior.read']);
+    const captured = await call(sourceToken, '/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '备份事项', title: '备份标题' }),
+    });
+    expect(captured.status).toBe(200);
+    const sourceStub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(source)) as unknown as {
+      exportDump(): Promise<unknown>;
+    };
+    const dump = await sourceStub.exportDump();
+    const targetStub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(target)) as unknown as {
+      importDump(dump: unknown): Promise<{ rows: number }>;
+    };
+    const imported = await targetStub.importDump(dump);
+    expect(imported.rows).toBeGreaterThan(0);
+
+    const list = await call(targetToken, '/v1/items');
+    expect(((await list.json()) as { title: string }[]).map((row) => row.title)).toEqual(['备份事项']);
+    const snapshot = await call(targetToken, '/v1/behavior/snapshot');
+    expect(snapshot.status).toBe(200);
+    expect(((await snapshot.json()) as { generation: number }).generation).toBeGreaterThan(0);
   });
 });
 
