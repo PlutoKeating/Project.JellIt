@@ -18,6 +18,8 @@ export interface Env {
   JELLIT_OBJECTS?: R2Bucket;
   /** Private official-release bucket. Never fall back to business objects. */
   RELEASES?: R2Bucket;
+  PUBLISH_TOKEN?: string;
+  WITHDRAW_TOKEN?: string;
   APP_ENV?: string;
   /** 逗号分隔的 Host 白名单；jellit 是切流目标，切流前当前线上是 jnify，过渡期两者都放行。 */
   ALLOWED_HOSTS?: string;

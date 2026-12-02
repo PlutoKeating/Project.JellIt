@@ -1,4 +1,5 @@
 {
+  "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "jellit-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
@@ -13,7 +14,10 @@
     "database_id": "b10ec3ef-af2a-40cf-b3b6-22333e30abfb",
     "migrations_dir": "migrations"
   }],
-  "r2_buckets": [{ "binding": "JELLIT_OBJECTS", "bucket_name": "jellit-objects" }],
+  "r2_buckets": [
+    { "binding": "JELLIT_OBJECTS", "bucket_name": "jellit-objects" },
+    { "binding": "RELEASES", "bucket_name": "jellit-releases" }
+  ],
   "triggers": { "crons": [] },
   "vars": {
     "APP_ENV": "production",

@@ -1,8 +1,7 @@
 import { Hono } from 'hono';
-import type { AppEnv } from '../app';
 import { fileKey, isChannels, type Release, type ReleaseFile } from '../releases/contract';
 
-export const releases = new Hono<AppEnv>();
+export const releases = new Hono<{Bindings:{RELEASES?: R2Bucket}}>();
 const unavailable = () => Response.json({ detail: 'release unavailable' }, { status: 503 });
 const absent = () => Response.json({ detail: 'release file not found' }, { status: 404 });
 

@@ -26,7 +26,8 @@ import { behavior } from './routes/behavior';
 import { feedback } from './routes/feedback';
 import { handoffs } from './routes/handoffs';
 import { releases } from './routes/releases';
-import { releaseBase } from './releases/contract';
+import { releaseBase, releasePublishBase } from './releases/contract';
+import writer from '../scripts/releases/writer';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; hub: UserData } };
 
@@ -139,7 +140,28 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   // /auth/verify 由同一 Worker 的 [assets] 静态站点处理；Worker 只接 /api/*（含账号删除回调）、/v1/*、/admin*、/health。
   app.route('/', health);
-  app.route(releaseBase, releases);
+  // Dispatch the public reader with only its bucket. Credentials are never
+  // required for catalog or artifact reads, nor forwarded into the reader.
+  const publicReleases = new Hono().route(releaseBase, releases);
+  app.on(['GET', 'HEAD'], [`${releaseBase}/channels`, `${releaseBase}/files/:version/:name`], c => {
+    const url = new URL(c.req.url);
+    url.search = '';
+    const headers = new Headers();
+    for (const name of ['range', 'if-range', 'if-none-match']) {
+      const value = c.req.raw.headers.get(name);
+      if (value !== null) headers.set(name, value);
+    }
+    const req = new Request(url, { method: c.req.method, headers, signal: c.req.raw.signal });
+    return publicReleases.fetch(req, { RELEASES: c.env.RELEASES });
+  });
+  app.all(`${releasePublishBase}/*`, async c => {
+    c.header('cache-control', 'private, no-store');
+    const { RELEASES, PUBLISH_TOKEN, WITHDRAW_TOKEN } = c.env;
+    if (!RELEASES || (PUBLISH_TOKEN && PUBLISH_TOKEN === WITHDRAW_TOKEN)) return c.body(null, 403);
+    const url = new URL(c.req.url);
+    url.pathname = url.pathname.slice(releasePublishBase.length);
+    return writer.fetch(new Request(url, c.req.raw), { RELEASES, PUBLISH_TOKEN: PUBLISH_TOKEN ?? '', WITHDRAW_TOKEN });
+  });
   app.route('/', authEvents);
   app.route('/v1/items', items);
   app.route('/v1/now', now);

@@ -1,12 +1,12 @@
 # 官网部署
 
-目标拓扑（ADR-019）：官网由 Cloudflare Pages 项目 `jellit-web` 托管，接口由同域 Worker `jellit-api` 通过 Worker Route 接管。当前线上仍是 **https://jnify.plutokeating.beer** 的 Worker 静态托管；切流目标是 **https://jellit.plutokeating.beer**，DNS/Route 就绪后按 [`cutover.md`](cutover.md) 切换。切换前不得移除 Worker 的 `[assets]`，否则官网会 404。
+正式官网 **https://jellit.plutokeating.beer** 已由 Cloudflare Git Pages `jellit-site` 托管。旧 **https://jnify.plutokeating.beer** 的 Worker 仍服务旧客户端与静态资源，勿移除其 `[assets]`。同源发行接口转给 `jellit-api` 须独立授权；不能从正式域已绑定 Pages 推断 API 已切流。
 
-## Pages（`jellit-web`）
+## Pages（`jellit-site`）
 
 - 构建：`cd website && npm ci && npm run build:pages`，产物在 `website/dist`。Pages 从域名根路径提供资源；直接打开 `/auth/verify` 时也应请求 `/assets/` 下的 JS 和 CSS。
 - SPA 回退：产物没有顶层 `404.html`，由 [Pages 的内置 SPA 回退](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering) 将 `/auth/verify` 等深链交给前端路由。不要添加 `/* /index.html 200`；Wrangler 会将该规则作为可能的循环忽略。
-- 部署：`npm run deploy:pages`（内部执行 `wrangler pages deploy dist --project-name jellit-web`）。首次部署在控制台创建项目并绑定自定义域 `jellit.plutokeating.beer`。
+- 部署使用 Git 连接的 `feature/edge`；旧 Direct Upload 项目 `jellit-web` 已删除，不执行旧 `deploy:pages` 脚本。集成提交在 API 与渠道通过验收后再晋升到 Pages 分支，见[上线顺序](official-android.md#同一提交上线的授权顺序)。
 - `/auth/verify` 是 Pages 静态页；不要给 Worker 配这个路由。
 
 ## Worker（`jellit-api`）与路由

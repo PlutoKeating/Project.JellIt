@@ -6,8 +6,8 @@
 
 ## 官方桶与权限（须维护者另行授权）
 
-- [独立写者配置](../../backend/scripts/releases/wrangler.jsonc) 只有一个 `RELEASES` 绑定，目标为**私有发行专桶** `jellit-releases`。不绑定 `JELLIT_OBJECTS`、数据库或账号；不开 `r2.dev`，不授 CI 账号级 Cloudflare token、R2 S3 密钥、Worker 部署或删桶权限。现有 reader 只从其独立的 `RELEASES` 路径读取同一个桶。
-- 维护者单独配置受控 HTTPS writer 入口（与官网分开；配置默认关闭 workers.dev 和 preview URL），授 writer 桶内读取、列举、条件创建/写入及删除**发行对象**的能力。CI 的 `jellit-official-release` environment 只配置变量 `JELLIT_PUBLISH_ORIGIN` 和 secret `JELLIT_PUBLISH_TOKEN`，对应 writer secret `PUBLISH_TOKEN`。撤回用不同的 `WITHDRAW_TOKEN`，只供维护者，不发给 Actions。固定 writer 域、保护版本 tag 与环境规则，只允许受审代码获得这些权限。
+- 一个后端：[jellit-api 配置](../../backend/wrangler.jellit-api.jsonc) 与[路由装配](../../backend/src/app.ts)。公开读 `/api/releases/*` 只接收 `RELEASES`，不接收 Authorization。下述写操作的路径都相对于 `/api/internal/releases`。宿主显式构造窄 Env，仅把私有发行桶 `RELEASES` 和两个权限值传给[处理器](../../backend/scripts/releases/writer.ts)，不传 D1、业务桶、DO 或管理员凭据。此处是代码权限边界，同一 Worker 中的受信代码仍共享一个运行环境。专桶不开 `r2.dev`；CI 无 Cloudflare、R2、部署或删桶凭据。
+- `jellit-official-release` 受保护 environment 只给受审 tag 的 official job 提供 HTTPS `JELLIT_PUBLISH_ORIGIN`（同一 API 的固定 origin，无路径）和 `JELLIT_PUBLISH_TOKEN`，对应 Worker secret `PUBLISH_TOKEN`。[CI 入口](../../backend/scripts/release-api/runner.mjs) 只向固定发布路径传凭据，拒绝跟随重定向。独立 `WITHDRAW_TOKEN` 只给维护者，不能发布，不能发给 Actions。两种权限都可读取发行状态；CI 不能撤回。未授权请求在读取索引前拒绝。两个 secret 配成相同值时拒绝全部写者请求。保护 tag、environment 与入口；不要设置第二个 Worker、业务管理员 token 或公共写权限。
 - 仅 GitHub 发布 job 使用短期 `GITHUB_TOKEN` 的 `contents: write`。Android 签名凭据继续只供构建，不传给两个发布 job。两组凭据不可互换。
 - 选择 [Workers R2 binding](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) 是因为 reader 校验 `R2Object.checksums.sha256`；自定义 metadata、S3 ETag 或 GitHub digest 字段都不能替代原生全包 SHA-256。正式启用前必须使用隔离的真实 Cloudflare 入口，确认上传大小限制允许整包、原生 checksum 可回读、条件冲突不改索引、reader 正确返回整包。此处没有配路由、开桶或发布。
 
@@ -18,6 +18,9 @@
 3. `POST /vX.Y.Z/commit` 重读当前代数、ETag 与两件对象，再用 R2 `onlyIf` 整体替换 `channels.json`。首版 `stable=null`，之后旧 preview → stable，新版 → preview。写入成功但丢回包时，原 batch 的 `begin` 查出**同一代、同一回执**已提交，跳过轮转，继续 clean。索引或回执不得手工覆盖/删除，也不配置生命周期过期。
 4. `POST /vX.Y.Z/clean/N` 只认当前提交代数与回执。只列 `files/`，不删当前两版、后来准备的候选或无法确认归属的对象；每次删除前重读索引 ETag。允许删除的版本有永久回执，原始前置代数已失效，以后不能复用该键。只看到 `channels committed` 不代表清理成功：须看到 `cleanup confirmed` 并核对库存；进程被中断后重新跑当前提交的发布 job。409 表示重读再核对，不能拿新 ETag 给原意图重新盖章。
 5. 紧急撤回：维护者凭撤回权限先 `GET /state`，取得代数和带引号的 `etag`。`POST /withdraw` 提交 `{"generation":N,"version":"vX.Y.Z"}`，`If-Match` 原样传回。写者条件替换为 N+1，将该版 `files` 清空并保留发行序号水位。缺条件或过期返回 412；读回 `/state` 和公开清单确认。旧版实体可能仍在私有桶，下轮退出两槽再回收；旧 URL 此时即应 404。撤回不影响公开 GitHub 归档。不要原样回灌旧索引或历史桶快照。
+6. 若提交后清理中断、随后又撤回，旧提交的 `clean/N` 已失效。从仓库根独立运行 `node backend/scripts/release-api/runner.mjs --gc`；不需要再发新版、重建、tag 或签名包。此命令只读当前状态、以其 ETag 和代数请求受保护的 `POST /gc`，不推进渠道。412 时停止，重新核对状态。只有在确认版本回执、对象原生摘要及实时索引匹配后，才能删两槽之外的过期对象。
+
+GitHub 留档门：已上传同摘要资产复用，缺件照常自动上传；若 502 遗留 `starter`、摘要冲突或状态有歧义，必须失败关闭，不自动删除或覆盖。没有按状态条件删除的保证，按 ID 复读也不能排除随后状态变化。维护者核对草稿、资产及同批原始字节并消除歧义后，只重跑原 GitHub job，不重建、不重跑 official、不回滚 R2。R2 上线切换单独审批，不以 GitHub 异常触发或取消。
 
 首迁用公开 `v0.2.0/+5`、`v0.3.0/+6` 的原 APK/AAB，与各 tag 的 pubspec 和归档校验值核对，按此顺序通过同一个 writer 导入；不要重跑历史签名构建。迁移前确认是空的专桶，无其他写者；切换 CDN/官网和 reader 是独立的授权步骤。
 
@@ -28,3 +31,14 @@
 可选真实包路径：准备含 `v0.1.5/`、`v0.2.0/`、`v0.3.0/` 的目录，每个子目录内放原 GitHub Release 的两个文件。checkout 须包含三个历史 tag；准备 JDK 17、Python 3.11+、Android build-tools 36.0.0（`aapt`/`apksigner` 在 PATH）及 `bundletool-all-1.18.3.jar`。设置 `JELLIT_SIGNED_SAMPLES`、`BUNDLETOOL_JAR` 的绝对路径，再运行同一 `npm test`。测试执行真实验签、runner HTTP、R2 HEAD 与逐字节 GET，并验证最终只有 0.2.0/0.3.0 四个文件。为临时 R2 文件提供足够的 `TMPDIR` 空间。没有样包时此项明确 skip。
 
 生产验收仍需：受保护 tag 的真实 Actions 两端独立失败/重试、Cloudflare 入口/权限/条件写、两版首迁、正式域与缓存撤回。模拟器的成功不能替代这些检查。
+
+Git Builds 的 `npm run test:jellit-api` 还会从候选 Wrangler 配置打包，启动本地预构建 Worker，用 CI 的同一个入口将三批上传到真实本地 R2。未提供签名包时使用测试字节。设置上面的样包变量即可走真实验签；若同时提供 `PLAYWRIGHT_MODULE` 且已 `website npm run build:pages`，会用 Chromium 点击默认稳定版、自选预览版、撤回后原页刷新的预览版，校验每次实际下载的字节。`RELEASE_CHANNELS_EVIDENCE` 可指定写出本轮公开清单以校验 JSON Schema。所有测试写入仅限本地临时绑定。
+
+本地集成记录（reader `99e5fce`、publisher `be39141`）：已复用 `v0.1.5/+4`、`v0.2.0/+5`、`v0.3.0/+6` 的原签名包。第三次提交后中断清理，此时 `files/` 有六件；撤回后旧提交/旧清理为 409，过期 GC 条件为 412。使用集成 CLI 实际子进程（临时可信 TLS、路径不重写）执行 `--gc`，读取 `/api/internal/releases/state` 并提交 `/api/internal/releases/gc`，代数保持 4，库存剩当前两版本四件。旧 APK 仍在私桶但 GET/HEAD/Range/条件请求均 404。浏览器在同一文档完成三次验摘要的下载；故意破坏索引摘要后清单 503、页面无下载链接。GitHub 草稿 `starter` 的 502 恢复使用本地 `gh` 替身，未访问真实 Release。
+
+## 同一提交上线的授权顺序
+
+1. 本地已记录的控制面事实（eWave `b037ebb`，`docs/deploy/cloudflare-accounts.md`）：正式域 `jellit.plutokeating.beer` 在 Git Pages `jellit-site`，生产分支 `feature/edge@eefbf4c`。旧 `jnify.plutokeating.beer` 的生产自定义域仍指向 `j-nify-backend`。最近一次路径 Route 快照为空；新域曾对动态请求返回首页 HTML。发布前重新核对生产分支、预览监听、实际 Worker 名称、域名归属与路径，不以本地配置替代控制面。`jellit-web` 已删除。
+2. 审查一个包含 reader、publisher 和权限装配的 Git 提交历史（含共同基线至集成 HEAD 的全部差异），不搬文件。核对 `main` 和 `feature/edge` 都是该提交祖先；远端如有分歧先重新集成、重验。按[无域 API 门](jellit-api-builds.md)处置旧发布触发器、DO 连续性与备份，经授权让 `main` 引用受审提交并接入 `jellit-api` Builds（显式配置、无 cron、无全站路由）。此时保持 Pages 分支不变，不打 tag。不得从旧 `wrangler.toml` 发布，也不恢复旧部署 Action。
+3. 经授权配置私有专桶、分权凭据、对 CI/维护者受保护的窄写入口到同一 API。在隔离入口检查桶无旧写者、体积上限、原生摘要、条件写和撤回；用原签名批次按序首迁，不重建或重签。仅将正式域 `/api/releases/*` 交给该 API，写路由另受保护。验证 channels 是预期 JSON、四件文件全包 SHA、Range、旧链接与缓存；`/download`、`/auth/verify` 留在 Pages，旧业务 API/cron 不随此步骤切流。检查不通过就停止。
+4. API 与发行数据通过后，由维护者把 `jellit-site` 的生产分支 `feature/edge` 快进到**同一受审提交**，保留 Pages 的 Git 构建，再核对其部署 commit、深链、默认 stable、选择 preview 及刷新。不要 cherry-pick 网站文件、运行 Direct Upload 或重建 Android。此后 tag 流程使用同一 artifact ID；只重试原运行失败的发布 job。回退时先停发并恢复前一 Pages 部署、隔离新路由或撤回受影响发行；保留回执，不回写旧索引，不更动旧业务库。

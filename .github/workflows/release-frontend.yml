@@ -166,4 +166,4 @@ jobs:
         env:
           JELLIT_PUBLISH_ORIGIN: ${{ vars.JELLIT_PUBLISH_ORIGIN }}
           JELLIT_PUBLISH_TOKEN: ${{ secrets.JELLIT_PUBLISH_TOKEN }}
-        run: node backend/scripts/releases/runner.mjs android
+        run: node backend/scripts/release-api/runner.mjs android

@@ -1,5 +1,6 @@
 // Public v1 contract, shared with the download page. Never accept object keys or URLs from JSON.
 export const releaseBase = '/api/releases';
+export const releasePublishBase = '/api/internal/releases';
 export type Channel = 'stable' | 'preview';
 export interface ReleaseFile {
   name: 'app-release.apk' | 'app-release.aab';

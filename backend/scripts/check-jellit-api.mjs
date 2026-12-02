@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { config, configPath } from './check-jellit-api-config.mjs';
+import { checkReleaseAPI } from './check-release-api.mjs';
 
 const trusted = await generateKeyPair('ES256');
 const wrong = await generateKeyPair('ES256');
@@ -18,7 +19,7 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const issuer = `http://127.0.0.1:${server.address().port}`;
 const harness = createTestHarness({ workers: [{ configPath, prebuiltWorkerDir: 'dist/jellit-api',
-  vars: { CAUSALLY_ISSUER: issuer, ALLOWED_HOSTS: '127.0.0.1' } }] });
+  vars: { CAUSALLY_ISSUER: issuer, ALLOWED_HOSTS: '127.0.0.1', PUBLISH_TOKEN:'local-ci', WITHDRAW_TOKEN:'local-maintainer' } }] });
 try {
   const { url } = await harness.listen();
   assert.equal(url.hostname, '127.0.0.1');
@@ -59,6 +60,7 @@ try {
   assert.deepEqual(await check('/api/auth/events', 503, await event(trusted.privateKey)), { detail: 'deletion_not_ready' });
   assert.deepEqual(await counts(), [1, 1, 1]);
   console.log('loopback: health 200 JSON, items 401, verify 404 JSON, wrong signature 400 (0/0/0), control 503 (1/1/1)');
+  await checkReleaseAPI(url.origin, await harness.getWorker(config.name).getEnv());
 } finally {
   server.close();
   await harness.close();
