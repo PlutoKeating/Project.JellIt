@@ -34,6 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final notice = Account.instance.authNotice;
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -62,6 +63,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 32),
+                if (notice != null) ...[
+                  Text(
+                    notice,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colorScheme.error),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (_error != null) ...[
                   Text(
                     _error!,

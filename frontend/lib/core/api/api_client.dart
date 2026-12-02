@@ -100,7 +100,7 @@ class ApiClient {
     if (res.statusCode >= 400) {
       final text = await utf8.decodeStream(res);
       if (res.statusCode == 410) {
-        unawaited(Account.instance.signOutLocal());
+        unawaited(Account.instance.signOutLocal(notice: accountDeletedMessage));
         throw ApiException(410, accountDeletedMessage);
       }
       _invalidateSessionOn401(res.statusCode);
@@ -112,7 +112,7 @@ class ApiClient {
   dynamic _decode(http.Response res) {
     _invalidateSessionOn401(res.statusCode);
     if (res.statusCode == 410) {
-      unawaited(Account.instance.signOutLocal());
+      unawaited(Account.instance.signOutLocal(notice: accountDeletedMessage));
       throw ApiException(410, accountDeletedMessage);
     }
     final text = utf8.decode(res.bodyBytes);

@@ -7,9 +7,13 @@ export interface Env {
   CAUSALLY_ISSUER?: string;
   /** 在 CausallyID 登记了 JellIt 的客户端 ID，逗号分隔（jellit-app,jellit-web） */
   CAUSALLY_CLIENT_IDS?: string;
-  /** D1：跨用户索引与 deleted_subs；绑定在后续任务加入 */
+  /** D1：跨用户索引、删除墓碑与待执行删除任务；生产必须绑定。 */
   DB?: D1Database;
   APP_ENV?: string;
+  /** 逗号分隔的 Host 白名单；过渡期同时含 jellit（主）与 jnify（别名）。 */
+  ALLOWED_HOSTS?: string;
+  /** Task 8 删除消费者就绪后才设为 "1"；在此之前删除事件持久化但回 503。 */
+  DELETION_CONSUMER_READY?: string;
   APP_VERSION?: string;
   CORS_ORIGINS?: string;
   LOG_LEVEL?: string;
@@ -35,6 +39,8 @@ export interface Env {
 export const DEFAULTS = {
   APP_ENV: 'development',
   APP_VERSION: '0.1.0',
+  ALLOWED_HOSTS: 'jellit.plutokeating.beer',
+  DELETION_CONSUMER_READY: '0',
   CORS_ORIGINS: 'https://jellit.plutokeating.beer',
   LOG_LEVEL: 'info',
   RATE_LIMIT_PER_MINUTE: 60,

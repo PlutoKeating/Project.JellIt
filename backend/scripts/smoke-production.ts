@@ -1,3 +1,5 @@
+// 切流（Cloudflare Route/DNS 切到 jellit 并停用 jnify 别名）后，把默认值改为 https://jellit.plutokeating.beer。
+// 过渡期 ALLOWED_HOSTS 同时接受两个域名；当前生产仍以 jnify 为默认，保持今日冒烟可用。
 const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? 'https://jnify.plutokeating.beer').replace(/\/$/, '');
 const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? 'https://jnify.plutokeating.beer').replace(/\/$/, '');
 const requireAdmin = process.env.SMOKE_REQUIRE_ADMIN === '1';

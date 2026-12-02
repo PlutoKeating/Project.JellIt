@@ -52,9 +52,13 @@ class Account extends ChangeNotifier {
   DateTime? _expiry;
   bool _loaded = false;
   Future<String?>? _refreshing;
+  String? _authNotice;
 
   bool get loaded => _loaded;
   bool get signedIn => _refresh != null || _access != null;
+
+  /// 后端要求重新登录时的可见提示（例如 410「账号已删除/已注销」）。
+  String? get authNotice => _authNotice;
 
   /// ID 令牌里的资料（没登录或令牌里没有时为 null）。
   Map<String, dynamic> get _claims => _decode(_idToken);
@@ -123,13 +127,16 @@ class Account extends ChangeNotifier {
   }
 
   /// 只清掉本机的登录状态（后端说令牌无效时也调用它）。
-  Future<void> signOutLocal() async {
+  /// [notice] 会显示在登录页；普通登出/401 传 null，清掉旧提示。
+  /// 先通知 UI 切回登录页，再异步清安全存储，避免插件慢时页面卡在旧状态。
+  Future<void> signOutLocal({String? notice}) async {
     _access = _refresh = _idToken = null;
     _expiry = null;
+    _authNotice = notice;
+    notifyListeners();
     try {
       await _storage.deleteAll();
     } catch (_) {}
-    notifyListeners();
   }
 
   Future<void> _save(String? access, String? refresh, String? id, DateTime? expiry) async {
@@ -137,6 +144,7 @@ class Account extends ChangeNotifier {
     _refresh = refresh;
     _idToken = id;
     _expiry = expiry;
+    _authNotice = null;
     try {
       await _storage.write(key: _kAccess, value: access);
       await _storage.write(key: _kRefresh, value: refresh);
@@ -148,11 +156,12 @@ class Account extends ChangeNotifier {
 
   /// 测试用：直接设定登录状态。
   @visibleForTesting
-  void debugSet({String? access, String? refresh, String? idToken, DateTime? expiry}) {
+  void debugSet({String? access, String? refresh, String? idToken, DateTime? expiry, String? notice}) {
     _access = access;
     _refresh = refresh;
     _idToken = idToken;
     _expiry = expiry;
+    _authNotice = notice;
     _loaded = true;
     notifyListeners();
   }

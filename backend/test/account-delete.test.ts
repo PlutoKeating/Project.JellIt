@@ -29,6 +29,8 @@ class FakeD1 {
   pending = new Map<string, PendingRow>();
   statements: string[] = [];
   failNextBatch = false;
+  /** 1-based：模拟 batch 中第 N 条语句失败。FakeD1 不做回滚，用于暴露非原子失败路径。 */
+  failOnStatement = 0;
 
   prepare(sql: string) {
     return new FakeStatement(this, sql);
@@ -40,7 +42,13 @@ class FakeD1 {
       throw new Error('d1 unavailable');
     }
     const results = [];
-    for (const statement of statements) results.push(await statement.run());
+    for (const [index, statement] of statements.entries()) {
+      if (this.failOnStatement === index + 1) {
+        this.failOnStatement = 0;
+        throw new Error(`d1 statement ${index + 1} failed`);
+      }
+      results.push(await statement.run());
+    }
     return results;
   }
 
@@ -134,8 +142,13 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
       .setExpirationTime('1h')
       .sign(accessKey);
 
-  const makeEnv = (db: FakeD1): Env =>
-    ({ CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(','), DB: db } as unknown as Env);
+  const makeEnv = (db: FakeD1, consumerReady = '1'): Env =>
+    ({
+      CAUSALLY_ISSUER: issuer,
+      CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(','),
+      DB: db,
+      DELETION_CONSUMER_READY: consumerReady,
+    } as unknown as Env);
 
   const post = (env: Env, body: string) =>
     makeApp(env).request('/api/auth/events', {
@@ -240,6 +253,27 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(deleted.status).toBe(410);
   });
 
+  it('DELETION_CONSUMER_READY 不是 1：任务已持久化但回 503，平台会继续重试', async () => {
+    const event = await signEvent(eventClaims('user-6', 'event-not-ready'));
+    const res = await post(makeEnv(db, '0'), event);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'deletion_not_ready' });
+
+    const hash = sha256('user-6');
+    expect(db.rows.has(hash)).toBe(true);
+    expect(db.pending.has(hash)).toBe(true);
+
+    // 消费者就绪后的重试才 202；同一事件幂等。
+    expect((await post(makeEnv(db, '1'), event)).status).toBe(202);
+    expect(db.pending.size).toBe(1);
+  });
+
+  it('缺 DELETION_CONSUMER_READY 时默认不 202（生产 wrangler 默认 "0"）', async () => {
+    const envWithoutFlag = { ...makeEnv(db), DELETION_CONSUMER_READY: undefined } as Env;
+    const res = await post(envWithoutFlag, await signEvent(eventClaims('user-8', 'event-no-flag')));
+    expect(res.status).toBe(503);
+  });
+
   it('缺 DB：503 deletion_not_ready，绝不 202/500', async () => {
     const noDb = { CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(',') } as unknown as Env;
     const res = await post(noDb, await signEvent(eventClaims('user-4', 'event-no-db')));
@@ -252,6 +286,42 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     const res = await post(env, await signEvent(eventClaims('user-5', 'event-d1-down')));
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ detail: 'deletion_not_ready' });
+  });
+
+  it('batch 第 2 条失败：503 后重试补齐（FakeD1 不回滚，显式记录非原子失败路径）', async () => {
+    // 平台文档称 D1 batch 事务性；本用例不证明生产原子性，只证明第二步失败时不谎报成功、
+    // 且重放能把缺失的 pending 行补齐。deleted_subs 若已写入，墓碑仍然阻断访问。
+    const event = await signEvent(eventClaims('user-10', 'event-partial'));
+    db.failOnStatement = 2;
+    const first = await post(env, event);
+    expect(first.status).toBe(503);
+    const hash = sha256('user-10');
+    expect(db.rows.has(hash)).toBe(true); // FakeD1 已执行第一条
+    expect(db.pending.has(hash)).toBe(false);
+
+    const retry = await post(env, event);
+    expect(retry.status).toBe(202);
+    expect(db.pending.has(hash)).toBe(true);
+  });
+
+  it('消费者删除 pending 行后重放事件：安全重建任务，deleted_subs 仍阻断访问', async () => {
+    const event = await signEvent(eventClaims('user-7', 'event-after-purge'));
+    expect((await post(env, event)).status).toBe(202);
+    const hash = sha256('user-7');
+    expect(db.pending.has(hash)).toBe(true);
+
+    // Task 8 消费者完成 DO/R2/D1 清理后删除整行；重放会重建 pending，但墓碑仍在。
+    db.pending.delete(hash);
+    expect((await post(env, event)).status).toBe(202);
+    expect(db.pending.get(hash)?.sub).toBe('user-7');
+    expect(db.rows.has(hash)).toBe(true);
+
+    const deleted = await makeApp(env).request(
+      '/v1/now',
+      { headers: { Authorization: `Bearer ${await signAccess('user-7')}` } },
+      env,
+    );
+    expect(deleted.status).toBe(410);
   });
 
   it('事件体超过 64 KiB：413，解析前拒绝', async () => {
@@ -276,6 +346,8 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(toml).toMatch(/binding = "DB"/);
     expect(toml).toMatch(/database_name = "jellit"/);
     expect(toml).toMatch(/database_id = "b10ec3ef-af2a-40cf-b3b6-22333e30abfb"/);
+    expect(toml).toMatch(/ALLOWED_HOSTS = "jellit\.plutokeating\.beer,jnify\.plutokeating\.beer"/);
+    expect(toml).toMatch(/DELETION_CONSUMER_READY = "0"/);
   });
 
   it('同一事件重放：仍 202，只留一条删除标记和一条任务', async () => {

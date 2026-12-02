@@ -1,20 +1,48 @@
 // Host 与 CORS 是两道独立边界：
-// - Host 只允许 jellit.plutokeating.beer；localhost / 127.0.0.1 仅在非 production 放行。
+// - Host 由 ALLOWED_HOSTS 控制；过渡期同时接受 jellit（主）与 jnify（别名）。
+// - localhost / 127.0.0.1 仅在 APP_ENV != production 放行。
+// - Host 解析按 host[:port] 精确匹配，不走 URL 归一化（userinfo 不能伪装成允许的 Host）。
 // - CORS 继续只放行配置的浏览器 Origin；Host 通过不代表任意网页能跨域读响应。
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
 
+/** 直接读 wrangler.toml 的 [vars]，让测试覆盖真实生产配置，而不是手抄一份。 */
+function wranglerVars(): Record<string, string> {
+  const toml = readFileSync('wrangler.toml', 'utf8');
+  const vars: Record<string, string> = {};
+  for (const match of toml.matchAll(/^([A-Z0-9_]+) = "(.*)"$/gm)) vars[match[1]] = match[2];
+  return vars;
+}
+
 const ORIGIN = 'https://jellit.plutokeating.beer';
-const production = { APP_ENV: 'production', CORS_ORIGINS: ORIGIN } as unknown as Env;
-const development = { APP_ENV: 'development', CORS_ORIGINS: 'http://localhost:5173' } as unknown as Env;
+const wrangler = wranglerVars();
+const production = { ...wrangler, CORS_ORIGINS: ORIGIN } as unknown as Env;
+const development = {
+  ...wrangler,
+  APP_ENV: 'development',
+  CORS_ORIGINS: 'http://localhost:5173',
+} as unknown as Env;
 
 const call = (env: Env, url: string, init: RequestInit = {}) => makeApp(env).request(url, init, env);
 
 describe('Host allowlist', () => {
-  it('生产环境只接受 jellit.plutokeating.beer', async () => {
-    const res = await call(production, 'https://jellit.plutokeating.beer/health');
-    expect(res.status).toBe(200);
+  it('wrangler.toml 的生产配置同时接受 jellit（主）与 jnify（过渡别名）', async () => {
+    expect(wrangler.APP_ENV).toBe('production');
+    expect(wrangler.ALLOWED_HOSTS).toBe('jellit.plutokeating.beer,jnify.plutokeating.beer');
+    expect((await call(production, 'https://jellit.plutokeating.beer/health')).status).toBe(200);
+    expect((await call(production, 'https://jnify.plutokeating.beer/health')).status).toBe(200);
+  });
+
+  it('wrangler.toml 的生产配置拒绝 localhost / 127.0.0.1（防止本地开发误用 production）', async () => {
+    expect((await call(production, 'http://localhost:8787/health')).status).toBe(403);
+    expect((await call(production, 'http://127.0.0.1:8787/health')).status).toBe(403);
+  });
+
+  it('开发环境放行 localhost / 127.0.0.1', async () => {
+    expect((await call(development, 'http://localhost:8787/health')).status).toBe(200);
+    expect((await call(development, 'http://127.0.0.1:8787/health')).status).toBe(200);
   });
 
   it('生产环境拒绝其他 Host（含相似的子域/后缀）', async () => {
@@ -36,14 +64,16 @@ describe('Host allowlist', () => {
     expect(res.status).toBe(403);
   });
 
-  it('生产环境拒绝 localhost / 127.0.0.1', async () => {
-    expect((await call(production, 'http://localhost:8787/health')).status).toBe(403);
-    expect((await call(production, 'http://127.0.0.1:8787/health')).status).toBe(403);
-  });
-
-  it('非生产环境允许 localhost / 127.0.0.1（带端口也可）', async () => {
-    expect((await call(development, 'http://localhost:8787/health')).status).toBe(200);
-    expect((await call(development, 'http://127.0.0.1:8787/health')).status).toBe(200);
+  it('host[:port] 精确解析：带端口的允许 Host 放行，userinfo 伪装被拒绝', async () => {
+    expect((await call(production, 'https://jellit.plutokeating.beer/health', {
+      headers: { Host: 'jellit.plutokeating.beer:443' },
+    })).status).toBe(200);
+    expect((await call(production, 'https://jellit.plutokeating.beer/health', {
+      headers: { Host: 'evil:80@jellit.plutokeating.beer' },
+    })).status).toBe(403);
+    expect((await call(production, 'https://jellit.plutokeating.beer/health', {
+      headers: { Host: 'jellit.plutokeating.beer:99999' },
+    })).status).toBe(403);
   });
 
   it('Host 检查覆盖所有路由（包括未挂载路径和 /api/auth/events）', async () => {

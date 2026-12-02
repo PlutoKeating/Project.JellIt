@@ -37,11 +37,15 @@ migrations_dir = "migrations"
 [vars]
 APP_ENV = "production"
 APP_VERSION = "0.3.0"
-# 浏览器只接受 JellIt 自己的来源；Host 由 Worker 中间件限定为 jellit.plutokeating.beer。
+# 浏览器只接受 JellIt 自己的来源；Host 由 Worker 中间件按 ALLOWED_HOSTS 限定。
 CORS_ORIGINS = "https://jellit.plutokeating.beer"
+# jellit 是主域名；jnify 只在切流前作为过渡别名。切流后从 ALLOWED_HOSTS 删掉 jnify。
+ALLOWED_HOSTS = "jellit.plutokeating.beer,jnify.plutokeating.beer"
 # 统一账号：CausallyID（生产 issuer）。账号删除推送到 /api/auth/events。
 CAUSALLY_ISSUER = "https://id.causally.xyz"
 CAUSALLY_CLIENT_IDS = "jellit-app,jellit-web"
+# Task 8 删除消费者部署前保持 "0"：删除事件会持久化，但回调返回 503 让平台继续重试。
+DELETION_CONSUMER_READY = "0"
 LOG_LEVEL = "info"
 RATE_LIMIT_PER_MINUTE = "60"
 QUIET_HOURS_START = "23:30"

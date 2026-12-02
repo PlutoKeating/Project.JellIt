@@ -4,6 +4,11 @@ JNIFY_DATA_KEY=dev-key-dev-key-dev-key-dev-key-0000
 # 统一账号 CausallyID（OIDC issuer）；缺省就是线上地址
 CAUSALLY_ISSUER=https://id.causally.xyz
 CAUSALLY_CLIENT_IDS=jellit-app,jellit-web
+# 本地开发：wrangler.toml 的 APP_ENV=production 会被这里覆盖，否则 localhost 会被 Host 白名单拒绝。
+APP_ENV=development
+ALLOWED_HOSTS=jellit.plutokeating.beer,jnify.plutokeating.beer
+# Task 8 删除消费者未就绪；本地删除回调会持久化任务但返回 503。
+DELETION_CONSUMER_READY=0
 CORS_ORIGINS=http://localhost:5173
 RATE_LIMIT_PER_MINUTE=60
 QUIET_HOURS_START=23:30

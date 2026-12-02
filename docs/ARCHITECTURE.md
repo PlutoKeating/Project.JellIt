@@ -31,7 +31,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
     SQLite（node:sqlite）23 表 + 视图 v_closure_rate + 事务（fn_decide / fn_create_nudge / fn_ingest_signal）
 ```
 
-- **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；生产地址 `https://jnify.plutokeating.beer`。
+- **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；生产主地址 `https://jellit.plutokeating.beer`，过渡期 `https://jnify.plutokeating.beer` 为别名。
 - **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。部署 = GitHub Actions `wrangler deploy`（push main 自动）。
 - **数据层**：jnify-data（`data/`，Node 24 + Hono + node:sqlite），部署在作者的服务器（中国深圳），与 Quetzal 同步服务的容器并存、互不共用。它提供 Supabase 数据接口（PostgREST）写法的一个子集，所以 Worker 的数据访问代码沿用原写法；详情见 §「数据访问层」与 [`data/README.md`](../data/README.md)。
 
@@ -55,7 +55,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 | `routes/` | 业务端点 + **`/admin`（管理面板 SPA + API）** + **`/v1/jennifer/chat`** + **`/v1/metrics/events`** |
 | `lib/` | auth（CausallyID 发现文档 + JWKS 验签、scope 检查、删除墓碑 410、ensureUser upsert）、privacy scope、rate-limit（进程内）、audit（日志）、**admin-auth（会话）**、**llm（多 provider 网关 + models.dev）**、**alerts（GitHub Issues + SMTP）**、**config-store（system_config 热加载）** |
 
-**身份与授权**：CausallyID 签发 JWT 访问令牌 → Worker `jose` 读 `CAUSALLY_ISSUER` 的发现文档、按 `jwks_uri` 验签（模块级缓存），只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app` / `jellit-web`，`sub`=账号编号（UUID）=`users.id`。读接口（GET）要 scope `jellit.items.read`，改动要 `jellit.items.write`：`jellit-app` 两项都有，`jellit-web` 只有读；`jellit.behavior.read`、`jellit.handoff.read/write` 已声明、行为流与行动合同实现前不授予。账号删除走 RISC：`POST /api/auth/events` 校验 `secevent+jwt`（ES256、`account-purged`、`jti`），在同一个 D1 batch 里写 `deleted_subs`（只存 `sub_hash`）与 `pending_deletions`（暂时保留原始 `sub` 与 `jti`）后才回 202；D1 未绑定或写入失败回 503 `deletion_not_ready`，由平台重试。之后该 `sub` 的鉴权请求 410；生产缺 D1 时鉴权请求 503，不静默跳过墓碑。Host 只接受 `jellit.plutokeating.beer`（非生产放行 localhost/127.0.0.1），CORS 另按 `CORS_ORIGINS` 限制浏览器来源。客户端拿不到数据服务的密钥，不能直接读写数据表（见下）。
+**身份与授权**：CausallyID 签发 JWT 访问令牌 → Worker `jose` 读 `CAUSALLY_ISSUER` 的发现文档、按 `jwks_uri` 验签（模块级缓存），只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app` / `jellit-web`，`sub`=账号编号（UUID）=`users.id`。读接口（GET）要 scope `jellit.items.read`，改动要 `jellit.items.write`：`jellit-app` 两项都有，`jellit-web` 只有读；`jellit.behavior.read`、`jellit.handoff.read/write` 已声明、行为流与行动合同实现前不授予。账号删除走 RISC：`POST /api/auth/events` 校验 `secevent+jwt`（ES256、`account-purged`、`jti`），在同一个 D1 batch 里写 `deleted_subs`（只存 `sub_hash`）与 `pending_deletions`（暂时保留原始 `sub` 与 `jti`）；只有 batch 提交且 `DELETION_CONSUMER_READY=1` 才回 202，否则任务已持久化但回 503 `deletion_not_ready`，由平台重试，不声称 DO/R2 已清理。之后该 `sub` 的鉴权请求 410；生产缺 D1 时鉴权请求 503，不静默跳过墓碑。Task 8 消费者完成清理后删除 pending 行；重放事件会重建该行，但 `deleted_subs` 继续阻断访问。Host 只接受 `ALLOWED_HOSTS`（过渡期 `jellit.plutokeating.beer` 与 `jnify.plutokeating.beer`），非生产另放行 localhost/127.0.0.1；CORS 按 `CORS_ORIGINS` 限制浏览器来源。客户端拿不到数据服务的密钥，不能直接读写数据表（见下）。
 
 ### v0.2.0 新增：admin 管理面 / Jennifer agent / 执行层本地优先
 
@@ -97,10 +97,10 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 
 ## 配置与部署
 
-- **后端**：CF Worker secrets：`JNIFY_DATA_URL`、`JNIFY_DATA_KEY`；vars：`CAUSALLY_ISSUER`（生产 `https://id.causally.xyz`）、`CAUSALLY_CLIENT_IDS`（`jellit-app,jellit-web`）、`CORS_ORIGINS`、`APP_ENV`；本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`）。D1 绑定 `DB`（库 `jellit`），迁移在 `backend/migrations/`。
+- **后端**：CF Worker secrets：`JNIFY_DATA_URL`、`JNIFY_DATA_KEY`；vars：`CAUSALLY_ISSUER`（生产 `https://id.causally.xyz`）、`CAUSALLY_CLIENT_IDS`（`jellit-app,jellit-web`）、`CORS_ORIGINS`、`APP_ENV`、`ALLOWED_HOSTS`（过渡期 `jellit.plutokeating.beer,jnify.plutokeating.beer`）、`DELETION_CONSUMER_READY`（生产默认 `0`，Task 8 消费者就绪后改 `1`）；本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`，其中 `APP_ENV=development` 让 localhost 可用）。D1 绑定 `DB`（库 `jellit`），迁移在 `backend/migrations/`；绑定清单见 `deploy/cloudflare/jellit/bindings.md`。
 - **数据服务**：服务器上 `cd data && ./start.sh`（第一次生成 `.env` 与服务密钥，`./start.sh --key` 打印密钥，填进 Worker 的 `JNIFY_DATA_KEY`）；表结构改动改 `data/src/schema.sql`，随服务重启生效。详见 [`data/README.md`](../data/README.md)。
-- **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网再 `wrangler deploy` → 生产 URL `https://jnify.plutokeating.beer`；CI 门禁另跑 test/typecheck（data 作业跑 jnify-data 的测试；backend 作业先装 data 的依赖，集成测试用真实 Worker 应用 + 进程内 jnify-data + 本机假 JWKS）。
-- **官网**：与接口同一个 Worker 托管（Workers 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。同一个域名 `https://jnify.plutokeating.beer`（Worker 自定义域名），不再用 Pages 与其他域名。
+- **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网再 `wrangler deploy` → 生产主 URL `https://jellit.plutokeating.beer`（过渡期 `https://jnify.plutokeating.beer` 为别名，切流后移除）；CI 门禁另跑 test/typecheck（data 作业跑 jnify-data 的测试；backend 作业先装 data 的依赖，集成测试用真实 Worker 应用 + 进程内 jnify-data + 本机假 JWKS）。
+- **官网**：与接口同一个 Worker 托管（Workers 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。主域名 `https://jellit.plutokeating.beer`，过渡期 `https://jnify.plutokeating.beer` 仍可访问；切流后只保留主域名，不再用 Pages 与其他域名。
 - **生产监测**：`smoke-production.yml` 每日 01:17 UTC（北京时间 09:17）及手动执行，覆盖官网 SPA 路由、Worker `/health`、Admin 登录/会话/只读端点与 Android API 31 模拟器安装启动。
 - **发布**：tag `vX.Y.Z` → Actions 构建 APK/AAB/iOS 归档并发布 GitHub Release（详见 `docs/devops/release.md`）。Android **固定 release keystore 签名**（v0.1.2 起，keystore/口令走 GH Secrets，不入库；保证版本间签名一致、支持覆盖安装更新）。
 - **前端**：生产构建无需 `.env`（`AppConfig.load` 用 `isOptional` 回退内置生产 Base URL；账号服务地址与 client 固定在 `Account` 里）；**主 `AndroidManifest.xml` 声明 `INTERNET` 权限**（release 网络必需，Flutter 默认只在 debug/profile manifest 带）。

@@ -1,8 +1,8 @@
 # API 文档
 
-JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。生产 Base URL：**`https://jnify.plutokeating.beer`**（与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`）。
+JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。生产 Base URL：**`https://jellit.plutokeating.beer`**（主域名；过渡期 `https://jnify.plutokeating.beer` 仍作为别名可用，切流后移除。与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`）。
 
-业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）= `users.id`。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1 时鉴权请求 `503`，不静默跳过墓碑。错误统一 `{"detail":"<msg>"}`。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）= `users.id`。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1 时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/rhythm` | 返回当前用户全部类目的提醒节奏策略（本地执行引擎消费 agent 写入的策略） |
 | POST | `/v1/metrics/events` | 匿名指标事件：`event_type ∈ capture/nudge_sent/nudge_opened/decision/rescue_action/complaint`（不含事项内容） |
 | POST | `/v1/geo/reverse` | 天地图逆地理编码代理（服务端 `TIANDITU_KEY`，坐标二次模糊化，仅返回城市/地址文本） |
-| POST | `/api/auth/events` | CausallyID RISC 账号删除推送：body 是 `secevent+jwt`（ES256、`account-purged`、带 `jti`）。校验失败 `400`、事件体超过 64 KiB `413`、D1 未绑定或写入失败 `503 {"detail":"deletion_not_ready"}`（平台会重试，绝不丢事件）；`deleted_subs` 与 `pending_deletions` 同一 D1 batch 提交后才回 `202 {"state":"pending"}`，同一 `sub`/`jti` 重放幂等 |
+| POST | `/api/auth/events` | CausallyID RISC 账号删除推送：body 是 `secevent+jwt`（ES256、`account-purged`、带 `jti`）。校验失败 `400`、事件体超过 64 KiB `413`、D1 未绑定或写入失败 `503 {"detail":"deletion_not_ready"}`。`deleted_subs` 与 `pending_deletions` 同一 D1 batch 提交后，只有 `DELETION_CONSUMER_READY=1` 才回 `202 {"state":"pending"}`；消费者未就绪（生产默认 `0`）时任务已持久化但仍回 503，平台会继续重试，绝不谎报已清理。同一 `sub`/`jti` 重放幂等；消费者删除 pending 行后重放会安全重建，`deleted_subs` 继续阻断访问 |
 | GET | `/health` | 健康检查 |
 | GET | `/` | Worker 元信息（name/version/env） |
 
@@ -57,7 +57,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 ### 录入
 
 ```sh
-curl -X POST https://jnify.plutokeating.beer/v1/items/capture \
+curl -X POST https://jellit.plutokeating.beer/v1/items/capture \
   -H "Authorization: Bearer <JWT>" -H 'Content-Type: application/json' \
   -d '{"raw_text":"月底还信用卡账单","category":"bill","due_at":"2026-09-25T00:00:00"}'
 ```
@@ -65,13 +65,13 @@ curl -X POST https://jnify.plutokeating.beer/v1/items/capture \
 ### 获取当前最佳窗口
 
 ```sh
-curl https://jnify.plutokeating.beer/v1/now -H "Authorization: Bearer <JWT>"
+curl https://jellit.plutokeating.beer/v1/now -H "Authorization: Bearer <JWT>"
 ```
 
 ### 决策（三选项 + 兜底）
 
 ```sh
-curl -X POST https://jnify.plutokeating.beer/v1/items/<id>/decision \
+curl -X POST https://jellit.plutokeating.beer/v1/items/<id>/decision \
   -H "Authorization: Bearer <JWT>" -H 'Content-Type: application/json' \
   -d '{"decision":"later"}'
 ```

@@ -22,31 +22,49 @@ import { authEvents } from './routes/auth-events';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; db: Db } };
 
-const PRIMARY_HOST = 'jellit.plutokeating.beer';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+const HOST_PORT = /^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::(\d{1,5}))?$/;
 
-/** Host 头或 URL 的 hostname，去掉端口并小写；解析失败按空值处理。 */
-function hostnameOf(raw: string): string {
-  try {
-    return new URL(`http://${raw.trim()}`).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
+function allowedHosts(raw: string | undefined): Set<string> {
+  return new Set(
+    (raw ?? DEFAULTS.ALLOWED_HOSTS)
+      .split(',')
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+  );
 }
 
-function hostAllowed(host: string, appEnv: string | undefined): boolean {
-  if (host === PRIMARY_HOST) return true;
+/**
+ * 精确解析 host[:port]，不走 URL 归一化。
+ * `evil:80@jellit.plutokeating.beer` 含 userinfo，直接判为非法，不能借 URL 解析变成允许的 Host。
+ */
+function hostnameOf(raw: string): string {
+  const value = raw.trim().toLowerCase();
+  const match = HOST_PORT.exec(value);
+  if (!match) return '';
+  const [, host, port] = match;
+  if (host.includes('..') || host.length > 253) return '';
+  if (port !== undefined) {
+    const n = Number(port);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return '';
+  }
+  return host;
+}
+
+function hostAllowed(host: string, appEnv: string | undefined, allowed: Set<string>): boolean {
+  if (allowed.has(host)) return true;
   return (appEnv ?? DEFAULTS.APP_ENV) !== 'production' && LOCAL_HOSTS.has(host);
 }
 
 export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  const allowed = allowedHosts(env.ALLOWED_HOSTS);
 
-  // 生产只认自定义域；workers.dev 已关闭，这里再挡直接打到 Worker 的其他 Host。
+  // 生产只认 ALLOWED_HOSTS（当前 jellit 主域 + 过渡期 jnify 别名）；workers.dev 已关闭。
   // localhost / 127.0.0.1 只在非生产放行，供 wrangler dev 与单测使用。
   app.use('*', async (c, next) => {
     const host = hostnameOf(c.req.header('host') ?? new URL(c.req.url).host);
-    if (!hostAllowed(host, c.env?.APP_ENV)) return c.json({ detail: 'host not allowed' }, 403);
+    if (!hostAllowed(host, c.env?.APP_ENV, allowed)) return c.json({ detail: 'host not allowed' }, 403);
     await next();
   });
 

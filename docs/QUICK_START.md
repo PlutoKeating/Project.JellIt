@@ -21,16 +21,18 @@ cp .dev.vars.example .dev.vars  # 默认已指向本地 jnify-data（JNIFY_DATA_
 npx wrangler dev                # 本地起 Worker（http://localhost:8787）
 ```
 
-- 业务接口要 PlutoKeating 账号的访问令牌（`ID_ISSUER` 缺省 `https://id.plutokeating.beer/`）。本地调接口最省事的办法是用 App 登录后发请求；自动化测试见下方「验证清单」，用本机假 JWKS，不需要真账号。
+- `.dev.vars.example` 里 `APP_ENV=development`：覆盖 `wrangler.toml` 的生产值，否则 Host 白名单会拒绝 `localhost`。生产（`APP_ENV=production`）只接受 `ALLOWED_HOSTS`，不接受 localhost。
+- Host 过渡期：`jellit.plutokeating.beer` 是主域名，`jnify.plutokeating.beer` 是切流前别名；切流后从 `ALLOWED_HOSTS` 删除 jnify。
+- 业务接口要 CausallyID 账号的访问令牌（issuer 由 `CAUSALLY_ISSUER` 配置，生产 `https://id.causally.xyz`）。本地调接口最省事的办法是用 App 登录后发请求；自动化测试见下方「验证清单」，用本机假 JWKS，不需要真账号。
 
 **部署（生产）**：push `main` 且改动 `backend/**` → GitHub Actions 自动 `wrangler deploy` 到
-`https://jnify.plutokeating.beer`；亦可 Dashboard → Actions → Deploy Backend → Run workflow 手动触发。
+主域名 `https://jellit.plutokeating.beer`；过渡期 `https://jnify.plutokeating.beer` 仍作为别名可用，切流后移除。亦可 Dashboard → Actions → Deploy Backend → Run workflow 手动触发。
 
 ## 前端（Flutter）
 
 ```bash
 cd frontend
-cp .env.example .env    # 可选：覆盖 BACKEND_BASE_URL（如指向本地 wrangler dev）等；登录固定用 PlutoKeating 账号
+cp .env.example .env    # 可选：覆盖 BACKEND_BASE_URL（如指向本地 wrangler dev）等；登录固定用 CausallyID 账号
 flutter pub get
 flutter run
 ```
@@ -43,12 +45,12 @@ flutter run
 - 源码：`website/`
 - 本地预览：`cd website && npm ci && npm run dev`
 - 构建：`cd website && npm run build`（产物 `website/dist/`）
-- 生产域名：**https://jnify.plutokeating.beer**（与接口同一个 Worker，push `main` 自动发布）；部署说明见 `docs/devops/website-deploy.md`。
+- 生产域名：主域名 **https://jellit.plutokeating.beer**；过渡期 **https://jnify.plutokeating.beer** 仍是别名，切流后移除（与接口同一个 Worker，push `main` 自动发布）；部署说明见 `docs/devops/website-deploy.md`。
 
 ## 验证清单
 
-- 登录（PlutoKeating 账号：邮箱验证码 / 通行密钥 / GitHub，第一次用自动建账号）→ 录入 → 决策 → 登出。
-- 「我的」页改昵称走 `GET/PUT /v1/me/profile`（昵称非唯一）；邮箱、通行密钥、关联 GitHub 在设置页「PlutoKeating 账号」点开的账号设置页里管理；「删除我的数据」只删 JellIt 的数据。
+- 登录（CausallyID 账号：邮箱验证码 / 通行密钥 / GitHub，第一次用自动建账号）→ 录入 → 决策 → 登出。
+- 「我的」页改昵称走 `GET/PUT /v1/me/profile`（昵称非唯一）；邮箱、通行密钥、关联 GitHub 在设置页「CausallyID 账号」点开的账号设置页里管理；「删除我的数据」只删 JellIt 的数据。
 - 数据服务测试：`cd data && npm test && npm run typecheck`。
 - 本地集成测试：`cd data && npm ci`，再 `cd backend && npm run test:integration`：真实 Worker 应用 + 进程内 jnify-data（临时目录里的 SQLite）+ 本机假 JWKS，不需要任何外部服务。CI 自动执行这 5 项测试。
 - 生产只读冒烟：`cd backend && npm run smoke:production`；提供 `ADMIN_USERNAME/ADMIN_PASSWORD` 与 `SMOKE_REQUIRE_ADMIN=1` 时同时验证 Admin 登录、会话、文档和成本接口。
