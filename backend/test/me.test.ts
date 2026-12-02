@@ -27,6 +27,13 @@ describe('GET /v1/me/profile', () => {
   });
 });
 
+describe('DELETE /v1/me/data', () => {
+  it('uses JellIt in the public receipt', () => {
+    const src = read('src/routes/me.ts');
+    expect(src).toContain("message: '已删除你在 JellIt 的全部数据'");
+  });
+});
+
 describe('PUT /v1/me/profile', () => {
   it('route exists under auth (no token → 401, not 404)', async () => {
     const res = await makeApp(env).request('/v1/me/profile', {

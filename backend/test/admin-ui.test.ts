@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
+import { readFileSync } from 'node:fs';
 import { makeApp } from '../src/app';
 
 const env = { JNIFY_DATA_URL: 'https://data.example', JNIFY_DATA_KEY: 'k' } as never;
@@ -216,5 +217,18 @@ describe('admin SPA LLM config UI', () => {
     const prov = (saved.llm?.providers as { apiKeys: string[]; models: string[] }[])[0];
     expect(prov.apiKeys).toContain('sk-c');
     expect(prov.models).toContain('custom-model-x');
+  });
+});
+
+describe('admin SPA 品牌文案', () => {
+  it('页面标题使用 JellIt', async () => {
+    const { document } = await bootAdmin();
+    expect(document.title).toBe('JellIt Admin');
+    expect(document.querySelector('h1')?.textContent).toBe('JellIt Admin');
+  });
+
+  it('告警测试标题使用 JellIt', () => {
+    const src = readFileSync(new URL('../src/routes/admin.ts', import.meta.url), 'utf8');
+    expect(src).toContain("'[JellIt 告警测试] 配置验证'");
   });
 });

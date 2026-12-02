@@ -118,7 +118,7 @@ admin.post('/api/alerts/test', async (c) => {
   const env = c.env;
   const body = await c.req.json<{ channel?: 'github' | 'email' | 'both' }>().catch((): { channel?: 'github' | 'email' | 'both' } => ({}));
   const channel = body.channel ?? 'both';
-  const title = '[J-nify 告警测试] 配置验证';
+  const title = '[JellIt 告警测试] 配置验证';
   const content = '这是一条来自 admin 面板的测试告警。若您收到本条消息，说明告警通道配置正确。';
   const results: Record<string, boolean> = {};
   if (channel === 'github' || channel === 'both') results.github = await sendGitHubIssue(env, title, content);
@@ -275,7 +275,7 @@ admin.get('/api/costs', async (c) => {
 // ---- 管理页 SPA ----
 const SPA = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>J-nify Admin</title><style>
+<title>JellIt Admin</title><style>
 body{font-family:-apple-system,"PingFang SC",sans-serif;background:#F7F7F4;color:#17171A;margin:0;padding:24px;max-width:960px;margin:0 auto}
 h1{font-size:22px}.card{background:#fff;border:1px solid #E8E8E3;border-radius:16px;padding:16px 20px;margin:16px 0}
 h2{font-size:18px;margin:0}h3{font-size:15px;margin:18px 0 4px}
@@ -297,7 +297,7 @@ button.mini{padding:6px 12px;margin:0}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #E8E8E3;padding:8px;text-align:left}
 pre{background:#17171A;color:#cfc;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
 </style></head><body>
-<h1>J-nify Admin</h1>
+<h1>JellIt Admin</h1>
 <div id="login" class="card" style="display:none">
   <label>用户名</label><input id="u" autocomplete="username">
   <label>密码</label><input id="p" type="password" autocomplete="current-password">

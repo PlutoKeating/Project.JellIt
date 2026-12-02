@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { makeDb, type Db } from '../src/db';
 import { buildSystemPromptWithDocs, buildFallbackPrompt } from '../src/services/agent-docs';
 import { buildUserMemoryDoc, upsertMemory, listMemories } from '../src/services/memory';
@@ -61,6 +62,13 @@ describe('agent-docs 装配与热重载', () => {
     const p = buildFallbackPrompt(new Date('2026-08-29T10:00:00Z'), 'Asia/Shanghai');
     expect(p).toContain('今天是 2026-08-29');
     expect(p).toContain('不得使用训练数据中的年份');
+    expect(p).toContain('你是 Jennifer，JellIt 的低打扰行动秘书');
+    expect(p).not.toContain('J-nify');
+  });
+
+  it('草稿生成的 system prompt 使用 JellIt', () => {
+    const src = readFileSync(new URL('../src/services/agent.ts', import.meta.url), 'utf8');
+    expect(src).toContain('你是 Jennifer，JellIt 的低打扰行动秘书。');
   });
 });
 

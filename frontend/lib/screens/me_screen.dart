@@ -8,7 +8,7 @@ import '../services/api_service.dart';
 import 'settings_screen.dart';
 
 /// 「我的」页：用户资料卡 + 护栏（安静时段 / 最小授权 / 提醒上限）
-/// + 可折叠的「隐私说明」「关于 J-nify」（SPEC §4.2 / §9.4）。
+/// + 可折叠的「隐私说明」「关于 JellIt」（SPEC §4.2 / §9.4）。
 class MeScreen extends StatefulWidget {
   const MeScreen({super.key});
 
@@ -191,14 +191,14 @@ class _MeScreenState extends State<MeScreen> {
                   children: [
                     Padding(
                       padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Text('原始信号（屏幕使用/日历/位置/天气上下文）只在本机处理、不上传；位置坐标先模糊化再使用。\n\n事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文：只有 J-nify 后端持有访问密钥，每个请求都核对是您本人的账号。服务器能看到内容，是因为 Jennifer 用模型时要看到事项，您授权 Quetzal 后它也要能读。\n\n账号由 PlutoKeating 账号服务保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 J-nify 的全部数据；账号在 PlutoKeating 账号设置里管理。'),
+                      child: Text('原始信号（屏幕使用/日历/位置/天气上下文）只在本机处理、不上传；位置坐标先模糊化再使用。\n\n事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文：只有 JellIt 后端持有访问密钥，每个请求都核对是您本人的账号。服务器能看到内容，是因为 Jennifer 用模型时要看到事项，您授权 Quetzal 后它也要能读。\n\n账号由 PlutoKeating 账号服务保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号在 PlutoKeating 账号设置里管理。'),
                     ),
                   ],
                 ),
                 const Divider(),
                 ExpansionTile(
                   key: const ValueKey('about'),
-                  title: const Text('关于 J-nify'),
+                  title: const Text('关于 JellIt'),
                   initiallyExpanded: false,
                   children: [
                     Padding(
@@ -206,9 +206,9 @@ class _MeScreenState extends State<MeScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('J-nify 是产品的名字——英文直白意为「P 人变 J」：把计划感偏弱、容易拖延的人，变成更有秩序感的人。'),
+                          const Text('JellIt 是产品的名字：jell 表示事情与计划渐渐清晰、成形，J 保留「P 人一点一点变 J」的意思，It 与 SayIt、GleanIt 一起构成 eWave 产品系列。'),
                           const SizedBox(height: 8),
-                          const Text('Jennifer 是这款 App 里的智能体，也是品牌吉祥物，名字取自 J-nify 对应的「J-nifier」（把 P 人变成 J 的那个人）的谐音，是一位懂 P 人的 J 人助理。'),
+                          const Text('Jennifer 是这款 App 里的智能体，也是品牌吉祥物，是一位懂 P 人的 J 人助理。她的人格、对话方式与私有记忆只留在 JellIt。'),
                           const SizedBox(height: 12),
                           const Text('“不急，但我帮您盯着。”'),
                           const SizedBox(height: 12),

@@ -130,11 +130,12 @@ describe('integration e2e（Worker + jnify-data）', () => {
     expect(await countNudges(itemId)).toBe(1); // 该轮抑制 nudge，nudge 数不变
   });
 
-  it('signals accepted and me/data deletes all J-nify data', { timeout: 90_000 }, async () => {
+  it('signals accepted and me/data deletes all JellIt data', { timeout: 90_000 }, async () => {
     const s = await call('/v1/signals', { method: 'POST', body: JSON.stringify({ signal_type: 'usage', payload: { free_slot: true } }) });
     expect(s.status).toBe(200);
     const d = await call('/v1/me/data', { method: 'DELETE' });
     expect(d.status).toBe(200);
+    expect(((await d.json()) as { message: string }).message).toBe('已删除你在 JellIt 的全部数据');
 
     expect(sql('select id from users where id = ?', userId)).toEqual([]);
     for (const t of ['item_commitments', 'decisions', 'signal_events', 'user_preferences', 'memory_notes']) {

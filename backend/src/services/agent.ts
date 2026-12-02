@@ -539,7 +539,7 @@ export const TOOL_REGISTRY: Record<string, ToolHandler> = {
     }
     try {
       const res = await callLlm(db, [
-        { role: 'system', content: '你是 Jennifer，J-nify 的低打扰行动秘书。生成简洁、体面、给退路的中文话术草稿，只输出草稿正文，不要解释，不要 Markdown 标题。' },
+        { role: 'system', content: '你是 Jennifer，JellIt 的低打扰行动秘书。生成简洁、体面、给退路的中文话术草稿，只输出草稿正文，不要解释，不要 Markdown 标题。' },
         { role: 'user', content: `请生成话术草稿。种类：${kind}。事项：「${title}」（类目：${category}）。参考上下文：${context || '无'}。` },
       ], []);
       if (res.text.trim()) {

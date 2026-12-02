@@ -134,6 +134,20 @@ test("布尔、出厂文档、配置 upsert（版本号）", async () => {
   assert.equal(rp.json[0].agent_managed, false);
 });
 
+test("出厂 Jennifer 文档使用 JellIt，重开库不覆盖管理员改过的同名文档", () => {
+  const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), "jnify-seed-"));
+  const first = openDb(seedDir);
+  const identity = first.raw.prepare("SELECT content FROM agent_docs WHERE name = 'identity'").get() as { content: string };
+  assert.match(identity.content, /你是 Jennifer，JellIt 的低打扰行动秘书/);
+
+  first.raw.prepare("UPDATE agent_docs SET content = ? WHERE name = 'identity'").run("管理员改过的身份");
+  const reopened = openDb(seedDir);
+  const kept = reopened.raw.prepare("SELECT content FROM agent_docs WHERE name = 'identity'").get() as { content: string };
+  assert.equal(kept.content, "管理员改过的身份");
+  reopened.close();
+  first.close();
+});
+
 test("表名、列名、写法不在白名单里一律拒绝（不会拼进 SQL）", async () => {
   assert.equal((await rest("/sqlite_master")).status, 404);
   assert.equal((await rest(`/users${q({ select: "id,(select 1)" })}`)).status, 400);

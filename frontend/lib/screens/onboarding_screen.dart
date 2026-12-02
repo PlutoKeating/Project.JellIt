@@ -45,7 +45,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Spacer(),
-              Text('J-nify · Jennifer', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+              Text('JellIt · Jennifer', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 24),
               Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 12),

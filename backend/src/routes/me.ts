@@ -16,7 +16,7 @@ me.delete('/data', async (c) => {
   return c.json({
     deleted_commitments: commitments.length ? 1 : 0,
     deleted_signals: signals.length ? 1 : 0,
-    message: '已删除你在 J-nify 的全部数据',
+    message: '已删除你在 JellIt 的全部数据',
   });
 });
 

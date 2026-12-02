@@ -9,7 +9,7 @@ void main() {
     await app.main();
     await tester.pump(const Duration(seconds: 3));
 
-    expect(find.text('J-nify · Jennifer'), findsOneWidget);
+    expect(find.text('JellIt · Jennifer'), findsOneWidget);
     expect(find.text('登录'), findsWidgets);
     expect(find.text('使用 PlutoKeating 账号，第一次用会自动创建'), findsOneWidget);
   });

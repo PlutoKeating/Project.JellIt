@@ -29,7 +29,7 @@ class JnifyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'J-nify',
+      title: 'JellIt',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _rootMessengerKey,
       theme: ThemeData(

@@ -95,7 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('将永久删除您在 J-nify 的全部事项与记录，且无法恢复。请输入「删除」确认。'),
+            const Text('将永久删除您在 JellIt 的全部事项与记录，且无法恢复。请输入「删除」确认。'),
             const SizedBox(height: 8),
             TextField(controller: confirmCtrl, decoration: const InputDecoration(labelText: '输入「删除」')),
           ],
@@ -164,7 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ListTile(
             leading: Icon(Icons.delete_forever_outlined, color: colorScheme.error),
             title: const Text('删除我的数据'),
-            subtitle: const Text('永久删除在 J-nify 的全部事项与记录'),
+            subtitle: const Text('永久删除在 JellIt 的全部事项与记录'),
             onTap: _busy ? null : _deleteAccount,
           ),
         ],
