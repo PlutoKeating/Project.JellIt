@@ -4,7 +4,7 @@
 
 ## Pages（`jellit-web`）
 
-- 构建：`cd website && npm ci && npm run build`，产物在 `website/dist`。
+- 构建：`cd website && npm ci && npm run build:pages`，产物在 `website/dist`。Pages 从域名根路径提供资源；直接打开 `/auth/verify` 时也应请求 `/assets/` 下的 JS 和 CSS。
 - SPA 回退：`website/public/_redirects` 中的 `/* /index.html 200` 会复制到 `dist`，由 Pages 负责深链回退。
 - 部署：`npm run deploy:pages`（内部执行 `wrangler pages deploy dist --project-name jellit-web`）。首次部署在控制台创建项目并绑定自定义域 `jellit.plutokeating.beer`。
 - `/auth/verify` 是 Pages 静态页；不要给 Worker 配这个路由。
