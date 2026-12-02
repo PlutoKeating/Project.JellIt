@@ -1,3 +1,59 @@
+# AGENTS.md — Project.J-nify
+
+> 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
+
+## 这个仓库是什么
+
+J-nify 是「P 人变 J」的时机提醒产品：Flutter 客户端把用户不紧急但会忘的小事交给智能体 Jennifer，后端（Cloudflare Worker）与 jnify-data（SQLite）在真正顺手的时机带着理由回来提醒。
+
+## 命令
+
+- 安装：`cd data && npm ci && cd ../backend && npm ci && cd ../website && npm ci && cd ../frontend && flutter pub get`
+- 验证：`cd data && npm test && npm run typecheck`；`cd backend && npm test && npm run typecheck`（集成测试 `npm run test:integration`）；`cd frontend && flutter analyze && flutter test`；`cd website && npm test && npm run lint && npm run build`
+- 本地运行：`cd data && npm run dev`（127.0.0.1:8789）→ `cd backend && cp .dev.vars.example .dev.vars && npx wrangler dev`；官网 `cd website && npm run dev`；App `cd frontend && cp .env.example .env && flutter run`
+
+## 目录
+
+| 目录 | 装什么 | 生命周期 |
+|---|---|---|
+| `backend/` | Cloudflare Worker 后端（TS + Hono，`src/`、`test/`、`wrangler.toml`） | 长期 |
+| `frontend/` | Flutter 客户端（`lib/`、`test/`、`android/`、`ios/`、`web/`、`docs/`） | 长期 |
+| `data/` | jnify-data 数据服务（Node + Hono + node:sqlite，Docker）；运行时 SQLite 在服务器 `data/data/`，不入库 | 长期 |
+| `docs/` | 产品与工程文档；`docs/compose/` 是带日期的计划/规格/报告档案 | 长期，档案只读 |
+| `website/` | Vite + React + Tailwind 官网，随 Worker 一起部署 | 长期 |
+| `.github/` | CI、后端/官网部署、App 发布、运维与生产冒烟工作流 | 长期 |
+| `node_modules/`（`backend/`、`data/`、`website/` 下） | 依赖安装产物 | 随时重建，已 gitignore |
+
+## 文档地图
+
+- 总览：`README.md`、`README_EN.md`
+- 系统架构：`docs/ARCHITECTURE.md`
+- REST API：`docs/API.md`
+- 快速开始：`docs/QUICK_START.md`
+- 产品 Spec：`docs/SPEC.md`
+- 决策定案：`docs/DECISION_REGISTER.md`、`docs/DECISION_QUESTIONNAIRE.md`
+- 交接快照：`docs/HANDOVER.md`（停在 2026-08-30，Supabase 部分已过时）
+- 缺口：`docs/GAPS.md`
+- Jennifer agent：`docs/JENNIFER_AGENT_REPORT.md`、`docs/compose/specs/2026-08-29-jennifer-agent-complete-spec.md`
+- 运维：`docs/devops/release.md`、`docs/devops/SECRETS_REGISTRY.md`、`docs/devops/smtp.md`、`docs/devops/website-deploy.md`
+- 前端模块：`frontend/docs/README.md`、`frontend/docs/ARCHITECTURE.md`、`frontend/docs/QUICK_START.md`
+- 数据服务：`data/README.md`
+
+## 本地硬约束
+
+- `main` 是生产分支：push 改动 `backend/**` 或 `website/**` 会由 `.github/workflows/deploy-backend.yml` 自动 `wrangler deploy` 上线；下方「分支工作流」一节与这条实际部署路径不一致，以工作流为准。
+- App 发布只认 `frontend/pubspec.yaml` 的 `version`，tag 必须等于 `v<name>`；`+N`（versionCode）必须严格递增，当前最大 `+6`。
+- 仓库是 public：任何密钥明文不得入库。prod 密钥只在 GitHub Actions Secrets、Cloudflare Worker Secrets、服务器上的 `data/.env`；本地 `backend/.dev.vars`、`data/.env`、`frontend/.env` 均已 gitignore。
+- `node_modules/`、`website/dist/`、`backend/.wrangler/`、`data/.dev/` 都是产物，不入库。
+- 前端 App 不直连数据服务，只经 Worker API；jnify-data 只认 `JNIFY_DATA_KEY`。
+
+## 谁能授权
+
+- 生产发布：仓库维护者 PlutoKeating 本人（push `main` 触发 Worker + 官网部署；推 tag `vX.Y.Z` 触发 App 发布；服务器上 `cd data && ./start.sh` 更新数据服务）
+- 改仓库可见性：GitHub 仓库所有者 PlutoKeating
+
+---
+
 # AGENT.md
 
 给专业 Agent 的开发规范。本文件约束所有由 AI Agent 执行的项目开发、整理、修复、文档和交付工作。
