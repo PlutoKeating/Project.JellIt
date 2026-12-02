@@ -30,7 +30,7 @@
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-运行时：`validate`（版本比对）→ `android`（ubuntu：apk + appbundle --release，dart-define 注入 `OPENWEATHER_API_KEY` secret；登录用的账号服务地址与 client 固定在代码里，不需要注入）→ `ios`（macos：`--no-codesign` 产 xcarchive）→ `release`（**仅依赖 android**，iOS 失败不阻塞发布）→ GitHub Release。
+运行时：`validate` 后 `android` 和 `ios` 并行。`android` 签名、逐包核对、上传一个不可变 artifact；`release`（GitHub）与 `official`（发行 R2）各按同一个 artifact ID 下载，互不等待。iOS 归档仅留作 CI artifact。R2 接入、撤回与复验见[双目标发行手册](official-android.md)。生产配置未经本地演练验证。
 
 ## 产物与 Release 资产
 
@@ -40,7 +40,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | `app-release.aab` | Google Play 上架（**release keystore 签名**） | `app-release.aab` |
 | `Runner.xcarchive` | iOS 归档（CI 运行内 Artifacts，**不挂 Release**；需 Apple 签名后分发） | — |
 
-> 前端构建在 `frontend/` 下运行；`upload-artifact@v4` 会自动**剥离共同根目录**——挂载到 Release 的通配须用被剥离后的相对结构（本次 v0.1.0 排坑后为 `android/flutter-apk/*.apk` 与 `android/bundle/release/*.aab`）。改路径前先 `unzip -l` 验证产物真实结构，避免反复重切 tag。
+> Artifact 内固定为 `app-release.apk`、`app-release.aab`、`release.json`；两个发布 job 均下载到 `android/`。只在构建 job 内解析 Flutter 输出目录。
 
 ## 已踩的坑（记录，防重踩）
 
@@ -48,7 +48,7 @@ git tag v0.1.0 && git push origin v0.1.0
 2. **构建在 `frontend/` 子目录**：upload 路径与 release 挂载路径均需 `frontend/` 前缀（repo 根相对），此前漏前缀导致「构建成功但 Release 空」。
 3. **`flutter build ipa --no-codesign` 不产 ipa**：只产 `Runner.xcarchive`。iOS 安装包必须 Apple 签名（后续接入）；Release 现挂 Android 产物。
 4. **release 作业依赖**：`needs: [android]`（iOS 独立 job），保证 MVP 安装包发布不被签名类问题阻塞。
-5. **tag 重切**：工作流修改后需 `git tag -d` + 删远端 tag + 重新打 tag 指向新提交（tag 内嵌工作流快照）。
+5. **tag 固定**：tag 指向的 workflow 是快照。已发行版本禁止重切；修复构建发新 tag 和更高 versionCode。
 6. **不要打断构建**：勿在 `flutter build`/gradle 运行中 kill 守护进程（会 assembleRelease 失败）；`/tmp FileAlreadyExistsException` 为良性告警；首次 release 构建较慢（R8）。
 7. **发布前确认 GH Secrets**：签名四项（见坑 10）与 `OPENWEATHER_API_KEY`。（2026-10-07 前还需 `SUPABASE_URL` / `SUPABASE_ANON_KEY`，缺失会让 release 包登录必坏；换成 CausallyID 账号后已不再需要。）
 8. **历史：邮件 App Link**。旧版邮件确认/重置链接依赖官网 `assetlinks.json` 与 release 签名证书指纹匹配。当前原生授权回调不依赖网站验证资产，无需为此次变更修改或部署官网。见[邮件回调说明](email-callback.md)。
@@ -93,7 +93,7 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ## 回滚
 
-- GitHub Release 为不可变快照：删 tag → 修 → 打新 tag 重新发布（推荐升版本号，如 `v0.1.5`）。
+- GitHub Release 为不可变快照。官方撤回只改发行索引；修复后使用新 tag 和更高 versionCode，不删 tag、历史 Release 或业务对象。
 - 客户端回退：Release 页安装旧版。后端回滚按独立发布门处理，不恢复旧 Action。
 
 ## 相关文档

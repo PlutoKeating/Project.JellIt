@@ -2,7 +2,7 @@
 # - 唯一版本来源：frontend/pubspec.yaml 的 version（tag 与之一致才放行，否则 fail-fast）
 # - Android：ubuntu 上构建 release APK + AAB（固定 release keystore 签名，可覆盖安装更新）
 # - iOS：macos 上 flutter build ipa --no-codesign（未签名，需 Apple 证书）
-# - 汇总 job 把产物挂到 GitHub Release
+# - 独立 GitHub / 官方下载作业消费同一个已校验的 artifact ID
 # 后端部署不在此工作流内：维持 Cloudflare Dashboard git 集成（Root directory=backend）。
 name: Release Frontend
 
@@ -12,8 +12,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write   # softprops/action-gh-release 创建 Release
-  actions: write    # upload-artifact / download-artifact（@v4 需要）
+  contents: read
 
 jobs:
   validate:
@@ -22,32 +21,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Compare tag with frontend/pubspec.yaml version
-        env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          python3 - <<'PY'
-          import os, re, sys, pathlib
-
-          tag = os.environ["GITHUB_REF_NAME"]
-          pub = pathlib.Path("frontend/pubspec.yaml").read_text(encoding="utf-8")
-          m = re.search(r"^version:\s*(\S+)\s*$", pub, re.M)
-          if not m:
-              print("::error::frontend/pubspec.yaml 缺少 version 字段")
-              sys.exit(1)
-          pub_ver = m.group(1).split("+")[0]  # 0.1.0+1 -> 0.1.0（build number 不入 tag）
-          expected = "v" + pub_ver
-          if tag != expected:
-              print(f"::error::tag '{tag}' 与 frontend/pubspec.yaml version '{pub_ver}' 不一致（期望 {expected}）")
-              sys.exit(1)
-          print(f"OK: tag {tag} 与 frontend/pubspec.yaml version {pub_ver} 一致")
-          PY
+      - name: Validate tag and increasing release sequence
+        run: python3 backend/scripts/releases/version.py "$GITHUB_REF_NAME"
 
   android:
     name: Build Android APK + AAB
     needs: validate
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.batch.outputs.artifact-id }}
     defaults:
       run:
         working-directory: frontend
@@ -82,14 +67,25 @@ jobs:
       - name: Build release AAB
         run: flutter build appbundle --release --dart-define=OPENWEATHER_API_KEY=${{ secrets.OPENWEATHER_API_KEY }}
 
-      - name: Upload Android artifacts
+      - name: Verify signed APK and AAB before either destination
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          export BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
+          curl --fail --location --retry 3 -o "$BUNDLETOOL_JAR" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          mkdir -p "$RUNNER_TEMP/android-batch"
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/android-batch/"
+          python3 ../backend/scripts/releases/verify.py "$GITHUB_REF_NAME" pubspec.yaml \
+            "$RUNNER_TEMP/android-batch/app-release.apk" "$RUNNER_TEMP/android-batch/app-release.aab" > "$RUNNER_TEMP/android-batch/release.json"
+
+      - name: Upload verified batch
+        id: batch
         uses: actions/upload-artifact@v4
         with:
           name: android-artifacts
           if-no-files-found: error
-          path: |
-            frontend/build/app/outputs/flutter-apk/app-release.apk
-            frontend/build/app/outputs/bundle/release/app-release.aab
+          path: ${{ runner.temp }}/android-batch/
+          retention-days: 30
 
   ios:
     name: Build iOS ipa (no codesign)
@@ -129,38 +125,45 @@ jobs:
     # MVP 安装包 = Android APK；iOS 为 xcarchive 附加产物，失败不阻塞发布
     needs: [android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
       - name: Download Android artifacts
         uses: actions/download-artifact@v4
         with:
-          name: android-artifacts
+          artifact-ids: ${{ needs.android.outputs.artifact_id }}
+          merge-multiple: true
           path: android
 
-      - name: Download iOS artifacts
-        uses: actions/download-artifact@v4
-        continue-on-error: true
+      - name: Publish immutable GitHub assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 backend/scripts/releases/github.py android
+
+  official:
+    name: Publish official channels
+    needs: [android]
+    runs-on: ubuntu-latest
+    environment: jellit-official-release
+    concurrency:
+      group: jellit-official-release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: ios-artifacts
-          path: ios
-
-      - name: Publish Release
-        uses: softprops/action-gh-release@v2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
-          tag_name: ${{ github.ref_name }}
-          name: JellIt ${{ github.ref_name }}
-          body: |
-            ## JellIt ${{ github.ref_name }}
-
-            > 版本来源：frontend/pubspec.yaml（详见 `docs/devops/release.md`）。
-
-            ### 产物
-            - **APK**（`app-release.apk`）：Android 直接安装包
-            - **AAB**（`app-release.aab`）：Google Play 上架用
-            - **XCArchive**（`Runner.xcarchive`）：iOS 归档（**未签名**，需 Apple 证书签名后分发）
-
-            ### 签名状态
-            - Android：固定 release keystore 签名（secrets `ANDROID_KEYSTORE_*`），同签名可直接**覆盖安装更新**；`versionCode` 严格递增（见 `docs/devops/release.md`「版本号规则」）。
-            - iOS：`--no-codesign` 构建仅产出归档，未签名无法直接安装到真机；需 Apple Developer 证书签名/公证。
-          files: |
-            android/flutter-apk/app-release.apk
-            android/bundle/release/app-release.aab
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.android.outputs.artifact_id }}
+          merge-multiple: true
+          path: android
+      - name: Publish verified bytes and clean retired releases
+        env:
+          JELLIT_PUBLISH_ORIGIN: ${{ vars.JELLIT_PUBLISH_ORIGIN }}
+          JELLIT_PUBLISH_TOKEN: ${{ secrets.JELLIT_PUBLISH_TOKEN }}
+        run: node backend/scripts/releases/runner.mjs android
