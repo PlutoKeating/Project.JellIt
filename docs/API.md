@@ -2,7 +2,7 @@
 
 JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。生产 Base URL：**`https://jnify.plutokeating.beer`**（与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`）。
 
-业务接口 base path 为 `/v1`。`/health` 和 `/admin` / `/admin/api/*` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <PlutoKeating 账号的访问令牌>`（账号服务 `https://id.plutokeating.beer` 签发的 JWT；App 用 OIDC 授权码 + PKCE 登录后取得）。`sub` 即账号编号（UUID）= `users.id`。读接口（`GET`）要求 scope `jnify.items.read`，其余（改动）要求 `jnify.items.write`：JellIt App（client `jnify-app`）两项都有；GleanIt 的 Quetzalcoatl 运行时（client `quetzal-runtime`）只有用户在授权页点「允许」后才拿到它申请的那几项。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`。错误统一 `{"detail":"<msg>"}`。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）= `users.id`。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1 时鉴权请求 `503`，不静默跳过墓碑。错误统一 `{"detail":"<msg>"}`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |
-| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据（删 `users` 行，级联清空业务表）；返回 `{ deleted_commitments, deleted_signals, message }`。**不删账号**：PlutoKeating 账号在账号设置里管理 |
+| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据（删 `users` 行，级联清空业务表）；返回 `{ deleted_commitments, deleted_signals, message }`。**不删账号**：CausallyID 账号在账号设置里管理；账号级删除由 `/api/auth/events` 接收 RISC 事件 |
 | POST | `/v1/llm/draft` | 旧版兼容草稿端点（模板降级）；Jennifer 对话内的草稿使用 `/v1/jennifer/chat` 工具链 |
 | GET | `/v1/me/profile` | 当前用户资料（`{ id, nickname }`；昵称来自 `users` 表，可空） |
 | PUT | `/v1/me/profile` | 更新昵称（用户名，**非唯一**）：`{ nickname }`，空/超 64 字符 → 400 |
@@ -25,6 +25,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/rhythm` | 返回当前用户全部类目的提醒节奏策略（本地执行引擎消费 agent 写入的策略） |
 | POST | `/v1/metrics/events` | 匿名指标事件：`event_type ∈ capture/nudge_sent/nudge_opened/decision/rescue_action/complaint`（不含事项内容） |
 | POST | `/v1/geo/reverse` | 天地图逆地理编码代理（服务端 `TIANDITU_KEY`，坐标二次模糊化，仅返回城市/地址文本） |
+| POST | `/api/auth/events` | CausallyID RISC 账号删除推送：body 是 `secevent+jwt`（ES256、`account-purged`、带 `jti`）。校验失败 `400`、事件体超过 64 KiB `413`、D1 未绑定或写入失败 `503 {"detail":"deletion_not_ready"}`（平台会重试，绝不丢事件）；`deleted_subs` 与 `pending_deletions` 同一 D1 batch 提交后才回 `202 {"state":"pending"}`，同一 `sub`/`jti` 重放幂等 |
 | GET | `/health` | 健康检查 |
 | GET | `/` | Worker 元信息（name/version/env） |
 
@@ -76,7 +77,7 @@ curl -X POST https://jnify.plutokeating.beer/v1/items/<id>/decision \
 ```
 
 > 说明：决策文案由后端返回（`message`），前端 Toast 直接展示；`decision` 取值统一 `now/later/drop/rescue`（`do` 为旧文档笔误，已废弃）。
-> 鉴权：示例里的 `<JWT>` 是 PlutoKeating 账号的访问令牌；Worker 用 jose 按 `<ID_ISSUER>.well-known/jwks.json` 验签并检查 scope。数据在 jnify-data 数据服务里，只有 Worker 持有它的服务密钥（`JNIFY_DATA_KEY`）—— **客户端不需要也拿不到这把密钥**。
+> 鉴权：示例里的 `<JWT>` 是 CausallyID 账号的访问令牌；Worker 用 jose 按 `CAUSALLY_ISSUER` 的发现文档 + JWKS 验签并检查 scope。数据在 jnify-data 数据服务里，只有 Worker 持有它的服务密钥（`JNIFY_DATA_KEY`）—— **客户端不需要也拿不到这把密钥**。
 
 ### 与 Jennifer 对话（v0.3.0 完整版）
 

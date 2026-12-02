@@ -27,7 +27,14 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: { userId
   } catch {
     return c.json({ detail: 'unauthorized' }, 401);
   }
-  if (c.env.DB && (await isDeleted(c.env.DB, sub))) return c.json({ detail: 'account deleted' }, 410);
+  // 生产部署一定绑定 D1；绑定缺失时不能假装没有墓碑，鉴权请求一律 503。
+  if (!c.env.DB) {
+    if ((c.env.APP_ENV ?? 'development') === 'production') {
+      return c.json({ detail: 'deletion state unavailable' }, 503);
+    }
+  } else if (await isDeleted(c.env.DB, sub)) {
+    return c.json({ detail: 'account deleted' }, 410);
+  }
 
   c.set('userId', sub);
   await next(); // 下游错误交给 app.onError/500，不得吞成 401

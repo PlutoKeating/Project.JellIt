@@ -2,7 +2,7 @@ name = "j-nify-backend"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
 compatibility_flags = ["nodejs_compat"] # Worker 告警 SMTP 客户端使用 node:net/tls
-workers_dev = true
+workers_dev = false
 # 唯一的对外地址 jellit.plutokeating.beer（Cloudflare Pages 官网 + 同域 Worker Route 接管 API）。
 # 自定义域在 Cloudflare 上绑定，不写在这里——写在这里会要求部署用的令牌有该域名区域的权限。
 
@@ -24,10 +24,18 @@ class_name = "UserHub"
 tag = "v1"
 new_sqlite_classes = ["UserHub"]
 
+# 跨用户账号/设备/到期待处理/对象索引与账号删除墓碑。
+# deleted_subs 是 410 的来源；pending_deletions 保留原始 sub 与 jti，供删除消费者执行后清除。
+[[d1_databases]]
+binding = "DB"
+database_name = "jellit"
+database_id = "b10ec3ef-af2a-40cf-b3b6-22333e30abfb"
+migrations_dir = "migrations"
+
 [vars]
 APP_ENV = "production"
 APP_VERSION = "0.3.0"
-# 浏览器只接受 JellIt 自己的来源；Host 由同域 Worker Route 限定。
+# 浏览器只接受 JellIt 自己的来源；Host 由 Worker 中间件限定为 jellit.plutokeating.beer。
 CORS_ORIGINS = "https://jellit.plutokeating.beer"
 # 统一账号：CausallyID（生产 issuer）。账号删除推送到 /api/auth/events。
 CAUSALLY_ISSUER = "https://id.causally.xyz"
@@ -41,4 +49,4 @@ LLM_API_BASE = ""
 LLM_MODEL = ""
 # 注意：JNIFY_DATA_URL / JNIFY_DATA_KEY（jnify-data 数据服务）及 SMTP/Admin/外部服务凭据为 Worker secrets，
 # 不写入本文件；本地开发放 .dev.vars（已被 .gitignore 忽略）。登录校验用 CAUSALLY_ISSUER 与 CAUSALLY_CLIENT_IDS。
-# D1 绑定的 deleted_subs 在后续任务加入；加入前 /api/auth/events 返回 500（server misconfigured）。
+# 迁移：npx wrangler d1 migrations apply jellit --local（生产去掉 --local）。

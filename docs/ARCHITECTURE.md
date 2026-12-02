@@ -1,6 +1,6 @@
 # 系统架构
 
-JellIt（旧名 J-nify；工程标识保持 `jnify`）采用「Flutter 客户端 + Cloudflare Worker 后端 + jnify-data 数据服务 + PlutoKeating 账号」架构，前后端通过 REST API 通信。（2026-10-07 起数据从 Supabase 搬到 jnify-data，登录换成 PlutoKeating 账号，见 `DECISION_REGISTER.md`。）完整设计见 [`SPEC.md`](SPEC.md)（§5 架构思维导图、§6 数据模型 ER、§7 模块与接口）。
+JellIt（旧名 J-nify；工程标识保持 `jnify`）采用「Flutter 客户端 + Cloudflare Worker 后端 + jnify-data 数据服务 + CausallyID 账号」架构，前后端通过 REST API 通信。（2026-10-07 起数据从 Supabase 搬到 jnify-data；登录统一到 CausallyID，见 `DECISION_REGISTER.md`。）完整设计见 [`SPEC.md`](SPEC.md)（§5 架构思维导图、§6 数据模型 ER、§7 模块与接口）。
 
 ## 产品归属与行动写者边界
 
@@ -10,19 +10,19 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 - **JellIt** 拥有行动事项、机会窗口、触达、决定、节奏与行动结果，是已托付事项的唯一行动写者与唯一主动提醒者。Jennifer 的人格、对话方式与私有记忆（`agent_memories`）留在 JellIt，不随连接迁出。
 - **GleanIt** 拥有长期人格 / 记忆治理与宿主供给；只经授权读取 JellIt 的行为结果，不拥有 Jennifer 的可写人格。
 
-行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**；本文其余部分描述的是当前已实现的单产品架构。账号映射与 GleanIt 路由按产品系列架构执行：SayIt 当前使用 Causally issuer，JellIt 使用 PlutoKeating issuer，首版由用户显式建立 `(sayit_sub, jellit_sub)` 映射，不按邮箱或 `sub` 自动合并；每条 GleanIt 连接显式绑定一个 `agent_id`。工程标识（`jnify.*` scope、client ID、`jnify-data`、包名、数据库名、现有 URL 与仓库名）不随公开品牌改名。
+行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**；本文其余部分描述的是当前已实现的单产品架构。账号映射与 GleanIt 路由按产品系列架构执行：三产品统一使用 CausallyID 的 `issuer` / `sub`；每条 GleanIt 连接显式绑定一个 `agent_id`。JellIt 的 scope 与客户端标识用 `jellit.*`（`jellit-app` / `jellit-web`）；工程标识（`jnify-data`、包名、数据库名、现有 URL 与仓库名）不随公开品牌改名。
 
 ## 总览
 
 ```
-[ PlutoKeating 账号 id.plutokeating.beer ]（OIDC；邮箱验证码 / 通行密钥 / GitHub，没有密码）
+[ CausallyID 账号 id.causally.xyz ]（OIDC；邮箱验证码 / 通行密钥 / GitHub，没有密码）
     ▲  flutter_appauth：授权码 + PKCE，拿访问令牌（JWT）与刷新令牌
     │
 [ Flutter 前端 frontend/ ]
     │  REST(JSON) + Authorization: Bearer <访问令牌>
     ▼
 [ Cloudflare Worker 后端 backend/ ]   （TS + Hono）
-    │  jose 按 <ID_ISSUER>.well-known/jwks.json 验签 + 检查 scope
+    │  jose 按 CAUSALLY_ISSUER 的发现文档 + JWKS 验签 + 检查 scope
     │  /rest/v1/<表>、/rest/v1/rpc/<函数>（服务密钥 JNIFY_DATA_KEY，标准 HTTPS）
     ▼
 [ Cloudflare Tunnel：data.jnify.plutokeating.beer ]
@@ -31,19 +31,19 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
     SQLite（node:sqlite）23 表 + 视图 v_closure_rate + 事务（fn_decide / fn_create_nudge / fn_ingest_signal）
 ```
 
-- **前端**：Flutter（`frontend/`），flutter_appauth 登录 PlutoKeating 账号；生产地址 `https://jnify.plutokeating.beer`。
+- **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；生产地址 `https://jnify.plutokeating.beer`。
 - **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。部署 = GitHub Actions `wrangler deploy`（push main 自动）。
 - **数据层**：jnify-data（`data/`，Node 24 + Hono + node:sqlite），部署在作者的服务器（中国深圳），与 Quetzal 同步服务的容器并存、互不共用。它提供 Supabase 数据接口（PostgREST）写法的一个子集，所以 Worker 的数据访问代码沿用原写法；详情见 §「数据访问层」与 [`data/README.md`](../data/README.md)。
 
 ## 前端（Flutter）
 
 - `core/config/` — `AppConfig`（dotenv 读 `.env`；`prodBackendBaseUrl` 为生产默认值）+ `Env` 常量。
-- `auth/` — `Account`（PlutoKeating 账号：flutter_appauth 授权码 + PKCE，client `jnify-app`，回调 `com.plutokeating.jnify://callback`；令牌存 flutter_secure_storage，访问令牌快过期时用刷新令牌静默换新）+ `AuthGate`（跟着登录状态切 Login/HomeShell）。登录页只有一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，第一次用自动建账号，没有密码）。
-- `core/api/` — `ApiClient`：注入 `Authorization: Bearer <访问令牌>`；401 → 清掉本机登录状态（回登录页）。
+- `auth/` — `Account`（CausallyID 账号：flutter_appauth 授权码 + PKCE，client `jellit-app`、scope `jellit.items.read/write`，回调 `com.plutokeating.jnify://callback`；令牌存 flutter_secure_storage，访问令牌快过期时用刷新令牌静默换新）+ `AuthGate`（跟着登录状态切 Login/HomeShell）。登录页只有一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，第一次用自动建账号，没有密码）。
+- `core/api/` — `ApiClient`：注入 `Authorization: Bearer <访问令牌>`；401 → 清掉本机登录状态（回登录页），410（账号已删除）→ 清掉本机登录状态并提示「账号已删除/已注销」。
 - `services/` — `ApiService` 封装 `/v1/...`（capture/now/items/decision/guardrails/signals）。
 - `models/` — `ItemCommitment`（含 const 构造器与 `options` 字段）。
-- `screens/ + widgets/` — `现在/全部/我的` 三视图；焦点卡按后端 options 渲染（含 rescue）；录入分类 chips+期限；Toast 顶部 pill（SPEC §3.5）；护栏真实读写。`HomeShell` body 包 `SafeArea` 避开刘海/状态栏；`我的` 页含资料卡（昵称+邮箱）+ 设置入口，`SettingsScreen`：改昵称、「PlutoKeating 账号」（点开账号设置页管理邮箱、通行密钥、关联 GitHub）、「删除我的数据」（只删 JellIt 的数据）；「隐私说明」「关于」用 `ExpansionTile` 默认折叠。
-- **资料/昵称**：昵称存 `users.nickname`（**非唯一**），App 不直接连数据服务，读写经后端 `GET/PUT /v1/me/profile`；邮箱从 ID 令牌里读，只用于显示，改邮箱在 PlutoKeating 账号设置里做。
+- `screens/ + widgets/` — `现在/全部/我的` 三视图；焦点卡按后端 options 渲染（含 rescue）；录入分类 chips+期限；Toast 顶部 pill（SPEC §3.5）；护栏真实读写。`HomeShell` body 包 `SafeArea` 避开刘海/状态栏；`我的` 页含资料卡（昵称+邮箱）+ 设置入口，`SettingsScreen`：改昵称、「CausallyID 账号」（点开账号设置页管理邮箱、通行密钥、关联 GitHub）、「删除我的数据」（只删 JellIt 的数据）；「隐私说明」「关于」用 `ExpansionTile` 默认折叠。
+- **资料/昵称**：昵称存 `users.nickname`（**非唯一**），App 不直接连数据服务，读写经后端 `GET/PUT /v1/me/profile`；邮箱从 ID 令牌里读，只用于显示，改邮箱在 CausallyID 账号设置里做。
 - **会话**：访问令牌 1 小时，刷新令牌 30 天（滑动）；刷新失败（`invalid_grant`）或后端 401 时清掉本机令牌回登录页。不再有邮件确认 / 重置链接与 App Link（原 Supabase 邮件回调已废弃，见 `docs/devops/email-callback.md`）。
 
 ## 后端（Cloudflare Worker）
@@ -53,9 +53,9 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 | `src/db/` | jnify-data 客户端（restGet/restInsert/restUpdate/restDelete/restRpc，PostgREST 写法）+ 护栏/上下文/时区读取 |
 | `services/` | capture / window-engine / escalation（频控：安静时段+窗口去重）/ brain（模板降级 stub）/ decision-feedback / context / orchestrator（晚点冷却 + 全 defer 抑制 nudge）/ **rhythm（节奏策略，agent 可写）** / **agent（Jennifer harness + MCP 风格工具集）** |
 | `routes/` | 业务端点 + **`/admin`（管理面板 SPA + API）** + **`/v1/jennifer/chat`** + **`/v1/metrics/events`** |
-| `lib/` | auth（PlutoKeating 账号 JWKS 验签 + scope 检查 + ensureUser upsert）、privacy scope、rate-limit（进程内）、audit（日志）、**admin-auth（会话）**、**llm（多 provider 网关 + models.dev）**、**alerts（GitHub Issues + SMTP）**、**config-store（system_config 热加载）** |
+| `lib/` | auth（CausallyID 发现文档 + JWKS 验签、scope 检查、删除墓碑 410、ensureUser upsert）、privacy scope、rate-limit（进程内）、audit（日志）、**admin-auth（会话）**、**llm（多 provider 网关 + models.dev）**、**alerts（GitHub Issues + SMTP）**、**config-store（system_config 热加载）** |
 
-**身份与授权**：PlutoKeating 账号服务（Ory Hydra）签发 JWT 访问令牌 → Worker `jose` 从 `<ID_ISSUER>.well-known/jwks.json` 验签（模块级缓存；`ID_ISSUER` 缺省 `https://id.plutokeating.beer/`），`sub`=账号编号（UUID）=`users.id`。读接口（GET）要 scope `jnify.items.read`，改动要 `jnify.items.write`：JellIt App（client `jnify-app`）两项都有；GleanIt 的 Quetzalcoatl 运行时（client `quetzal-runtime`）只在用户在授权页点「允许」后拿到它申请的那几项，这是两个产品互通的方式。客户端拿不到数据服务的密钥，不能直接读写数据表（见下）。
+**身份与授权**：CausallyID 签发 JWT 访问令牌 → Worker `jose` 读 `CAUSALLY_ISSUER` 的发现文档、按 `jwks_uri` 验签（模块级缓存），只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app` / `jellit-web`，`sub`=账号编号（UUID）=`users.id`。读接口（GET）要 scope `jellit.items.read`，改动要 `jellit.items.write`：`jellit-app` 两项都有，`jellit-web` 只有读；`jellit.behavior.read`、`jellit.handoff.read/write` 已声明、行为流与行动合同实现前不授予。账号删除走 RISC：`POST /api/auth/events` 校验 `secevent+jwt`（ES256、`account-purged`、`jti`），在同一个 D1 batch 里写 `deleted_subs`（只存 `sub_hash`）与 `pending_deletions`（暂时保留原始 `sub` 与 `jti`）后才回 202；D1 未绑定或写入失败回 503 `deletion_not_ready`，由平台重试。之后该 `sub` 的鉴权请求 410；生产缺 D1 时鉴权请求 503，不静默跳过墓碑。Host 只接受 `jellit.plutokeating.beer`（非生产放行 localhost/127.0.0.1），CORS 另按 `CORS_ORIGINS` 限制浏览器来源。客户端拿不到数据服务的密钥，不能直接读写数据表（见下）。
 
 ### v0.2.0 新增：admin 管理面 / Jennifer agent / 执行层本地优先
 
@@ -92,12 +92,12 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 
 - **数据访问**：jnify-data 只认服务密钥（`JNIFY_DATA_KEY`），只有 Worker 持有；Worker 对每个请求核对访问令牌，只读写令牌 `sub` 对应用户的数据。App 与其他客户端拿不到服务密钥，不能直接访问数据服务。
 - **存储如实说明**：事项、决定、记忆、节奏策略等按明文存在服务器（中国深圳）的 SQLite 里，靠上面的密钥与逐请求核对、以及服务器隔离（容器只发布到 127.0.0.1、经 Cloudflare Tunnel 对外、只读根文件系统、去掉全部 capabilities）保护。不像 GleanIt 那样服务器上没有内容：Jennifer 用模型时要看到事项内容，GleanIt 的运行时在用户授权后也要能读。原始信号（日历 / 天气 / 位置 / 使用情况）只在设备上处理。
-- **账号**：由 PlutoKeating 账号服务保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录；JellIt 不保存任何登录凭据。
+- **账号**：由 CausallyID 保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录；JellIt 不保存任何登录凭据。
 - 密钥纪律：`JNIFY_DATA_KEY` 只存 CF Worker secrets、服务器上的 `data/.env`（权限 600）与本地 `.dev.vars`；App 不含任何服务端密钥；APK 不含 `.env`。
 
 ## 配置与部署
 
-- **后端**：CF Worker secrets：`JNIFY_DATA_URL`、`JNIFY_DATA_KEY`（可选 `ID_ISSUER`，缺省 `https://id.plutokeating.beer/`）；本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`）。
+- **后端**：CF Worker secrets：`JNIFY_DATA_URL`、`JNIFY_DATA_KEY`；vars：`CAUSALLY_ISSUER`（生产 `https://id.causally.xyz`）、`CAUSALLY_CLIENT_IDS`（`jellit-app,jellit-web`）、`CORS_ORIGINS`、`APP_ENV`；本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`）。D1 绑定 `DB`（库 `jellit`），迁移在 `backend/migrations/`。
 - **数据服务**：服务器上 `cd data && ./start.sh`（第一次生成 `.env` 与服务密钥，`./start.sh --key` 打印密钥，填进 Worker 的 `JNIFY_DATA_KEY`）；表结构改动改 `data/src/schema.sql`，随服务重启生效。详见 [`data/README.md`](../data/README.md)。
 - **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网再 `wrangler deploy` → 生产 URL `https://jnify.plutokeating.beer`；CI 门禁另跑 test/typecheck（data 作业跑 jnify-data 的测试；backend 作业先装 data 的依赖，集成测试用真实 Worker 应用 + 进程内 jnify-data + 本机假 JWKS）。
 - **官网**：与接口同一个 Worker 托管（Workers 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。同一个域名 `https://jnify.plutokeating.beer`（Worker 自定义域名），不再用 Pages 与其他域名。

@@ -22,8 +22,34 @@ import { authEvents } from './routes/auth-events';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; db: Db } };
 
+const PRIMARY_HOST = 'jellit.plutokeating.beer';
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/** Host 头或 URL 的 hostname，去掉端口并小写；解析失败按空值处理。 */
+function hostnameOf(raw: string): string {
+  try {
+    return new URL(`http://${raw.trim()}`).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function hostAllowed(host: string, appEnv: string | undefined): boolean {
+  if (host === PRIMARY_HOST) return true;
+  return (appEnv ?? DEFAULTS.APP_ENV) !== 'production' && LOCAL_HOSTS.has(host);
+}
+
 export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+
+  // 生产只认自定义域；workers.dev 已关闭，这里再挡直接打到 Worker 的其他 Host。
+  // localhost / 127.0.0.1 只在非生产放行，供 wrangler dev 与单测使用。
+  app.use('*', async (c, next) => {
+    const host = hostnameOf(c.req.header('host') ?? new URL(c.req.url).host);
+    if (!hostAllowed(host, c.env?.APP_ENV)) return c.json({ detail: 'host not allowed' }, 403);
+    await next();
+  });
+
   app.use('*', cors({ origin: (env.CORS_ORIGINS ?? DEFAULTS.CORS_ORIGINS).split(',').map((s) => s.trim()) }));
 
   // 先鉴权（拿到 userId 再限流，按用户计；未鉴权不建连）

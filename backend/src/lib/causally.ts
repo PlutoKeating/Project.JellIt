@@ -203,7 +203,7 @@ export async function subHash(sub: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export type DeletionDb = Pick<D1Database, 'prepare'>;
+export type DeletionDb = Pick<D1Database, 'prepare' | 'batch'>;
 
 export async function isDeleted(db: DeletionDb, sub: string): Promise<boolean> {
   const row = await db
@@ -214,20 +214,28 @@ export async function isDeleted(db: DeletionDb, sub: string): Promise<boolean> {
 }
 
 /**
- * 幂等清除一个账号：写 deleted_subs 墓碑（sub_hash 主键，重复推送不新增）。
- * jti 是 CausallyID 的事件编号，保留给每用户 DO 的 deletion_receipts（Task 2）与审计。
- * 返回墓碑键与事件编号，调用方在完成后才回 202。
+ * 记录一次账号删除（幂等）：同一个 D1 batch 里写 deleted_subs 墓碑与 pending_deletions 任务。
+ * 墓碑只存 sub_hash（重复推送不新增）；任务暂时保留原始 sub 与 jti，供 DO/R2 清理消费者
+ * 定位数据，完成后再清掉原始 sub。调用方只有在 batch 提交后才回 202。
  */
-export async function purgeAccount(
+export async function recordDeletion(
   db: DeletionDb,
   sub: string,
   jti: string,
-): Promise<{ subHash: string; jti: string }> {
+): Promise<{ subHash: string; jti: string; state: 'pending' }> {
   if (!jti) throw new TokenError('删除事件缺少 jti');
   const hash = await subHash(sub);
-  await db
-    .prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)')
-    .bind(hash, Date.now())
-    .run();
-  return { subHash: hash, jti };
+  const now = Date.now();
+  await db.batch([
+    db.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').bind(hash, now),
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(hash, sub, jti, 'pending', now),
+  ]);
+  return { subHash: hash, jti, state: 'pending' };
 }
+
+/** 旧名兼容：记录删除任务，语义与 recordDeletion 相同。 */
+export const purgeAccount = recordDeletion;

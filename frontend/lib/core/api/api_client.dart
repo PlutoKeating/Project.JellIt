@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../auth/account.dart';
@@ -9,11 +10,14 @@ import '../config/app_config.dart';
 import 'api_exception.dart';
 
 /// 轻量 HTTP 客户端。base URL 来自 `.env`（[AppConfig.backendBaseUrl]）；
-/// 已登录 PlutoKeating 账号时自动附加 `Authorization: Bearer <访问令牌>`（快过期时先静默刷新）。
+/// 已登录 CausallyID 账号时自动附加 `Authorization: Bearer <访问令牌>`（快过期时先静默刷新）。
 class ApiClient {
   ApiClient._();
 
   static final ApiClient instance = ApiClient._();
+
+  /// 后端确认账号已删除（410）时的用户可见文案。
+  static const accountDeletedMessage = '账号已删除/已注销';
 
   Future<Map<String, String>> _headers([Map<String, String>? extra]) async {
     String? token;
@@ -95,6 +99,10 @@ class ApiClient {
     final res = await req.close();
     if (res.statusCode >= 400) {
       final text = await utf8.decodeStream(res);
+      if (res.statusCode == 410) {
+        unawaited(Account.instance.signOutLocal());
+        throw ApiException(410, accountDeletedMessage);
+      }
       _invalidateSessionOn401(res.statusCode);
       throw ApiException(res.statusCode, text);
     }
@@ -103,6 +111,10 @@ class ApiClient {
 
   dynamic _decode(http.Response res) {
     _invalidateSessionOn401(res.statusCode);
+    if (res.statusCode == 410) {
+      unawaited(Account.instance.signOutLocal());
+      throw ApiException(410, accountDeletedMessage);
+    }
     final text = utf8.decode(res.bodyBytes);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return text.isEmpty ? null : jsonDecode(text);
@@ -114,6 +126,10 @@ class ApiClient {
     } catch (_) {}
     throw ApiException(res.statusCode, message);
   }
+
+  /// 单测入口：直接跑响应解码，不触网。
+  @visibleForTesting
+  dynamic decodeResponse(http.Response res) => _decode(res);
 
   /// 401 = 登录失效（令牌被吊销或刷新失败）：清掉本机登录状态，[AuthGate] 回到登录页。
   void _invalidateSessionOn401(int statusCode) {

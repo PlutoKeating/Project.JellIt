@@ -133,5 +133,11 @@ describe('CausallyID 访问令牌', () => {
       const res = await app().request('/', { headers: auth(token) }, env);
       expect(res.status).toBe(401);
     });
+
+    it('生产环境缺 DB：已认证请求 503，不静默跳过墓碑', async () => {
+      const token = await sign({ sub: 'user-1', client_id: 'jellit-app', scp: ['jellit.items.read'] });
+      const res = await app().request('/', { headers: auth(token) }, { ...env, APP_ENV: 'production' } as Env);
+      expect(res.status).toBe(503);
+    });
   });
 });

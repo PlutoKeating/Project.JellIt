@@ -1,5 +1,7 @@
 // 账号删除：CausallyID 用 secevent+jwt（account-purged、ES256）推送到 POST /api/auth/events。
-// 校验失败一律 400 且不删除任何东西；校验通过才写 deleted_subs（sub 的 sha256），之后该 sub 的请求 410。
+// 校验失败一律 400 且不删除任何东西；校验通过后在同一个 D1 batch 里写 deleted_subs（sub 的 sha256）
+// 和 pending_deletions（原始 sub + jti 的持久删除任务），之后该 sub 的请求 410。
+// DB 未绑定或写入失败时返回 503 deletion_not_ready，让平台继续重试，绝不丢事件。
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -12,25 +14,80 @@ import type { Env } from '../src/config';
 const CLIENT_IDS = ['jellit-app', 'jellit-web'];
 const ACCOUNT_PURGED = 'https://schemas.openid.net/secevent/risc/event-type/account-purged';
 
-/** 只实现 deleted_subs 的两条语句，够路由与 410 路径使用。 */
+type PendingRow = {
+  sub: string;
+  jti: string;
+  state: string;
+  created_at: number;
+  completed_at: number | null;
+  last_error: string | null;
+};
+
+/** 只实现 deleted_subs / pending_deletions 用到的语句，够路由与 410 路径使用。 */
 class FakeD1 {
   rows = new Map<string, number>();
+  pending = new Map<string, PendingRow>();
   statements: string[] = [];
+  failNextBatch = false;
 
   prepare(sql: string) {
-    return {
-      bind: (...args: unknown[]) => ({
-        first: async <T = unknown>(): Promise<T | null> =>
-          sql.trimStart().startsWith('SELECT') && this.rows.has(String(args[0])) ? ({ x: 1 } as T) : null,
-        run: async () => {
-          this.statements.push(sql);
-          if (sql.includes('INSERT OR IGNORE INTO deleted_subs')) {
-            if (!this.rows.has(String(args[0]))) this.rows.set(String(args[0]), Number(args[1]));
-          }
-          return { success: true, meta: { changes: 1 } };
-        },
-      }),
-    };
+    return new FakeStatement(this, sql);
+  }
+
+  async batch(statements: FakeStatement[]) {
+    if (this.failNextBatch) {
+      this.failNextBatch = false;
+      throw new Error('d1 unavailable');
+    }
+    const results = [];
+    for (const statement of statements) results.push(await statement.run());
+    return results;
+  }
+
+  record(sql: string, args: unknown[]) {
+    this.statements.push(sql);
+    if (sql.includes('INSERT OR IGNORE INTO deleted_subs')) {
+      const hash = String(args[0]);
+      if (!this.rows.has(hash)) this.rows.set(hash, Number(args[1]));
+      return;
+    }
+    if (sql.includes('INSERT OR IGNORE INTO pending_deletions')) {
+      const hash = String(args[0]);
+      if (!this.pending.has(hash)) {
+        this.pending.set(hash, {
+          sub: String(args[1]),
+          jti: String(args[2]),
+          state: 'pending',
+          created_at: Number(args[3]),
+          completed_at: null,
+          last_error: null,
+        });
+      }
+    }
+  }
+}
+
+class FakeStatement {
+  constructor(
+    private readonly db: FakeD1,
+    readonly sql: string,
+    readonly args: unknown[] = [],
+  ) {}
+
+  bind(...args: unknown[]) {
+    return new FakeStatement(this.db, this.sql, args);
+  }
+
+  async first<T = unknown>(): Promise<T | null> {
+    if (this.sql.trimStart().startsWith('SELECT') && this.db.rows.has(String(this.args[0]))) {
+      return { x: 1 } as T;
+    }
+    return null;
+  }
+
+  async run() {
+    this.db.record(this.sql, this.args);
+    return { success: true, meta: { changes: 1 } };
   }
 }
 
@@ -160,11 +217,20 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(db.statements).toEqual([]);
   });
 
-  it('有效事件：202 后才写 deleted_subs（存 sub 的 sha256，不存原 sub），随后请求 410', async () => {
-    const res = await post(env, await signEvent(eventClaims('user-1')));
+  it('有效事件：202 后原子写墓碑与持久删除任务（墓碑只存 sha256，任务保留原始 sub 与 jti）', async () => {
+    const res = await post(env, await signEvent(eventClaims('user-1', 'event-user-1')));
     expect(res.status).toBe(202);
-    expect(db.rows.has(sha256('user-1'))).toBe(true);
+    expect(await res.json()).toEqual({ state: 'pending' });
+
+    const hash = sha256('user-1');
+    expect(db.rows.has(hash)).toBe(true);
     expect(db.rows.has('user-1')).toBe(false);
+    const job = db.pending.get(hash);
+    expect(job?.sub).toBe('user-1');
+    expect(job?.jti).toBe('event-user-1');
+    expect(job?.state).toBe('pending');
+    expect(job?.completed_at).toBeNull();
+    expect(db.statements).toHaveLength(2);
 
     const deleted = await makeApp(env).request(
       '/v1/now',
@@ -172,6 +238,26 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
       env,
     );
     expect(deleted.status).toBe(410);
+  });
+
+  it('缺 DB：503 deletion_not_ready，绝不 202/500', async () => {
+    const noDb = { CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(',') } as unknown as Env;
+    const res = await post(noDb, await signEvent(eventClaims('user-4', 'event-no-db')));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'deletion_not_ready' });
+  });
+
+  it('D1 写入失败：503 deletion_not_ready，不谎报 202', async () => {
+    db.failNextBatch = true;
+    const res = await post(env, await signEvent(eventClaims('user-5', 'event-d1-down')));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'deletion_not_ready' });
+  });
+
+  it('事件体超过 64 KiB：413，解析前拒绝', async () => {
+    const res = await post(env, 'x'.repeat(64 * 1024 + 1));
+    expect(res.status).toBe(413);
+    expect(db.statements).toEqual([]);
   });
 
   it('生产回调路径是 /api/auth/events，旧路径不挂载', async () => {
@@ -183,16 +269,22 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(old.status).toBe(404);
   });
 
-  it('wrangler 让 Worker 先处理 /api/*（否则静态 SPA 会吞掉删除回调）', () => {
+  it('wrangler 让 Worker 先处理 /api/*，关闭 workers.dev，并绑定 D1 jellit', () => {
     const toml = readFileSync('wrangler.toml', 'utf8');
     expect(toml).toMatch(/run_worker_first = \[[^\]]*"\/api\/\*"/);
+    expect(toml).toMatch(/workers_dev = false/);
+    expect(toml).toMatch(/binding = "DB"/);
+    expect(toml).toMatch(/database_name = "jellit"/);
+    expect(toml).toMatch(/database_id = "b10ec3ef-af2a-40cf-b3b6-22333e30abfb"/);
   });
 
-  it('同一事件重放：仍 202，只留一条删除标记', async () => {
+  it('同一事件重放：仍 202，只留一条删除标记和一条任务', async () => {
     const event = await signEvent(eventClaims('user-2', 'event-replay'));
     expect((await post(env, event)).status).toBe(202);
     expect((await post(env, event)).status).toBe(202);
     expect(db.rows.size).toBe(1);
     expect(db.rows.has(sha256('user-2'))).toBe(true);
+    expect(db.pending.size).toBe(1);
+    expect(db.pending.get(sha256('user-2'))?.jti).toBe('event-replay');
   });
 });
