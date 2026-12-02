@@ -18,8 +18,8 @@
 
 ## 发布
 
-- 官网：Pages 部署（上）。切流后 push `website/**` 应触发 Pages 构建；当前仓库仍由 `.github/workflows/deploy-backend.yml` 构建并随 Worker 发布。
-- 接口：push `main` 且改动在 `backend/**` 或 `website/**` → `.github/workflows/deploy-backend.yml`，先跑 D1 迁移，再 `wrangler deploy`。
+- 官网：旧 Worker 继续提供既有版本；Pages 单独构建，不随 API 发布。
+- 接口：[Workers Builds](jellit-api-builds.md) 使用显式候选配置；不接流、不迁移远端 D1、不挂静态资源。
 - 本地看合并效果：`cd website && npm run build`，然后 `cd ../backend && npx wrangler dev`，打开 http://localhost:8787（官网）与 http://localhost:8787/health（接口）。Pages 预览可用 `npx wrangler pages dev dist`。
 
 ## 历史

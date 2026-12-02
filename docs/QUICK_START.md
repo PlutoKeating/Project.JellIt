@@ -28,8 +28,7 @@ npx wrangler dev                # 本地起 Worker（http://localhost:8787；DO 
 - Host：`jnify.plutokeating.beer` 是当前线上主机；`jellit.plutokeating.beer` 是切流目标，DNS/Route 就绪前不要当默认地址。切流后从 `ALLOWED_HOSTS` 删除 jnify。
 - 业务接口要 CausallyID 账号的访问令牌（issuer 由 `CAUSALLY_ISSUER` 配置，生产 `https://id.causally.xyz`）。本地调接口最省事的办法是用 App 登录后发请求；自动化测试见下方「验证清单」，用本机假 JWKS，不需要真账号。
 
-**部署（生产）**：push `main` 且改动 `backend/**` → GitHub Actions 先应用 D1 迁移，再 `wrangler deploy` 到
-当前线上 `https://jnify.plutokeating.beer`；切流目标 `https://jellit.plutokeating.beer`，DNS/Route 就绪后切换。亦可 Dashboard → Actions → Deploy Backend → Run workflow 手动触发。旧数据服务不在部署路径里。
+**部署**：新 API 仅由 [Workers Builds](devops/jellit-api-builds.md) 发布；此阶段不接流、不执行远端迁移，旧 Worker 继续服务。
 
 ## 前端（Flutter）
 
@@ -48,7 +47,7 @@ flutter run
 - 源码：`website/`
 - 本地预览：`cd website && npm ci && npm run dev`
 - 构建：`cd website && npm run build`（产物 `website/dist/`）
-- 生产域名：当前线上 **https://jnify.plutokeating.beer**；切流目标 **https://jellit.plutokeating.beer**（与接口同一个 Worker，push `main` 自动发布）；部署与切流见 `docs/devops/website-deploy.md`、`docs/devops/cutover.md`。
+- 生产域名：当前线上 **https://jnify.plutokeating.beer**；切流目标 **https://jellit.plutokeating.beer**；部署与切流见 `docs/devops/website-deploy.md`、`docs/devops/cutover.md`。
 
 ## 验证清单
 
@@ -62,7 +61,7 @@ flutter run
 
 - 当前工作状态、最新验证记录和未完成项：`docs/HANDOVER.md`。
 - 查 CI/部署/冒烟：`gh run list --limit 20`；查某次失败：`gh run view <run-id> --log-failed`。
-- 后端部署：`backend/**` 推入 `main` 自动触发 `Deploy Backend`。官网部署：`website/**` 推入 `main` 自动触发 `Deploy Website`。
+- 后端与官网分别使用 Workers Builds 与 Pages；GitHub 的 main push 仅运行 CI。
 - 生产冒烟：每日 UTC 01:17（北京时间 09:17）自动运行，也可手动运行 `Production Smoke`；包含公开端点、Admin 只读链路和 Android 安装启动。
-- Admin 凭据轮换：先更新 GH Secrets，再运行 `Configure Worker Secrets (Ops)`（`confirm=YES`），最后手动运行 `Production Smoke`；真值不入库。
+- Admin 凭据轮换须单独授权并核对目标实例，真值不入库。
 - 密钥名称、所属系统和轮换规则：`docs/devops/SECRETS_REGISTRY.md`。发布、官网与告警邮件分别见 `docs/devops/release.md`、`website-deploy.md`、`smtp.md`；旧数据服务的冻结与退役见 `data/LEGACY.md`。

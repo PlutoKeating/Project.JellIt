@@ -1,6 +1,6 @@
 # CI 门禁：push / PR 触发，后端、前端与官网并行校验。
 # 仅做校验（测试 / 类型检查 / lint / 构建），不做任何部署。
-# 后端部署：.github/workflows/deploy-backend.yml（wrangler deploy，push main 自动上线）。
+# 后端发布由 Cloudflare Workers Builds 单独负责。
 name: CI
 
 on:

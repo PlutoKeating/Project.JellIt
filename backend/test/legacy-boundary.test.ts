@@ -145,9 +145,32 @@ describe('旧数据服务边界', () => {
     expect(backfill.status).toBe(503);
   });
 
-  it('部署流水线不启动旧服务；data/ 冻结只读，示例配置不再带 JNIFY_DATA 请求路径', () => {
-    const workflow = read('../.github/workflows/deploy-backend.yml');
-    expect(workflow).not.toMatch(/cd\s+data|start\.sh|docker\s+compose|npm\s+run\s+dev/);
+  it('GitHub Actions 只保留 CI、App tag 发布与冒烟，不向 Worker 部署或写入', () => {
+    const dir = '../.github/workflows';
+    const names = readdirSync(resolve(root, dir)).filter(n => /\.ya?ml$/i.test(n)).sort();
+    expect(names).toEqual(['ci.yml', 'release-frontend.yml', 'smoke-production.yml']);
+    for (const name of names) {
+      const workflow = read(`${dir}/${name}`).replace(/^\s*#.*$/gm, '');
+      expect(workflow, name).not.toMatch(/wrangler|CLOUDFLARE_|d1 migrations|npm (?:run )?deploy|start\.sh|docker\s+compose|npm\s+run\s+dev/i);
+    }
+    expect(read(`${dir}/release-frontend.yml`)).toMatch(/^on:\n  push:\n    tags:\n      - 'v\*'\n\s*\npermissions:/m);
+    expect(read(`${dir}/smoke-production.yml`)).not.toMatch(/^  (push|workflow_run|workflow_call):/m);
+  });
+
+  it('Builds 仅打包显式配置的无域 jellit-api，不迁移远端数据', () => {
+    const cfg = JSON.parse(read('wrangler.jellit-api.jsonc'));
+    expect(cfg).toMatchObject({ name: 'jellit-api', workers_dev: false, preview_urls: false, triggers: { crons: [] } });
+    for (const key of ['route', 'routes', 'env', 'assets']) expect(cfg).not.toHaveProperty(key);
+    expect(Object.keys(cfg.vars)).not.toContain('SESSION_SECRET');
+    const scripts = JSON.parse(read('package.json')).scripts;
+    expect(scripts).not.toHaveProperty('deploy'); // No fallback to the legacy wrangler.toml.
+    expect(scripts['build:jellit-api']).toBe('node scripts/check-jellit-api-config.mjs && npm run typecheck && wrangler deploy --config wrangler.jellit-api.jsonc --dry-run --outdir dist/jellit-api');
+    expect(scripts['test:jellit-api']).toBe('npm run build:jellit-api && node scripts/check-jellit-api.mjs');
+    for (const cmd of ['preinstall', 'install', 'postinstall', 'prepare', 'pretest:jellit-api', 'posttest:jellit-api', 'prebuild:jellit-api', 'postbuild:jellit-api']) expect(scripts).not.toHaveProperty(cmd);
+    expect(read('../docs/devops/jellit-api-builds.md')).toContain('`npx --no-install wrangler deploy --config wrangler.jellit-api.jsonc`');
+  });
+
+  it('data/ 冻结只读，示例配置不再带 JNIFY_DATA 请求路径', () => {
     expect(read('../data/LEGACY.md')).toContain('冻结只读');
     expect(read('../data/LEGACY.md')).toContain('先回填');
     const devVars = read('.dev.vars.example');

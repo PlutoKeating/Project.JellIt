@@ -16,7 +16,7 @@
 
 ## 2. 同步到 Worker
 
-运行 Actions → `Configure Worker Secrets (Ops)`，`confirm` 填 `YES`：把上表的值从 GitHub Actions Secrets 写进 Worker Secrets（`wrangler secret bulk`，不回显真值）。授权码失效时先在网易邮箱「设置 → 客户端授权密码」重新生成，`gh secret set SMTP_AUTH_PROD` 后再运行一次。
+旧批量同步 Action 已退役。旧实例保留已有配置；任何轮换须单独授权并核对目标 Worker。不要把旧实例凭据复制给新候选。
 
 ## 3. 收件人与阈值
 

@@ -41,8 +41,8 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker 
 | `frontend/` | Flutter 客户端（`lib/`、`test/`、`android/`、`ios/`、`web/`、`docs/`） | 长期 |
 | `data/` | 旧 jnify-data 数据服务（Node + Hono + node:sqlite，Docker）；冻结只读，生产数据与卷保留，只在退役前配置回填时临时启动 | 冻结 |
 | `docs/` | 产品与工程文档；`docs/compose/` 是带日期的计划/规格/报告档案 | 长期，档案只读 |
-| `website/` | Vite + React + Tailwind 官网，随 Worker 一起部署 | 长期 |
-| `.github/` | CI、后端/官网部署、App 发布、运维与生产冒烟工作流 | 长期 |
+| `website/` | Vite + React + Tailwind 官网，Pages 独立构建 | 长期 |
+| `.github/` | CI、App 发布与生产冒烟工作流 | 长期 |
 | `node_modules/`（`backend/`、`data/`、`website/` 下） | 依赖安装产物 | 随时重建，已 gitignore |
 
 ## 文档地图
@@ -62,7 +62,7 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker 
 
 ## 本地硬约束
 
-- `main` 是生产分支：push 改动 `backend/**` 或 `website/**` 会由 `.github/workflows/deploy-backend.yml` 自动 `wrangler deploy` 上线；下方「分支工作流」一节与这条实际部署路径不一致，以工作流为准。
+- `main` 是 Workers Builds 的发布分支；新 API 的接入、无域验收与切流门见 `docs/devops/jellit-api-builds.md`。不恢复旧 Worker 的发布或远端迁移 Action。
 - App 发布只认 `frontend/pubspec.yaml` 的 `version`，tag 必须等于 `v<name>`；`+N`（versionCode）必须严格递增，当前最大 `+6`。
 - 仓库是 public：任何密钥明文不得入库。prod 密钥只在 GitHub Actions Secrets、Cloudflare Worker Secrets、服务器上的 `data/.env`；本地 `backend/.dev.vars`、`data/.env`、`frontend/.env` 均已 gitignore。
 - `node_modules/`、`website/dist/`、`backend/.wrangler/`、`data/.dev/` 都是产物，不入库。
@@ -70,7 +70,7 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker 
 
 ## 谁能授权
 
-- 生产发布：仓库维护者 PlutoKeating 本人（push `main` 触发 Worker + 官网部署；推 tag `vX.Y.Z` 触发 App 发布；旧数据服务冻结，关停需维护者授权）
+- 生产发布：仓库维护者 PlutoKeating 本人（Git 连接后由 Workers Builds 发布新 API；Pages 独立；推 tag `vX.Y.Z` 触发 App 发布；旧数据服务冻结，关停需维护者授权）
 - 改仓库可见性：GitHub 仓库所有者 PlutoKeating
 
 ---

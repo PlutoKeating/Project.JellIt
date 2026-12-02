@@ -13,4 +13,5 @@ for (const key of ['assets', 'route', 'routes', 'env']) {
 }
 for (const binding of [...config.d1_databases, ...config.r2_buckets]) assert.ok(!binding.remote);
 assert.equal(config.vars.DELETION_CONSUMER_READY, '0');
+assert.ok(!('SESSION_SECRET' in config.vars), 'session signing keys must never be bundled');
 assert.ok(!Object.keys(config.vars).some(k => k.startsWith('JNIFY_DATA_')));

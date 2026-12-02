@@ -28,8 +28,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // PlutoKeating 账号登录（flutter_appauth）的回调：com.plutokeating.jnify://callback
-        manifestPlaceholders["appAuthRedirectScheme"] = "com.plutokeating.jnify"
+        // CausallyID 登录回调 xyz.causally.jellit://auth 由 AppAuth 接收。
+        manifestPlaceholders["appAuthRedirectScheme"] = "xyz.causally.jellit"
     }
 
     signingConfigs {

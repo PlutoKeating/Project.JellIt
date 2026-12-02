@@ -30,13 +30,13 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 ```
 
 - **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；当前线上地址 `https://jnify.plutokeating.beer`，切流目标 `https://jellit.plutokeating.beer`（步骤见 `docs/devops/cutover.md`）。
-- **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。部署 = GitHub Actions `wrangler deploy`（push main 自动；先应用 D1 迁移）。
+- **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。新 API 使用 Git Workers Builds；不自动执行远端 D1 迁移。
 - **数据层**：每用户 `UserHub` Durable Object 是领域状态与行为事件的唯一写者；D1 只放跨用户索引、删除墓碑与管理元数据；R2 放附件与导出。旧 jnify-data（`data/`）冻结只读，见 [`data/LEGACY.md`](../data/LEGACY.md)。
 
 ## 前端（Flutter）
 
 - `core/config/` — `AppConfig`（dotenv 读 `.env`；`prodBackendBaseUrl` 为生产默认值）+ `Env` 常量。
-- `auth/` — `Account`（CausallyID 账号：flutter_appauth 授权码 + PKCE，client `jellit-app`、scope `jellit.items.read/write`，回调 `com.plutokeating.jnify://callback`；令牌存 flutter_secure_storage，访问令牌快过期时用刷新令牌静默换新）+ `AuthGate`（跟着登录状态切 Login/HomeShell）。登录页只有一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，第一次用自动建账号，没有密码）。
+- `auth/` — `Account` 用 flutter_appauth 打开 CausallyID 登录页。原生公共客户端 `jellit-app` 走授权码 + PKCE，回调 `xyz.causally.jellit://auth`，请求 `openid profile email offline_access jellit.items.read jellit.items.write`。令牌存 flutter_secure_storage，访问令牌快过期时静默刷新。`AuthGate` 随本机登录状态切换 Login/HomeShell；退出登录不结束 CausallyID 浏览器会话。
 - `core/api/` — `ApiClient`：注入 `Authorization: Bearer <访问令牌>`；401 → 清掉本机登录状态（回登录页），410（账号已删除）→ 清掉本机登录状态并提示「账号已删除/已注销」。
 - `services/` — `ApiService` 封装 `/v1/...`（capture/now/items/decision/guardrails/signals）。
 - `models/` — `ItemCommitment`（含 const 构造器与 `options` 字段）。
@@ -99,7 +99,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 
 - **后端**：D1 绑定 `DB`（库 `jellit`）、R2 绑定 `JELLIT_OBJECTS`、DO 绑定 `USER_HUB`；vars：`CAUSALLY_ISSUER`（生产 `https://id.causally.xyz`）、`CAUSALLY_CLIENT_IDS`（`jellit-app,jellit-web`）、`CORS_ORIGINS`、`APP_ENV`、`ALLOWED_HOSTS`（过渡期 `jellit.plutokeating.beer,jnify.plutokeating.beer`）、`DELETION_CONSUMER_READY`（生产默认 `0`，Task 8 消费者就绪后改 `1`）；secrets：Admin/SMTP/LLM/GitHub/天地图，以及仅回填用的 `JNIFY_DATA_URL` / `JNIFY_DATA_KEY`。本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`，其中 `APP_ENV=development` 让 localhost 可用）。绑定清单见 `deploy/cloudflare/jellit/bindings.md`。
 - **旧数据服务**：`data/` 冻结只读；生产数据与卷保留。退役顺序：先跑回填、核对 `admin_config`、再关停服务，见 [`data/LEGACY.md`](../data/LEGACY.md) 与 `docs/HANDOVER.md` §6.1。
-- **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网、应用 D1 迁移，再 `wrangler deploy` → 当前线上地址 `https://jnify.plutokeating.beer`（切流目标 `jellit`，DNS/Route 就绪后切换）；CI 门禁另跑 test/typecheck（data 作业跑冻结数据服务的测试；backend 作业跑单测与真实 Worker 运行时测试）。
+- **部署**：[Workers Builds](devops/jellit-api-builds.md) 仅发布无域 API；Pages 单独构建。旧实例继续服务。CI 门禁另跑 test/typecheck（含冻结数据服务与真实 Worker 运行时测试）。
 - **官网**：与接口同一个 Worker 托管（Worker 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。当前线上 `https://jnify.plutokeating.beer`，切流目标 `https://jellit.plutokeating.beer`；不使用 Cloudflare Pages 或其他域名。
 - **生产监测**：`smoke-production.yml` 每日 01:17 UTC（北京时间 09:17）及手动执行，覆盖官网 SPA 路由、Worker `/health`、Admin 登录/会话/只读端点与 Android API 31 模拟器安装启动。
 - **发布**：tag `vX.Y.Z` → Actions 构建 APK/AAB/iOS 归档并发布 GitHub Release（详见 `docs/devops/release.md`）。Android **固定 release keystore 签名**（v0.1.2 起，keystore/口令走 GH Secrets，不入库；保证版本间签名一致、支持覆盖安装更新）。

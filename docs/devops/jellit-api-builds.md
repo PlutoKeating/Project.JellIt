@@ -1,6 +1,6 @@
 # jellit-api：独立 Worker 本地候选
 
-`backend/wrangler.jellit-api.jsonc` 使用 `src/index.ts`，显式 `triggers.crons=[]`，无 routes/custom domain、assets、workers.dev 或预览 URL。此候选不接流量、不运行删除定时任务。旧 [`deploy-backend.yml`](../../.github/workflows/deploy-backend.yml) 与 [`wrangler.toml`](../../backend/wrangler.toml) 保留，仍指向 `j-nify-backend`；Pages 的 `feature/edge` 不变。
+`backend/wrangler.jellit-api.jsonc` 使用 `src/index.ts`，显式 `triggers.crons=[]`，无 routes/custom domain、assets、workers.dev 或预览 URL。此阶段不接流量、不开 cron、不迁移远端 D1。旧 `j-nify-backend` 的版本、数据与绑定原样保留并继续服务；[旧配置](../../backend/wrangler.toml) 不用于发布。Pages 的 `feature/edge` 不变。
 
 ## 无凭据验收
 
@@ -16,12 +16,12 @@ npm run test:jellit-api
 
 ## 无域候选的唯一 Git 触发器（待维护者授权设置）
 
-在 `jellit-api` 的 Settings → Builds 连接下表的仓库和分支。连接可能立即触发首次构建：先确认目标 Worker 无 Dashboard 域名、路由、cron、队列或服务调用方，也不受其他流水线管理。不能确认时不要连接或推送。这里的 Production branch 是 Builds 的设置名，候选不承担生产流量。
+首次从 Git 创建的向导默认 `main`，不能在向导里选择其他生产分支。**先验收并快进远端 `main`，核对提交，再连接 Git**。连接可能立即触发首次部署：先确认目标 Worker 无 Dashboard 域名、路由、cron、队列或服务调用方，也不受其他流水线管理。不能确认时不要连接或推送。这里的 Production branch 是 Builds 的设置名，候选不承担生产流量。
 
 | Workers Builds 设置 | 授权切换后的值 |
 |---|---|
 | Worker / 仓库 | `jellit-api` / `PlutoKeating/Project.J-nify` |
-| Production branch | 仅 `candidate/jellit-api-builds`；关闭非生产分支构建/版本上传，不监听 `main` 或 `feature/edge` |
+| Production branch | `main`；关闭非生产分支构建、预览部署和版本上传；不监听 `feature/edge` |
 | Root / 安装 | `backend`；构建变量 `NODE_VERSION=24`、`SKIP_DEPENDENCY_INSTALL=1`，使用 npm 11 和已提交的 lockfile |
 | Build command | `npm ci --include=dev && npm run test:jellit-api`（禁用重复自动安装） |
 | Deploy command | `npx --no-install wrangler deploy --config wrangler.jellit-api.jsonc`；**仅供授权后的 Builds 使用** |
@@ -32,8 +32,8 @@ npm run test:jellit-api
 ## 从无域候选切到生产之前
 
 1. 维护者核对 [绑定清单](../../deploy/cloudflare/jellit/bindings.md) 中 D1 `jellit` 的 ID、私有桶 `jellit-objects`、`USER_HUB` 类和两边实际命名空间。同名类、`idFromName(sub)`、`v1/new_sqlite_classes` **不能把旧 Worker 的 DO 状态搬到新 Worker**。先完成授权的数据连续性方案、备份/恢复演练（含墓碑、回执、旧账号读写）、单写者和回滚核验；否则不部署。不得用空的新 DO 配共享旧 D1/R2 上线。
-2. 候选保留 scheduled handler 但不注册 cron；旧 Worker 的 `*/15 * * * *` 仍归旧管线维护。`DELETION_CONSUMER_READY="0"` 只控制正确签名回调的应答，不能代替空 cron。未来启用消费者需单独审批生产配置：先冻结写入并停止旧消费者，核对 pending、备份、命名空间和回滚负责人，保证至多一个正确命名空间的消费者，不能放宽候选构建门。
+2. 候选保留 scheduled handler 但不注册 cron；不修改旧实例线上已有的触发器。`DELETION_CONSUMER_READY="0"` 只控制正确签名回调的应答，不能代替空 cron。未来启用消费者需单独审批生产配置：先冻结写入并停止旧消费者，核对 pending、备份、命名空间和回滚负责人，保证至多一个正确命名空间的消费者，不能放宽候选构建门。
 3. 迁移是独立审批步骤，不把远端写入放进 build/test 或预览分支。核对备份与 `migrations/0000…0005`、目标 D1 ID，维护者在批准的迁移窗口从 `backend` 用 `npx --no-install wrangler d1 migrations list DB --remote --config wrangler.jellit-api.jsonc` 核对，按需 `npx --no-install wrangler d1 migrations apply DB --remote --config wrangler.jellit-api.jsonc`，再 list 核验。DO 迁移随 Worker 部署，须先通过第 1 项。
-4. **合入 `main` 前**，审批、冻结发布、移除旧 `deploy-backend.yml` 的发布触发器（push 与 dispatch），确认无排队/运行的旧部署；本轮不改旧工作流。正式切换 Builds 分支时替换候选触发器，不并行新增一个。核对其他手动写入工作流、撤销旧部署权限；回滚时先停止新写者/cron 和新触发器，再按演练恢复绑定、路径与唯一写者。
+4. **合入 `main` 前**，冻结旧发布，核对无排队/运行中的旧部署、旧运维任务及其他 Git 集成；撤销旧 Actions token 的云端写权限，防止历史 ref/任务重跑。此提交删除了 `deploy-backend.yml`（push、dispatch、远端迁移）和 `configure-worker-secrets.yml`（dispatch 可向旧实例写 secrets）。留下的 CI 在 main push 仅测试和本地构建；App Release 只认 `v*` tag，生产冒烟只由 schedule/dispatch 启动。Pages 生产分支与非生产预览、账户级监听器须由维护者另核，仓库无法证明云端设置。回滚前先停止新写者/cron 和触发器，不直接 revert 恢复旧 workflow。
 5. 分配新 Worker 独立的最小权限；按功能单独配置、轮换必要运行时凭据，不复制旧 secrets。`JNIFY_DATA_*` 不配置：旧配置回填代码仍在受保护的 `/admin/api/config/backfill`，常规 API 不依赖它。`/admin` 和 `/admin/index.html` 是 `src/routes/admin.ts` 内嵌 HTML，**随 bundle 存在**，未移除；不授予公开 admin route，不给全域通配符/custom domain。需要管理面时另做授权与访问门。
 6. 最后单独批准同域路由并核验所有路径归属：当前业务实际用 `/v1/*`、健康检查 `/health`、删除事件 `/api/auth/events`；单挂 `/api/*` 不会让前两者可用。切换方案须明确窄路由或另行适配并验证，`/auth/verify` 与网站继续交 Pages。逐项核对 Host/CORS、无令牌 401、事件回调和旧客户端，不接管静态路径。线上账号、路由、迁移、cron 独占、凭据与真实已有用户数据均待维护者验证。

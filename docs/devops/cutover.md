@@ -8,12 +8,12 @@
 
 ## 切流时改什么
 
-1. **DNS 与 Cloudflare**：把 `jellit.plutokeating.beer` 绑定到同一个 Worker，并确认 `[assets]`、`run_worker_first` 与 `/api/*` 路由生效；`jnify` 暂时保留为别名。
+1. **DNS 与 Cloudflare**：本阶段不绑定域名、不接流。以后先验收 [Workers Builds 切流门](jellit-api-builds.md)，再分别审批 Pages 与 API 的路径归属；不要把整站交给新 Worker。
 2. **地址常量与重新部署**：
    - 仓库根 `site.json` 的 `publicSiteUrl` 改为 `https://jellit.plutokeating.beer`；
    - Flutter `frontend/lib/core/config/app_config.dart` 的 `prodBackendBaseUrl` 改为同一地址（`publicSiteUrl` 自动跟随）；
    - 官网测试与 backend smoke 无需改字面量，它们读取上述常量；
-   - `site.json` 已列入 `.github/workflows/deploy-backend.yml` 的 `paths`，改它会触发官网重建；若只想手动发布，运行 Actions → Deploy Backend → Run workflow，确认构建产物里是新地址。
+   - 单独核对 Pages 构建产物里是新地址；旧部署 Action 已移除。
 3. **Worker 变量**：`ALLOWED_HOSTS` 保持两个域名直到验证完成。`CORS_ORIGINS` 在切流前就保留两个来源（当前线上 jnify + 目标 jellit）；切流验证完成后再只保留 jellit。
 4. **文档**：README、ARCHITECTURE、API、QUICK_START、frontend docs 里的“当前线上”改为 jellit，并移除 jnify 别名说明。
 5. **验证（不能只看 HTTP 200）**：
