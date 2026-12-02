@@ -1,54 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { isChannels, releaseBase, type Channels } from '../../../backend/src/releases/contract';
 
-const REPO = 'PlutoKeating/Project.J-nify';
-const API = `https://api.github.com/repos/${REPO}/releases/latest`;
-
-export interface ReleaseAsset {
-  name: string;
-  size: number;
-  content_type: string;
-  browser_download_url: string;
-}
-
-export interface Release {
-  tag_name: string;
-  name: string;
-  published_at: string;
-  body: string;
-  html_url: string;
-  assets: ReleaseAsset[];
-}
-
-export type ReleasesStatus = 'loading' | 'error' | 'ready';
-
-interface State {
-  status: ReleasesStatus;
-  release?: Release;
-}
+type State = { status: 'loading' | 'error' | 'ready'; release?: Channels };
 
 export function useReleases() {
   const [state, setState] = useState<State>({ status: 'loading' });
-
-  const load = useCallback(() => {
-    let cancelled = false;
-    setState((s) => ({ ...s, status: 'loading' }));
-    fetch(API)
-      .then((r) => {
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${releaseBase}/channels`, { cache: 'no-store', redirect: 'error', signal: controller.signal })
+      .then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<Release>;
-      })
-      .then((data) => {
-        if (!cancelled) setState({ status: 'ready', release: data });
-      })
-      .catch(() => {
-        if (!cancelled) setState({ status: 'error' });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => load(), [load]);
-
-  return { ...state, refetch: load };
+        const release: unknown = await r.json();
+        if (!isChannels(release)) throw new Error('Invalid release index');
+        if (!controller.signal.aborted) setState({ status: 'ready', release });
+      }).catch(() => { if (!controller.signal.aborted) setState({ status: 'error' }); });
+    return () => controller.abort();
+  }, [attempt]);
+  return { ...state, refetch() { setState({ status: 'loading' }); retry(n => n + 1); } };
 }

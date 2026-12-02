@@ -1,92 +1,58 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { LangProvider } from '../src/i18n';
 import Download from '../src/pages/Download';
+import fixture from '../../backend/test/fixtures/release-channels.json';
 
-const release = {
-  tag_name: 'v0.1.2',
-  name: 'J-nify v0.1.2',
-  published_at: '2026-08-28T01:23:57Z',
-  body: '## 变更\n\n- 修复网络权限',
-  html_url: 'https://github.com/PlutoKeating/Project.J-nify/releases/tag/v0.1.2',
-  assets: [
-    {
-      name: 'app-release.apk',
-      size: 52921126,
-      content_type: 'application/vnd.android.package-archive',
-      browser_download_url: 'https://github.com/PlutoKeating/Project.J-nify/releases/download/v0.1.2/app-release.apk',
-    },
-  ],
-};
-
-function mockFetch(data: unknown) {
-  return vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => data } as Response);
+function renderDownload(index: unknown = fixture) {
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    if (input !== '/api/releases/channels') throw new Error(`Unexpected network: ${input}`);
+    return Response.json(index);
+  });
+  render(<LangProvider><Download /></LangProvider>);
+  return spy;
 }
-
-function renderDownload() {
-  return render(
-    <BrowserRouter>
-      <LangProvider>
-        <Download />
-      </LangProvider>
-    </BrowserRouter>,
-  );
-}
+const apk = () => screen.findByRole('link', { name: /app-release\.apk/ });
 
 describe('Download page', () => {
   afterEach(() => vi.restoreAllMocks());
-
-  it('download links use asset browser_download_url (no GitHub page jump)', async () => {
-    mockFetch(release);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+  it('defaults to a version-pinned stable APK; offers preview only by choice', async () => {
+    const spy = renderDownload();
+    expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.apk');
     expect(screen.getByRole('heading', { name: '下载 JellIt' })).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: /app-release\.apk/ });
-    expect(link).toHaveAttribute(
-      'href',
-      'https://github.com/PlutoKeating/Project.J-nify/releases/download/v0.1.2/app-release.apk',
-    );
-  });
-
-  it('keeps release lookup on the Project.J-nify repository', async () => {
-    const spy = mockFetch(release);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
-    expect(spy).toHaveBeenCalledWith(
-      'https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest',
-    );
-  });
-
-  it('labels release notes as a historical GitHub record', async () => {
-    mockFetch(release);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
-    expect(screen.getByText(/GitHub 发布的原始版本记录/)).toBeInTheDocument();
-    expect(screen.getByText(/旧产品名 J-nify/)).toBeInTheDocument();
-  });
-
-  it('keeps the APK filename on one line', async () => {
-    mockFetch(release);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
     expect(screen.getByText('app-release.apk')).toHaveClass('whitespace-nowrap');
+    expect(screen.getByText('修复网络权限').tagName).toBe('LI');
+    fireEvent.click(screen.getByRole('button', { name: '预览版' }));
+    expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.3.0/app-release.apk');
+    expect(spy.mock.calls.map(([url]) => url)).toEqual(['/api/releases/channels']);
   });
-
-  it('renders release notes markdown', async () => {
-    mockFetch(release);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText(/修复网络权限/)).toBeInTheDocument());
+  for (const stable of [null, { ...fixture.stable, files: fixture.stable.files.slice(1) }]) {
+    it(`explains preview substitution when ${stable ? 'stable has only AAB' : 'there is only one release'}`, async () => {
+      renderDownload({ ...fixture, stable });
+      expect(await screen.findByText(/稳定版暂无可安装的 APK，本次提供预览版 v0\.3\.0/)).toBeInTheDocument();
+      expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.3.0/app-release.apk');
+      if (stable) expect(screen.getByRole('link', { name: /app-release.aab/ })).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.aab');
+    });
+  }
+  it('never offers the store bundle as a direct install when both APKs are unavailable', async () => {
+    renderDownload({ ...fixture, preview: null, stable: { ...fixture.stable, files: fixture.stable.files.slice(1) } });
+    expect(await screen.findByText(/暂无可安装的 APK/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /安装 APK/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /Google Play.*AAB/ })).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.aab');
   });
-
-  it('shows error state and recovers on retry', async () => {
-    const spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue({ ok: false, status: 503 } as Response);
-    renderDownload();
-    await waitFor(() => expect(screen.getByText(/无法获取版本信息/)).toBeInTheDocument());
-    spy.mockResolvedValue({ ok: true, json: async () => release } as Response);
-    fireEvent.click(await screen.findByText('重试'));
-    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+  it('recovers on retry without contacting a mirror', async () => {
+    const spy = renderDownload(null);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/无法获取版本信息/);
+    spy.mockResolvedValue(Response.json(fixture));
+    fireEvent.click(screen.getByText('重试'));
+    expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.apk');
+    expect(spy.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/releases/channels'));
+  });
+  it('does not silently switch an explicit preview request back to stable', async () => {
+    renderDownload({ ...fixture, preview: null });
+    await apk();
+    fireEvent.click(screen.getByRole('button', { name: '预览版' }));
+    expect(await screen.findByText(/暂无可安装的 APK/)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

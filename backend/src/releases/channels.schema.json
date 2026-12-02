@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JellIt official channels v1 (channels.json and GET /api/releases/channels)",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "product", "generation", "stable", "preview"],
+  "properties": {
+    "schemaVersion": {"const": 1}, "product": {"const": "jellit"},
+    "generation": {"$ref": "#/$defs/positive"},
+    "stable": {"$ref": "#/$defs/slot"}, "preview": {"$ref": "#/$defs/slot"}
+  },
+  "$defs": {
+    "positive": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "slot": {"oneOf": [{"type":"null"}, {"$ref":"#/$defs/release"}]},
+    "release": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sequence", "version", "platform", "arch", "signature", "notes", "files"],
+      "properties": {
+        "sequence": {"$ref":"#/$defs/positive"}, "version": {"type":"string", "pattern":"^v[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "platform": {"const":"android"}, "arch": {"const":"universal"}, "signature": {"const":"embedded"},
+        "notes": {"type":"string"}, "files": {"type":"array", "maxItems":2, "items":{"$ref":"#/$defs/file"},
+          "allOf": [
+            {"contains":{"properties":{"purpose":{"const":"install"}}}, "minContains":0, "maxContains":1},
+            {"contains":{"properties":{"purpose":{"const":"store"}}}, "minContains":0, "maxContains":1}
+          ]}
+      }
+    },
+    "file": {
+      "type":"object", "additionalProperties":false, "required":["name","purpose","size","sha256"],
+      "properties": {"name":{}, "purpose":{}, "size":{"$ref":"#/$defs/positive"}, "sha256":{"type":"string", "pattern":"^[a-f0-9]{64}$"}},
+      "oneOf": [
+        {"properties":{"name":{"const":"app-release.apk"},"purpose":{"const":"install"}}},
+        {"properties":{"name":{"const":"app-release.aab"},"purpose":{"const":"store"}}}
+      ]
+    }
+  }
+}

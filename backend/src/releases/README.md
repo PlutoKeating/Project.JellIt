@@ -1,0 +1,34 @@
+# JellIt 官方发行读取合同 v1（本地候选）
+
+现有 Worker 的 `/api/releases/` 只读私有 `RELEASES`。无绑定或清单不可用时返回 503，不读取业务桶、D1、GitHub 或 npm。此分支不创建线上资源，不写发行文件，不改生产配置、GitHub Release 流程或 Pages 分支。
+
+| 请求（官网同源） | 语义 |
+|---|---|
+| `GET /api/releases/channels` | 返回 [JSON Schema](channels.schema.json) 描述的两个槽、代数及可用文件；没有可用版本的槽为 `null`。只列当前 R2 对象大小和存储层 SHA-256 均与索引匹配的文件。 |
+| `GET /api/releases/files/{version}/{name}` | 精确匹配当前两槽之一及其文件后才读 `files/{version}/{name}`；同名不跨版本。未列入、已撤回或已删除 → 404；索引损坏或指定对象校验不符 → 503。 |
+| `HEAD`、单段 `Range`、`If-None-Match` | 先查同一索引和对象元数据。完整下载 200、分段 206、无效范围 416、匹配 ETag 304。文件及清单响应都用 `Cache-Control: private, no-store`；不访问 CDN 缓存 API。 |
+
+`channels.json` 与公开清单共用 [v1 结构](contract.ts)；[夹具](../../test/fixtures/release-channels.json) 为可重放的虚拟字节，不能当成历史签名包。`schemaVersion` 为接口版本；`generation` 为发布者整体切换索引的代数。按发行顺序写入 stable=次新、preview=最新，不能依 tag 排序。两槽非空时版本须不同，stable.sequence 小于 preview.sequence；首发只填 preview。撤回包时把该文件从索引移除，整版撤回可将槽置空。
+
+两种文件均为 Android universal。`app-release.apk` 用于 `install`，`app-release.aab` 用于 `store`，每版每种用途最多一个。两者签名内嵌，`signature: embedded` 不代表 Worker 已验证签名：信任边界是私有发行索引的写者。后续发布者必须先检验实际字节、包名/版本及固定发布证书，上传时提供 R2 **原生 SHA-256**（非自定义 metadata），校验后才提交索引。下载端校验 R2 保存的大小和 SHA-256 后流式发送；不会在请求时重签名或将 APK 读入内存。
+
+例如主按钮初始请求 stable/install，显示稳定版与实际版本；只有该槽缺可用 APK 时改给 preview/install，同时在链接前说明原因。AAB 另设商店区，有自己的渠道与版本；选择预览不会退回稳定版。精确 URL 从不补位。选择后索引轮转，旧链接可以 404，刷新官网重新选择。
+
+## 无凭据复验
+
+使用 Node 24、两个目录各自 lockfile（分别 `npm ci`）。从仓库根运行：
+
+```sh
+(cd backend && npm test -- test/releases.test.mjs && npm run typecheck)
+(cd website && npm test && npm run lint && npm run build:pages)
+```
+
+可选真实浏览器：在测试机准备 Playwright 和匹配的 Chromium，将 `PLAYWRIGHT_MODULE` 指向其 `index.mjs` 的绝对路径；在完成 Pages 构建后运行 `(cd backend && node test/release-browser.mjs)`，另设 `RELEASE_SCREENSHOT` 可保存移动视口截图。用构建后的静态页和真实 loopback Worker 跑默认、自选、缺包补位三次点击，核对下载的原字节摘要。浏览器和 Worker 均拒绝并记录所有外网请求。
+
+工作进程测试只绑定内存生命周期的 `RELEASES`，不加载 Wrangler 配置或业务数据库。A/B → B/C 在同一真实 R2 中替换清单，故意留着 A 的字节以证明旧 URL、HEAD、条件与 Range 都被挡住。它不证明三版轮转后的物理清理或线上缓存淘汰。
+
+## 上线门（此候选未执行）
+
+1. 完成独立串行发布者、签名校验、GitHub/R2 独立重试及对象清理；验证两个历史版本的真实包和证书。
+2. 经授权给既有 API 配置独立私有桶与正式域窄路由，在隔离入口确认数据、完整/分段下载与缓存策略；清理遗留缓存。缺少 Worker 路由时 Pages SPA 回退可能返回 HTML，下载页会报错，不会向外寻找镜像。
+3. API 与发行内容实测可用后，再切换对应 Pages 构建（须能读取仓库内共享的 `backend/src/releases/contract.ts`）。不把推送后台 `main` 与 Pages 发布假定成一个原子操作。尚未验收生产 R2、生产 CDN、签名包经 R2 回读或真机安装升级。

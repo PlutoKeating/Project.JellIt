@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1, "product": "jellit", "generation": 2,
+  "stable": {
+    "sequence": 5, "version": "v0.2.0", "platform": "android", "arch": "universal", "signature": "embedded",
+    "notes": "## 变更\n\n- 修复网络权限", "files": [
+      {"name":"app-release.apk","purpose":"install","size":10,"sha256":"010371ca731e7a31248d7ace87170d7fc311f6f54239623b7e09198241452083"},
+      {"name":"app-release.aab","purpose":"store","size":10,"sha256":"c7581f61e3da646db917560f8cdca0e9d48e655d24418b7c9cc9cd8e2cbda989"}
+    ]
+  },
+  "preview": {
+    "sequence": 6, "version": "v0.3.0", "platform": "android", "arch": "universal", "signature": "embedded",
+    "notes": "## 预览更新", "files": [
+      {"name":"app-release.apk","purpose":"install","size":10,"sha256":"c8eae182f13fc9b7718032bfa9989753b54a6562b937a6f047169d2ffe1bc73c"},
+      {"name":"app-release.aab","purpose":"store","size":10,"sha256":"739761db602a79495009ab26f4a80d5dc6a459deed279a4d30951a01b3feee2f"}
+    ]
+  }
+}

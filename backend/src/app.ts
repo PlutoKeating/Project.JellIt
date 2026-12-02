@@ -25,6 +25,8 @@ import { accountExport } from './routes/export';
 import { behavior } from './routes/behavior';
 import { feedback } from './routes/feedback';
 import { handoffs } from './routes/handoffs';
+import { releases } from './routes/releases';
+import { releaseBase } from './releases/contract';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; hub: UserData } };
 
@@ -137,6 +139,7 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   // /auth/verify 由同一 Worker 的 [assets] 静态站点处理；Worker 只接 /api/*（含账号删除回调）、/v1/*、/admin*、/health。
   app.route('/', health);
+  app.route(releaseBase, releases);
   app.route('/', authEvents);
   app.route('/v1/items', items);
   app.route('/v1/now', now);
