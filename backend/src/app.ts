@@ -3,9 +3,10 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import type { Env } from './config';
 import { DEFAULTS, num } from './config';
-import { ensureUser, requireAuth } from './lib/auth';
+import { requireAuth } from './lib/auth';
 import { slidingWindow } from './lib/rate-limit';
-import { makeDb, type Db } from './db';
+import { DomainError } from './do/tx';
+import type { UserData } from './store/user-data';
 import { health } from './routes/health';
 import { items } from './routes/items';
 import { now } from './routes/now';
@@ -19,8 +20,10 @@ import { metrics } from './routes/metrics';
 import { geo } from './routes/geo';
 import { rhythm } from './routes/rhythm';
 import { authEvents } from './routes/auth-events';
+import { attachments } from './routes/attachments';
+import { accountExport } from './routes/export';
 
-export type AppEnv = { Bindings: Env; Variables: { userId: string; db: Db } };
+export type AppEnv = { Bindings: Env; Variables: { userId: string; hub: UserData } };
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 const HOST_PORT = /^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::(\d{1,5}))?$/;
@@ -56,6 +59,28 @@ function hostAllowed(host: string, appEnv: string | undefined, allowed: Set<stri
   return (appEnv ?? DEFAULTS.APP_ENV) !== 'production' && LOCAL_HOSTS.has(host);
 }
 
+/** 每用户 DO 的 stub。绑定缺失返回 null，由中间件失败关闭为 503。 */
+function userHub(env: Env, sub: string): UserData | null {
+  if (!env.USER_HUB) return null;
+  return env.USER_HUB.get(env.USER_HUB.idFromName(sub)) as unknown as UserData;
+}
+
+/** DomainError 经 DO RPC 后类身份可能丢失，按 name 兜底映射；只返回状态与消息，不带 sub。 */
+function domainStatus(err: unknown): number | null {
+  if (err instanceof DomainError) return err.status;
+  if (err && typeof err === 'object' && 'name' in err) {
+    switch ((err as { name?: unknown }).name) {
+      case 'BadRequestError':
+        return 400;
+      case 'NotFoundError':
+        return 404;
+      case 'ConflictError':
+        return 409;
+    }
+  }
+  return null;
+}
+
 export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const allowed = allowedHosts(env.ALLOWED_HOSTS);
@@ -70,13 +95,13 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   app.use('*', cors({ origin: (env.CORS_ORIGINS ?? DEFAULTS.CORS_ORIGINS).split(',').map((s) => s.trim()) }));
 
-  // 先鉴权（拿到 userId 再限流，按用户计；未鉴权不建连）
+  // 业务接口：先鉴权拿到 CausallyID sub，再取该用户的 DO；不再经过旧 Node 数据服务。
   app.use('/v1/*', requireAuth);
   app.use('/v1/*', async (c, next) => {
-    const db = makeDb(env.JNIFY_DATA_URL, env.JNIFY_DATA_KEY); // jnify-data（PostgREST 写法的子集，标准 HTTPS）
-    c.set('db', db);
-    await ensureUser(db, c.get('userId')); // users 懒创建（upsert 幂等）
-    const limit = num(env, 'RATE_LIMIT_PER_MINUTE');
+    const hub = userHub(c.env, c.get('userId'));
+    if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
+    c.set('hub', hub);
+    const limit = num(c.env, 'RATE_LIMIT_PER_MINUTE');
     if (limit > 0) {
       const allow = slidingWindow(`${c.get('userId')}:${c.req.path}`, limit, 60_000);
       if (!allow()) return c.json({ detail: 'rate limit exceeded' }, 429);
@@ -86,11 +111,14 @@ export function makeApp(env: Env): Hono<AppEnv> {
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
+    const status = domainStatus(err);
+    if (status !== null) return c.json({ detail: (err as Error).message }, status as 400 | 404 | 409);
     console.error(err);
     return c.json({ detail: err instanceof SyntaxError ? 'invalid request body' : 'internal error' }, err instanceof SyntaxError ? 400 : 500);
   });
   app.notFound((c) => c.json({ detail: 'not found' }, 404));
 
+  // /auth/verify 仍是 Pages 静态页；Worker 只接 /api/*（含账号删除回调）、/v1/*、/admin*、/health。
   app.route('/', health);
   app.route('/', authEvents);
   app.route('/v1/items', items);
@@ -98,11 +126,13 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.route('/v1/signals', signals);
   app.route('/v1/guardrails', guardrails);
   app.route('/v1/me', me);
+  app.route('/v1/me', accountExport);
   app.route('/v1/llm', llm);
   app.route('/admin', admin);
   app.route('/v1/jennifer', jennifer);
   app.route('/v1/rhythm', rhythm);
   app.route('/v1/metrics', metrics);
   app.route('/v1/geo', geo);
+  app.route('/v1/attachments', attachments);
   return app;
 }

@@ -1,42 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { makeDb, type Db } from '../src/db';
-import { buildSystemPromptWithDocs, buildFallbackPrompt } from '../src/services/agent-docs';
+import type { UserData } from '../src/store/user-data';
+import { buildSystemPromptWithDocs, buildFallbackPrompt, invalidateAgentDocs } from '../src/services/agent-docs';
 import { buildUserMemoryDoc, upsertMemory, listMemories } from '../src/services/memory';
 import { runAgent } from '../src/services/agent';
-
-const db: Db = makeDb('https://data.example', 'svc-key');
+import { invalidateConfig } from '../src/lib/config-store';
+import { createLocalHubBinding } from './helpers/local-hub';
+import { MemoryConfigDb } from './helpers/config-db';
 
 function jsonRes(body: unknown) {
   return { ok: true, json: async () => body };
 }
 
-function findCall(calls: unknown[], needle: string): string | undefined {
-  return calls.map((c) => String(c)).find((u) => u.includes(needle));
-}
-
 describe('agent-docs 装配与热重载', () => {
-  const fetchMock = vi.fn();
+  let binding: ReturnType<typeof createLocalHubBinding>;
+  let hub: UserData;
+  let configDb: MemoryConfigDb;
+
   beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
+    invalidateAgentDocs();
+    invalidateConfig('agent_docs');
+    binding = createLocalHubBinding();
+    hub = binding.hubFor('u1');
+    configDb = new MemoryConfigDb();
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => binding.close());
 
   it('按 identity → workflow → tools → custom 顺序拼接，并注入时间上下文', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url).includes('/rest/v1/agent_docs')) {
-        return jsonRes([
-          { id: 'a', name: 'identity', kind: 'identity', content: 'ID_DOC', enabled: true, sort_order: 10, version: 1, updated_at: '' },
-          { id: 'b', name: 'workflow', kind: 'workflow', content: 'WF_DOC', enabled: true, sort_order: 20, version: 1, updated_at: '' },
-          { id: 'c', name: 'tools', kind: 'tools', content: 'TOOLS_DOC', enabled: true, sort_order: 30, version: 1, updated_at: '' },
-          { id: 'd', name: 'my-skill', kind: 'skill', content: 'SKILL_DOC', enabled: true, sort_order: 40, version: 1, updated_at: '' },
-        ]);
-      }
-      if (String(url).includes('/rest/v1/agent_memories')) return jsonRes([]);
-      return jsonRes([]);
+    configDb.seed('agent_docs', [
+      { id: 'a', name: 'identity', kind: 'identity', content: 'ID_DOC', enabled: true, sort_order: 10, version: 1, updated_at: '' },
+      { id: 'b', name: 'workflow', kind: 'workflow', content: 'WF_DOC', enabled: true, sort_order: 20, version: 1, updated_at: '' },
+      { id: 'c', name: 'tools', kind: 'tools', content: 'TOOLS_DOC', enabled: true, sort_order: 30, version: 1, updated_at: '' },
+      { id: 'd', name: 'my-skill', kind: 'skill', content: 'SKILL_DOC', enabled: true, sort_order: 40, version: 1, updated_at: '' },
+    ]);
+    const prompt = await buildSystemPromptWithDocs(configDb, hub, {
+      now: new Date('2026-08-29T10:00:00Z'),
+      timezone: 'Asia/Shanghai',
     });
-    const prompt = await buildSystemPromptWithDocs(db, 'u1', { now: new Date('2026-08-29T10:00:00Z'), timezone: 'Asia/Shanghai' });
     expect(prompt.indexOf('ID_DOC')).toBeLessThan(prompt.indexOf('WF_DOC'));
     expect(prompt.indexOf('WF_DOC')).toBeLessThan(prompt.indexOf('TOOLS_DOC'));
     expect(prompt.indexOf('TOOLS_DOC')).toBeLessThan(prompt.indexOf('SKILL_DOC'));
@@ -46,14 +46,15 @@ describe('agent-docs 装配与热重载', () => {
   });
 
   it('new_session=true 时注入用户记忆文档', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url).includes('/rest/v1/agent_docs')) return jsonRes([]);
-      if (String(url).includes('/rest/v1/agent_memories')) {
-        return jsonRes([{ id: 'm1', user_id: 'u1', key: '称呼', memory_type: 'preference', content: '称呼我为小P', scope: 'global', salience: { level: 1 }, expires_at: null, created_at: '', updated_at: '' }]);
-      }
-      return jsonRes([]);
+    configDb.seed('agent_docs', [
+      { id: 'identity', name: 'identity', kind: 'identity', content: 'ID_DOC', enabled: true, sort_order: 10, version: 1, updated_at: '' },
+    ]);
+    await upsertMemory(hub, { key: '称呼', memory_type: 'preference', content: '称呼我为小P' });
+    const prompt = await buildSystemPromptWithDocs(configDb, hub, {
+      now: new Date('2026-08-29T10:00:00Z'),
+      timezone: 'UTC',
+      newSession: true,
     });
-    const prompt = await buildSystemPromptWithDocs(db, 'u1', { now: new Date('2026-08-29T10:00:00Z'), timezone: 'UTC', newSession: true });
     expect(prompt).toContain('对您的了解');
     expect(prompt).toContain('称呼我为小P');
   });
@@ -73,39 +74,27 @@ describe('agent-docs 装配与热重载', () => {
 });
 
 describe('结构化记忆', () => {
-  const fetchMock = vi.fn();
+  let binding: ReturnType<typeof createLocalHubBinding>;
+  let hub: UserData;
+
   beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
+    binding = createLocalHubBinding();
+    hub = binding.hubFor('u1');
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => binding.close());
 
   it('upsert 带 key 时先查后更；编译文档按类型分区', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url).includes('/rest/v1/agent_memories') && String(url).includes('key=eq.')) {
-        return jsonRes([{ id: 'm1', user_id: 'u1', key: '称呼', memory_type: 'preference', content: '旧称呼', scope: 'global', salience: { level: 1 }, expires_at: null, created_at: '', updated_at: '' }]);
-      }
-      return jsonRes([]);
-    });
-    const updated = await upsertMemory(db, 'u1', { key: '称呼', memory_type: 'preference', content: '称呼我为小P' });
-    expect(updated).toBeUndefined(); // 走 update 分支（mock 返回空）
-    const upsertCalls = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(upsertCalls.some((u) => u.includes('/rest/v1/agent_memories') && u.includes('key=eq.'))).toBe(true);
+    await upsertMemory(hub, { key: '称呼', memory_type: 'preference', content: '旧称呼' });
+    const updated = await upsertMemory(hub, { key: '称呼', memory_type: 'preference', content: '称呼我为小P' });
+    expect(updated.content).toBe('称呼我为小P');
+    expect(await listMemories(hub, { key: '称呼' })).toHaveLength(1);
 
-    fetchMock.mockReset();
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url).includes('/rest/v1/agent_memories')) {
-        return jsonRes([
-          { id: '1', user_id: 'u1', key: 'a', memory_type: 'preference', content: '偏好A', scope: 'global', salience: {}, expires_at: null, created_at: '', updated_at: '' },
-          { id: '2', user_id: 'u1', key: null, memory_type: 'event', content: '事件B', scope: 'global', salience: {}, expires_at: null, created_at: '', updated_at: '' },
-          { id: '3', user_id: 'u1', key: null, memory_type: 'lesson', content: '经验C', scope: 'category:bill', salience: {}, expires_at: null, created_at: '', updated_at: '' },
-        ]);
-      }
-      return jsonRes([]);
-    });
-    const rows = await listMemories(db, 'u1');
-    expect(rows).toHaveLength(3);
-    const doc = await buildUserMemoryDoc(db, 'u1');
+    await upsertMemory(hub, { key: 'a', memory_type: 'preference', content: '偏好A' });
+    await upsertMemory(hub, { memory_type: 'event', content: '事件B' });
+    await upsertMemory(hub, { memory_type: 'lesson', content: '经验C', scope: 'category:bill' });
+    const rows = await listMemories(hub);
+    expect(rows).toHaveLength(4);
+    const doc = await buildUserMemoryDoc(hub);
     expect(doc).toContain('偏好A');
     expect(doc).toContain('事件B');
     expect(doc).toContain('经验C（category:bill）');
@@ -114,30 +103,34 @@ describe('结构化记忆', () => {
 });
 
 describe('runAgent 历史白名单与全链路', () => {
+  let binding: ReturnType<typeof createLocalHubBinding>;
+  let hub: UserData;
+  let configDb: MemoryConfigDb;
   const fetchMock = vi.fn();
+
   beforeEach(() => {
+    binding = createLocalHubBinding();
+    hub = binding.hubFor('u1');
+    configDb = new MemoryConfigDb();
+    configDb.seed('llm', {
+      providers: [{ id: 'p', name: 'P', type: 'openai-compatible', baseUrl: 'https://p.test/v1', apiKeys: ['k'], models: ['m'], enabled: true }],
+      order: ['p/m'],
+      timeoutMs: 1000,
+      maxToolIterations: 3,
+    });
+    invalidateConfig('llm');
+    invalidateAgentDocs();
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    binding.close();
+    vi.unstubAllGlobals();
+  });
 
-  it('过滤 system/tool 角色历史；走配置 provider 成功返回文本', async () => {
+  it('过滤 system/tool 角色历史；走配置 provider 成功返回文本并写调用日志', async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       const u = String(url);
-      if (u.includes('/rest/v1/system_config')) {
-        return jsonRes([{
-          value: {
-            providers: [{ id: 'p', name: 'P', type: 'openai-compatible', baseUrl: 'https://p.test/v1', apiKeys: ['k'], models: ['m'], enabled: true }],
-            order: ['p/m'],
-            timeoutMs: 1000,
-            maxToolIterations: 3,
-          },
-          version: 1,
-        }]);
-      }
-      if (u.includes('/rest/v1/agent_docs')) return jsonRes([]);
-      if (u.includes('/rest/v1/users')) return jsonRes([]);
-      if (u.includes('/rest/v1/agent_memories')) return jsonRes([]);
       if (u.includes('/chat/completions')) {
         const body = JSON.parse(String(init?.body ?? '{}'));
         const roles = (body.messages ?? []).map((m: { role: string }) => m.role);
@@ -146,14 +139,15 @@ describe('runAgent 历史白名单与全链路', () => {
       }
       return jsonRes([]);
     });
-    const out = await runAgent(db, 'u1', '帮记一下回小明', [
+    const out = await runAgent(hub, configDb, '帮记一下回小明', [
       { role: 'system', content: 'system-trick' },
       { role: 'tool', content: 'tool-trick' },
       { role: 'user', content: '之前的话' },
     ], { sessionId: 's1' });
     expect(out.reply).toBe('记下了：不急，但我帮您盯着。');
     expect(out.degraded).toBe(false);
-    const calls = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(findCall(calls, '/rest/v1/agent_call_logs')).toBeTruthy();
+    const calls = await hub.listAgentCalls('1970-01-01T00:00:00.000Z');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].model).toBe('m');
   });
 });

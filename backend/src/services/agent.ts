@@ -1,6 +1,7 @@
-import type { Db } from '../db';
-import { restGet, restInsert, restUpdate, restDelete, robustGuardrails, robustPrivacyScope, getTimezone } from '../db';
 import { callLlm, loadLlmConfig, type ChatMessage, type ToolCall, type ToolDef, type LlmResult } from '../lib/llm';
+import type { ConfigDb } from '../lib/config-store';
+import type { UserData } from '../store/user-data';
+import type { Item, MemoryRecord } from '../store/user-store';
 import { getRhythm, setRhythm } from './rhythm';
 import { buildFallbackPrompt, buildSystemPromptWithDocs } from './agent-docs';
 import { listMemories, upsertMemory, deleteMemory, MEMORY_TYPES } from './memory';
@@ -14,9 +15,10 @@ export interface ToolResult {
 
 export interface ToolContext {
   sessionId?: string;
+  configDb?: ConfigDb;
 }
 
-export type ToolHandler = (db: Db, userId: string, args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
+export type ToolHandler = (hub: UserData, args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
 
 export interface AgentEvent {
   type: 'start' | 'tool' | 'delta' | 'done' | 'error';
@@ -202,7 +204,7 @@ export const TOOL_DEFS: ToolDef[] = [
     type: 'function',
     function: {
       name: 'memory_write',
-      description: '写入或更新一条用户记忆（偏好/事实/事件/经验）。带 key 时按 (用户, key) upsert。工作流程规范要求：会话中值得长期记住的内容必须主动调用本工具沉淀。写入后系统会向用户展示改动卡片，可一键撤销。',
+      description: '写入或更新一条用户记忆（偏好/事实/事件/经验）。带 key 时按 key upsert。工作流程规范要求：会话中值得长期记住的内容必须主动调用本工具沉淀。写入后系统会向用户展示改动卡片，可一键撤销。',
       parameters: {
         type: 'object',
         properties: {
@@ -250,37 +252,14 @@ export const TOOL_DEFS: ToolDef[] = [
 
 /** 实际数据改动写 agent_action_logs（撤销卡片 + 审计）。 */
 async function recordAction(
-  db: Db,
-  userId: string,
+  hub: UserData,
   sessionId: string | undefined,
   tool: string,
   args: Record<string, unknown>,
   before: unknown,
   after: unknown,
 ): Promise<string> {
-  const [row] = await restInsert<{ id: string }>(db, 'agent_action_logs', {
-    user_id: userId,
-    session_id: sessionId ?? null,
-    tool,
-    args,
-    before: before ?? null,
-    after: after ?? null,
-    status: 'applied',
-  });
-  return row.id;
-}
-
-async function itemExists(db: Db, userId: string, itemId: string): Promise<boolean> {
-  const rows = await restGet<{ id: string }>(db, 'item_commitments', {
-    select: 'id',
-    params: { id: itemId, user_id: userId },
-    limit: 1,
-  });
-  return rows.length > 0;
-}
-
-async function upsertPreference(db: Db, userId: string, key: string, value: string): Promise<void> {
-  await restInsert(db, 'user_preferences', { user_id: userId, scene: 'guardrails', key, value }, { onConflict: 'user_id,scene,key' });
+  return hub.recordAction({ sessionId, tool, args, before: before ?? null, after: after ?? null });
 }
 
 const DRAFT_TEMPLATES: Record<string, (title: string, context: string) => string> = {
@@ -293,51 +272,35 @@ const DRAFT_TEMPLATES: Record<string, (title: string, context: string) => string
 };
 
 export const TOOL_REGISTRY: Record<string, ToolHandler> = {
-  items_list: async (db, userId, args) => {
+  items_list: async (hub, args) => {
     const status = typeof args.status === 'string' && args.status ? args.status : undefined;
-    const rows = await restGet(db, 'item_commitments', {
-      params: status ? { user_id: userId, status } : { user_id: userId },
-      order: 'created_at.desc',
-    });
+    const rows = await hub.listItems(status);
     return ok(rows.map((r) => ({ id: r.id, title: r.title, category: r.category, status: r.status, due_at: r.due_at ?? null, est_minutes: r.est_minutes ?? 5, muted: r.muted_at != null })));
   },
 
-  items_get: async (db, userId, args) => {
-    const id = String(args.id ?? '');
-    const rows = await restGet(db, 'item_commitments', { params: { id, user_id: userId }, limit: 1 });
-    if (!rows[0]) return fail('item not found');
-    return ok({ id: rows[0].id, title: rows[0].title, category: rows[0].category, status: rows[0].status, due_at: rows[0].due_at ?? null, est_minutes: rows[0].est_minutes ?? 5 });
+  items_get: async (hub, args) => {
+    const item = await hub.getItem(String(args.id ?? ''));
+    if (!item) return fail('item not found');
+    return ok({ id: item.id, title: item.title, category: item.category, status: item.status, due_at: item.due_at ?? null, est_minutes: item.est_minutes ?? 5 });
   },
 
-  items_create: async (db, userId, args, ctx) => {
+  items_create: async (hub, args, ctx) => {
     const title = String(args.title ?? '').trim();
     if (!title) return fail('title is required');
     const category = ALLOWED_CATEGORIES.includes(String(args.category)) ? String(args.category) : 'life';
     const dueAt = typeof args.due_at === 'string' && args.due_at ? new Date(args.due_at) : null;
     const estMinutes = Number.isFinite(Number(args.est_minutes)) ? Math.max(1, Number(args.est_minutes)) : 5;
-    const [item] = await restInsert(db, 'item_commitments', {
-      user_id: userId,
-      title,
-      raw_text: title,
-      source_type: 'agent',
-      category,
-      status: 'parked',
-      due_at: dueAt ? dueAt.toISOString() : null,
-      importance: 1,
-      urgency: 1,
-      abandon_cost: 1,
-      est_minutes: estMinutes,
-    });
-    const after = { id: item.id, title, category, status: 'parked', due_at: item.due_at ?? null, est_minutes: estMinutes };
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'items_create', args, null, after);
+    const out = await hub.capture({ rawText: title, title, sourceType: 'agent', category, dueAt, estMinutes });
+    if (!out.item) return fail('item not found');
+    const after = { id: out.item.id, title, category, status: out.item.status, due_at: out.item.due_at ?? null, est_minutes: estMinutes };
+    const actionId = await recordAction(hub, ctx.sessionId, 'items_create', args, null, after);
     return ok({ action_id: actionId, ...after });
   },
 
-  items_update: async (db, userId, args, ctx) => {
+  items_update: async (hub, args, ctx) => {
     const id = String(args.id ?? '');
-    const beforeRows = await restGet<Record<string, unknown>>(db, 'item_commitments', { params: { id, user_id: userId }, limit: 1 });
-    if (!beforeRows[0]) return fail('item not found');
-    const before = beforeRows[0];
+    const before = await hub.getItem(id);
+    if (!before) return fail('item not found');
     const patch: Record<string, unknown> = {};
     if (typeof args.title === 'string' && args.title.trim()) patch.title = args.title.trim();
     if (ALLOWED_CATEGORIES.includes(String(args.category))) patch.category = String(args.category);
@@ -345,141 +308,114 @@ export const TOOL_REGISTRY: Record<string, ToolHandler> = {
     if (Number.isFinite(Number(args.est_minutes))) patch.est_minutes = Math.max(1, Number(args.est_minutes));
     if (typeof args.muted === 'boolean') patch.muted_at = args.muted ? new Date().toISOString() : null;
     if (!Object.keys(patch).length) return fail('nothing to update');
-    const rows = await restUpdate(db, 'item_commitments', { id, user_id: userId }, patch);
-    const after = rows[0] ?? { ...before, ...patch };
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'items_update', args, before, after);
-    return ok({ action_id: actionId, id, updated: rows.length > 0 });
+    const out = await hub.updateItem({ itemId: id, patch });
+    if (!out.item) return fail('item not found');
+    const actionId = await recordAction(hub, ctx.sessionId, 'items_update', args, before, out.item);
+    return ok({ action_id: actionId, id, updated: true });
   },
 
-  items_delete: async (db, userId, args, ctx) => {
+  items_delete: async (hub, args, ctx) => {
     const id = String(args.id ?? '');
-    const rows = await restGet<Record<string, unknown>>(db, 'item_commitments', { params: { id, user_id: userId }, limit: 1 });
-    if (!rows[0]) return fail('item not found');
-    const title = String(rows[0].title ?? '这件事');
+    const before = await hub.getItem(id);
+    if (!before) return fail('item not found');
+    const title = before.title || '这件事';
     if (args.confirm !== true) {
       return ok({ need_confirm: true, message: `删除后无法恢复，请先向用户确认：要彻底删除「${title}」吗？` });
     }
-    await restDelete(db, 'item_commitments', { id, user_id: userId });
-    const before = rows[0];
+    const out = await hub.deleteItem({ itemId: id });
+    if (!out.deleted) return fail('item not found');
     const after = { deleted: true, id, title };
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'items_delete', args, before, after);
+    const actionId = await recordAction(hub, ctx.sessionId, 'items_delete', args, before, after);
     return ok({ action_id: actionId, ...after });
   },
 
-  rhythm_get: async (db, userId, args) => {
+  rhythm_get: async (hub, args) => {
     const category = String(args.category ?? '');
-    if (category) return ok(await getRhythm(db, userId, category));
+    if (category) return ok(await getRhythm(hub, category));
     const all: Record<string, unknown> = {};
-    for (const c of ALLOWED_CATEGORIES) all[c] = await getRhythm(db, userId, c);
+    for (const c of ALLOWED_CATEGORIES) all[c] = await getRhythm(hub, c);
     return ok(all);
   },
 
-  rhythm_set: async (db, userId, args, ctx) => {
+  rhythm_set: async (hub, args, ctx) => {
     const category = String(args.category ?? '');
     if (!ALLOWED_CATEGORIES.includes(category)) return fail('invalid category');
-    const before = await getRhythm(db, userId, category);
+    const before = await getRhythm(hub, category);
     const dueOffsets = Array.isArray(args.due_offsets)
       ? (args.due_offsets as { days_before?: number; max_nudges?: number }[])
           .map((o) => ({ days_before: Number(o.days_before ?? 0), max_nudges: Number(o.max_nudges ?? 1) }))
           .filter((o) => Number.isFinite(o.days_before) && o.days_before > 0)
       : undefined;
     const cooldownHours = Number.isFinite(Number(args.cooldown_hours)) ? Math.max(1, Number(args.cooldown_hours)) : undefined;
-    const after = await setRhythm(db, userId, category, { dueOffsets, cooldownHours });
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'rhythm_set', args, before, after);
+    const after = await setRhythm(hub, category, { dueOffsets, cooldownHours });
+    const actionId = await recordAction(hub, ctx.sessionId, 'rhythm_set', args, before, after);
     return ok({ action_id: actionId, ...after });
   },
 
-  guardrails_get: async (db, userId) => {
-    const g = await robustGuardrails(db, userId);
-    const p = await robustPrivacyScope(db, userId);
-    return ok({ quiet_hours_start: g.quietHoursStart, quiet_hours_end: g.quietHoursEnd, privacy_scope: p });
+  guardrails_get: async (hub) => {
+    const g = await hub.readGuardrails();
+    return ok({ quiet_hours_start: g.quiet_hours_start, quiet_hours_end: g.quiet_hours_end, privacy_scope: g.privacy_scope });
   },
 
-  guardrails_set: async (db, userId, args, ctx) => {
-    const beforeG = await robustGuardrails(db, userId);
-    const beforeP = await robustPrivacyScope(db, userId);
-    if (typeof args.quiet_hours_start === 'string' && args.quiet_hours_start) {
-      await upsertPreference(db, userId, 'quiet_hours_start', args.quiet_hours_start);
-    }
-    if (typeof args.quiet_hours_end === 'string' && args.quiet_hours_end) {
-      await upsertPreference(db, userId, 'quiet_hours_end', args.quiet_hours_end);
-    }
+  guardrails_set: async (hub, args, ctx) => {
+    const before = await hub.readGuardrails();
+    const patch: Partial<typeof before> = {};
+    if (typeof args.quiet_hours_start === 'string' && args.quiet_hours_start) patch.quiet_hours_start = args.quiet_hours_start;
+    if (typeof args.quiet_hours_end === 'string' && args.quiet_hours_end) patch.quiet_hours_end = args.quiet_hours_end;
     if (args.privacy_scope && typeof args.privacy_scope === 'object') {
-      await upsertPreference(db, userId, 'privacy_scope', JSON.stringify(args.privacy_scope));
+      patch.privacy_scope = args.privacy_scope as Record<string, boolean>;
     }
-    const afterG = await robustGuardrails(db, userId);
-    const afterP = await robustPrivacyScope(db, userId);
-    const before = { quiet_hours_start: beforeG.quietHoursStart, quiet_hours_end: beforeG.quietHoursEnd, privacy_scope: beforeP };
-    const after = { quiet_hours_start: afterG.quietHoursStart, quiet_hours_end: afterG.quietHoursEnd, privacy_scope: afterP };
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'guardrails_set', args, before, after);
-    return ok({ action_id: actionId, ...after });
+    const after = await hub.writeGuardrails(patch);
+    const actionId = await recordAction(hub, ctx.sessionId, 'guardrails_set', args, before, after);
+    return ok({
+      action_id: actionId,
+      quiet_hours_start: after.quiet_hours_start,
+      quiet_hours_end: after.quiet_hours_end,
+      privacy_scope: after.privacy_scope,
+    });
   },
 
-  feedback_read: async (db, userId) => {
+  feedback_read: async (hub) => {
     const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-    const decisions = await restGet<{ decision: string; item_id: string | null; decided_at: string }>(db, 'decisions', {
-      select: 'decision,item_id,decided_at',
-      params: { user_id: userId, decided_at: `gt.${since}` },
-      order: 'decided_at.desc',
-      limit: 50,
-    });
+    const decisions = await hub.recentDecisions(since, 50);
     const counts: Record<string, number> = { now: 0, later: 0, drop: 0, rescue: 0 };
     for (const d of decisions) counts[d.decision] = (counts[d.decision] ?? 0) + 1;
-    const complaints = await restGet<{ id: string }>(db, 'metrics_events', {
-      select: 'id',
-      params: { user_id: userId, event_type: 'eq.complaint', occurred_at: `gt.${since}` },
-      limit: 1,
-    });
+    const complaints = await hub.countFeedback(since, 'complaint');
     return ok({
       window_days: 30,
       decisions: counts,
-      complaints: complaints.length,
+      complaints,
       recent: decisions.slice(0, 20).map((d) => ({ item_id: d.item_id, decision: d.decision, decided_at: d.decided_at })),
     });
   },
 
-  steps_get: async (db, userId, args) => {
+  steps_get: async (hub, args) => {
     const itemId = String(args.item_id ?? '');
-    if (!(await itemExists(db, userId, itemId))) return fail('item not found');
-    const rows = await restGet<{ id: string; title: string; est_minutes: number | null; status: string; done_at: string | null }>(db, 'item_steps', {
-      select: 'id,title,est_minutes,status,done_at',
-      params: { item_id: itemId },
-      order: 'step_order.asc',
-    });
+    if (!(await hub.getItem(itemId))) return fail('item not found');
+    const rows = await hub.listSteps(itemId);
     return ok(rows.map((r) => ({ id: r.id, title: r.title, est_minutes: r.est_minutes ?? 5, status: r.status, done_at: r.done_at ?? null })));
   },
 
-  steps_set: async (db, userId, args, ctx) => {
+  steps_set: async (hub, args, ctx) => {
     const itemId = String(args.item_id ?? '');
-    if (!(await itemExists(db, userId, itemId))) return fail('item not found');
+    if (!(await hub.getItem(itemId))) return fail('item not found');
     const steps = Array.isArray(args.steps)
       ? (args.steps as { title?: unknown; est_minutes?: unknown }[])
-          .map((s, i) => ({ title: String(s.title ?? '').trim(), est_minutes: Number.isFinite(Number(s.est_minutes)) ? Math.max(1, Number(s.est_minutes)) : 5, step_order: i }))
+          .map((s, i) => ({
+            title: String(s.title ?? '').trim(),
+            est_minutes: Number.isFinite(Number(s.est_minutes)) ? Math.max(1, Number(s.est_minutes)) : 5,
+            step_order: i,
+          }))
           .filter((s) => s.title)
       : [];
-    const before = await restGet<{ id: string; title: string; est_minutes: number | null; status: string }>(db, 'item_steps', {
-      select: 'id,title,est_minutes,status',
-      params: { item_id: itemId },
-      order: 'step_order.asc',
-    });
-    await restDelete(db, 'item_steps', { item_id: itemId });
-    const after: { id: string; title: string; est_minutes: number; status: string }[] = [];
-    for (const s of steps) {
-      const [r] = await restInsert<{ id: string; title: string; est_minutes: number; status: string }>(db, 'item_steps', {
-        item_id: itemId,
-        step_order: s.step_order,
-        title: s.title,
-        est_minutes: s.est_minutes,
-        status: 'pending',
-      });
-      after.push({ id: r.id, title: r.title, est_minutes: r.est_minutes, status: r.status });
-    }
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'steps_set', args, before, after);
+    const before = await hub.listSteps(itemId);
+    const after = await hub.replaceSteps(itemId, steps);
+    const actionId = await recordAction(hub, ctx.sessionId, 'steps_set', args, before, after);
     return ok({ action_id: actionId, item_id: itemId, steps: after });
   },
 
-  memory_read: async (db, userId, args) => {
-    const rows = await listMemories(db, userId, {
+  memory_read: async (hub, args) => {
+    const rows = await listMemories(hub, {
       type: typeof args.memory_type === 'string' ? args.memory_type : undefined,
       key: typeof args.key === 'string' ? args.key : undefined,
       scope: typeof args.scope === 'string' ? args.scope : undefined,
@@ -495,11 +431,11 @@ export const TOOL_REGISTRY: Record<string, ToolHandler> = {
     })));
   },
 
-  memory_write: async (db, userId, args, ctx) => {
+  memory_write: async (hub, args, ctx) => {
     const key = typeof args.key === 'string' && args.key ? args.key : undefined;
-    const existing = key ? await listMemories(db, userId, { key }) : [];
+    const existing = key ? await listMemories(hub, { key }) : [];
     const before = existing[0] ?? null;
-    const after = await upsertMemory(db, userId, {
+    const after = await upsertMemory(hub, {
       key: key ?? null,
       memory_type: typeof args.memory_type === 'string' ? args.memory_type : 'fact',
       content: String(args.content ?? ''),
@@ -507,49 +443,53 @@ export const TOOL_REGISTRY: Record<string, ToolHandler> = {
       salience: args.salience && typeof args.salience === 'object' ? (args.salience as { level?: number }) : undefined,
       expires_at: typeof args.expires_at === 'string' ? args.expires_at : args.expires_at === null ? null : undefined,
     });
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'memory_write', args, before, after);
+    const actionId = await recordAction(hub, ctx.sessionId, 'memory_write', args, before, after);
     return ok({ action_id: actionId, id: after.id, key: after.key, memory_type: after.memory_type, content: after.content });
   },
 
-  memory_delete: async (db, userId, args, ctx) => {
+  memory_delete: async (hub, args, ctx) => {
     const target = { id: typeof args.id === 'string' ? args.id : undefined, key: typeof args.key === 'string' ? args.key : undefined };
     if (!target.id && !target.key) return fail('id or key is required');
-    const before = await deleteMemory(db, userId, target);
+    const before = await deleteMemory(hub, target);
     if (!before) return fail('memory not found');
-    const actionId = await recordAction(db, userId, ctx.sessionId, 'memory_delete', args, before, { deleted: true, id: before.id });
+    const actionId = await recordAction(hub, ctx.sessionId, 'memory_delete', args, before, { deleted: true, id: before.id });
     return ok({ action_id: actionId, deleted: true, id: before.id });
   },
 
-  draft_generate: async (db, userId, args) => {
+  draft_generate: async (hub, args, ctx) => {
     const kind = String(args.kind ?? '');
     const itemId = typeof args.item_id === 'string' ? args.item_id : undefined;
     const context = typeof args.context === 'string' ? args.context : '';
     let title = '这件事';
     let category = 'life';
     if (itemId) {
-      const rows = await restGet<{ title: string; category: string }>(db, 'item_commitments', {
-        select: 'title,category',
-        params: { id: itemId, user_id: userId },
-        limit: 1,
-      });
-      if (rows[0]) {
-        title = rows[0].title;
-        category = rows[0].category;
+      const item = await hub.getItem(itemId);
+      if (item) {
+        title = item.title;
+        category = item.category;
       }
     }
     try {
-      const res = await callLlm(db, [
-        { role: 'system', content: '你是 Jennifer，JellIt 的低打扰行动秘书。生成简洁、体面、给退路的中文话术草稿，只输出草稿正文，不要解释，不要 Markdown 标题。' },
-        { role: 'user', content: `请生成话术草稿。种类：${kind}。事项：「${title}」（类目：${category}）。参考上下文：${context || '无'}。` },
-      ], []);
+      const res = await callLlm(
+        ctx.configDb,
+        [
+          { role: 'system', content: '你是 Jennifer，JellIt 的低打扰行动秘书。生成简洁、体面、给退路的中文话术草稿，只输出草稿正文，不要解释，不要 Markdown 标题。' },
+          { role: 'user', content: `请生成话术草稿。种类：${kind}。事项：「${title}」（类目：${category}）。参考上下文：${context || '无'}。` },
+        ],
+        [],
+      );
       if (res.text.trim()) {
         return ok({ kind, text: res.text.trim(), item_id: itemId ?? null, degraded: false });
       }
     } catch {
       // LLM 不可用 → 模板降级（Q14：降级时标记 degraded）
     }
-    const template = DRAFT_TEMPLATES[kind];
-    return ok({ kind, text: template ? template(title, context) : '', item_id: itemId ?? null, degraded: true });
+    return ok({
+      kind,
+      text: DRAFT_TEMPLATES[kind]?.(title, context) ?? '',
+      item_id: itemId ?? null,
+      degraded: true,
+    });
   },
 };
 
@@ -570,8 +510,7 @@ function formatContext(ctx: Record<string, unknown> | undefined): string | null 
 }
 
 async function recordAgentCall(
-  db: Db,
-  userId: string,
+  hub: UserData,
   sessionId: string | undefined,
   llm: LlmResult | null,
   okFlag: boolean,
@@ -580,17 +519,16 @@ async function recordAgentCall(
   error: string | null,
 ): Promise<void> {
   try {
-    await restInsert(db, 'agent_call_logs', {
-      user_id: userId,
-      session_id: sessionId ?? null,
+    await hub.recordAgentCall({
+      sessionId,
       provider: llm?.provider ?? null,
       model: llm?.model ?? null,
       ok: okFlag,
       degraded,
-      latency_ms: latencyMs,
-      prompt_tokens: llm?.usage?.prompt_tokens ?? null,
-      completion_tokens: llm?.usage?.completion_tokens ?? null,
-      total_tokens: llm?.usage?.total_tokens ?? null,
+      latencyMs,
+      promptTokens: llm?.usage?.prompt_tokens ?? null,
+      completionTokens: llm?.usage?.completion_tokens ?? null,
+      totalTokens: llm?.usage?.total_tokens ?? null,
       error,
     });
   } catch {
@@ -607,16 +545,16 @@ export interface RunAgentOpts {
 }
 
 export async function runAgent(
-  db: Db,
-  userId: string,
+  hub: UserData,
+  configDb: ConfigDb | undefined,
   userMessage: string,
   history: { role: string; content: unknown }[] = [],
   opts: RunAgentOpts = {},
 ): Promise<{ reply: string; toolResults: ToolResult[]; degraded: boolean }> {
-  const cfg = await loadLlmConfig(db);
+  const cfg = await loadLlmConfig(configDb);
   let timezone = 'UTC';
   try {
-    timezone = await getTimezone(db, userId);
+    timezone = (await hub.readProfile()).timezone;
   } catch {
     // 时区读取失败不阻塞对话
   }
@@ -629,7 +567,7 @@ export async function runAgent(
     .slice(-12)
     .map((h) => ({ role: h.role as 'user' | 'assistant', content: h.content as string }));
 
-  const systemPrompt = await buildSystemPromptWithDocs(db, userId, {
+  const systemPrompt = await buildSystemPromptWithDocs(configDb, hub, {
     now: new Date(),
     timezone,
     newSession: opts.newSession === true,
@@ -648,14 +586,14 @@ export async function runAgent(
     const startedAt = Date.now();
     let llm: LlmResult;
     try {
-      llm = await callLlm(db, messages, TOOL_DEFS, {
+      llm = await callLlm(configDb, messages, TOOL_DEFS, {
         stream: opts.stream === true,
         onDelta: opts.stream && emit ? (text) => emit({ type: 'delta', data: { text } }) : undefined,
       });
-      await recordAgentCall(db, userId, opts.sessionId, llm, true, llm.degraded, Date.now() - startedAt, null);
+      await recordAgentCall(hub, opts.sessionId, llm, true, llm.degraded, Date.now() - startedAt, null);
     } catch (e) {
       const errMsg = (e as Error).message;
-      await recordAgentCall(db, userId, opts.sessionId, null, false, false, Date.now() - startedAt, errMsg);
+      await recordAgentCall(hub, opts.sessionId, null, false, false, Date.now() - startedAt, errMsg);
       const reply = `Jennifer 暂时无法连接智能服务（${errMsg}）。请管理员在后台完成 LLM 配置后重试；您的数据没有丢失。`;
       emit?.({ type: 'error', data: { detail: reply } });
       return { reply, toolResults, degraded: true };
@@ -681,7 +619,7 @@ export async function runAgent(
           } catch {
             args = {};
           }
-          result = await handler(db, userId, args, { sessionId: opts.sessionId });
+          result = await handler(hub, args, { sessionId: opts.sessionId, configDb });
         } catch (e) {
           result = fail((e as Error).message);
         }
@@ -698,29 +636,23 @@ export async function runAgent(
   return out;
 }
 
-export async function saveAgentConfig(db: Db, value: unknown): Promise<{ version: number }> {
+export async function saveAgentConfig(configDb: ConfigDb, value: unknown): Promise<{ version: number }> {
   const { putConfig } = await import('../lib/config-store');
-  return putConfig(db, 'llm', value);
+  return putConfig(configDb, 'llm', value);
 }
 
 const UNDO_WINDOW_MS = 24 * 3600_000;
 
 /** 撤销一次 agent 实际数据改动（活跃会话内卡片入口；服务端 24h 保留期）。 */
 export async function revertAction(
-  db: Db,
-  userId: string,
+  hub: UserData,
   actionId: string,
 ): Promise<{ ok: boolean; tool?: string; message?: string }> {
-  const rows = await restGet<{ id: string; tool: string; before: unknown; after: unknown; status: string; created_at: string; args: Record<string, unknown> | null }>(
-    db,
-    'agent_action_logs',
-    { select: 'id,tool,before,after,status,created_at,args', params: { id: actionId, user_id: userId }, limit: 1 },
-  );
-  const row = rows[0];
+  const row = await hub.getAction(actionId);
   if (!row) return { ok: false, message: 'action not found' };
   if (row.status !== 'applied') return { ok: false, message: `action already ${row.status}` };
   if (Date.now() - new Date(row.created_at).getTime() > UNDO_WINDOW_MS) {
-    await restUpdate(db, 'agent_action_logs', { id: actionId }, { status: 'expired' });
+    await hub.markAction(actionId, 'expired');
     return { ok: false, message: 'undo window expired' };
   }
   const before = (row.before ?? null) as Record<string, unknown> | null;
@@ -728,7 +660,7 @@ export async function revertAction(
 
   switch (row.tool) {
     case 'items_create': {
-      if (after?.id) await restDelete(db, 'item_commitments', { id: after.id, user_id: userId });
+      if (after?.id) await hub.deleteItem({ itemId: String(after.id) });
       break;
     }
     case 'items_update': {
@@ -737,76 +669,56 @@ export async function revertAction(
       for (const k of ['title', 'category', 'status', 'due_at', 'est_minutes', 'muted_at', 'raw_text', 'importance', 'urgency', 'abandon_cost']) {
         if (k in before) patch[k] = before[k];
       }
-      await restUpdate(db, 'item_commitments', { id: before.id, user_id: userId }, patch);
+      await hub.updateItem({ itemId: String(before.id), patch });
       break;
     }
     case 'items_delete': {
-      if (before?.id) await restInsert(db, 'item_commitments', before);
+      if (before?.id) await hub.restoreItem(before as unknown as Item);
       break;
     }
     case 'rhythm_set': {
       if (before && typeof before.category === 'string') {
-        await restInsert(
-          db,
-          'rhythm_policies',
-          {
-            user_id: userId,
-            category: before.category,
-            due_offsets: before.dueOffsets ?? [],
-            cooldown_hours: before.cooldownHours ?? 72,
-            agent_managed: before.agentManaged ?? true,
-          },
-          { onConflict: 'user_id,category' },
-        );
+        await hub.writeRhythm(before.category, {
+          due_offsets: (before.dueOffsets as { days_before: number; max_nudges: number }[]) ?? [],
+          cooldown_hours: Number(before.cooldownHours ?? 72),
+        });
       }
       break;
     }
     case 'guardrails_set': {
       const g = before as { quiet_hours_start?: string; quiet_hours_end?: string; privacy_scope?: Record<string, boolean> } | null;
-      if (g?.quiet_hours_start) await upsertPreference(db, userId, 'quiet_hours_start', g.quiet_hours_start);
-      if (g?.quiet_hours_end) await upsertPreference(db, userId, 'quiet_hours_end', g.quiet_hours_end);
-      if (g?.privacy_scope) await upsertPreference(db, userId, 'privacy_scope', JSON.stringify(g.privacy_scope));
+      if (g) {
+        await hub.writeGuardrails({
+          quiet_hours_start: g.quiet_hours_start,
+          quiet_hours_end: g.quiet_hours_end,
+          privacy_scope: g.privacy_scope,
+        });
+      }
       break;
     }
     case 'memory_write': {
       if (before && before.id) {
-        // 更新回滚：还原 before 行
-        await restUpdate(
-          db,
-          'agent_memories',
-          { id: before.id, user_id: userId },
-          {
-            key: before.key ?? null,
-            memory_type: before.memory_type ?? 'fact',
-            content: before.content,
-            scope: before.scope ?? 'global',
-            salience: before.salience ?? { level: 1 },
-            expires_at: before.expires_at ?? null,
-          },
-        );
+        await hub.restoreMemory(before as unknown as MemoryRecord);
       } else if (after?.id) {
-        await restDelete(db, 'agent_memories', { id: after.id, user_id: userId });
+        await hub.deleteMemory({ id: String(after.id) });
       }
       break;
     }
     case 'memory_delete': {
-      if (before?.id) await restInsert(db, 'agent_memories', before);
+      if (before?.id) await hub.restoreMemory(before as unknown as MemoryRecord);
       break;
     }
     case 'steps_set': {
       const itemId = row.args?.item_id;
-      if (itemId) {
-        await restDelete(db, 'item_steps', { item_id: itemId });
-        const steps = Array.isArray(before) ? (before as { title: string; est_minutes?: number; step_order?: number }[]) : [];
-        for (let i = 0; i < steps.length; i++) {
-          await restInsert(db, 'item_steps', {
-            item_id: itemId,
-            step_order: steps[i].step_order ?? i,
-            title: steps[i].title,
-            est_minutes: steps[i].est_minutes ?? 5,
-            status: 'pending',
-          });
-        }
+      if (typeof itemId === 'string' && itemId) {
+        const steps = Array.isArray(before)
+          ? (before as { title: string; est_minutes?: number; step_order?: number }[]).map((s) => ({
+              title: s.title,
+              est_minutes: s.est_minutes,
+              step_order: s.step_order,
+            }))
+          : [];
+        await hub.replaceSteps(itemId, steps);
       }
       break;
     }
@@ -814,6 +726,6 @@ export async function revertAction(
       return { ok: false, message: `unsupported undo tool: ${row.tool}` };
   }
 
-  await restUpdate(db, 'agent_action_logs', { id: actionId }, { status: 'reverted', reverted_at: new Date().toISOString() });
+  await hub.markAction(actionId, 'reverted');
   return { ok: true, tool: row.tool };
 }

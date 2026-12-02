@@ -1,5 +1,5 @@
-import type { Db } from '../db';
-import { restGet, restInsert, restUpdate, restDelete } from '../db';
+import { getConfig, putConfig, type ConfigDb } from '../lib/config-store';
+import type { UserData } from '../store/user-data';
 import { buildUserMemoryDoc } from './memory';
 
 export interface AgentDoc {
@@ -13,110 +13,103 @@ export interface AgentDoc {
   updated_at: string;
 }
 
-interface DocRow {
-  id: string;
-  name: string;
-  kind: string;
-  content: string;
-  enabled: boolean;
-  sort_order: number;
-  version: number;
-  updated_at: string;
+interface CachedDocs {
+  at: number;
+  docs: AgentDoc[];
 }
 
 const CACHE_TTL_MS = 15_000;
-let cache: { at: number; docs: AgentDoc[] } | null = null;
+let cache: CachedDocs | null = null;
 
 /** admin 保存文档后显式失效，下一次请求立即重建 prompt（保存即热重载）。 */
 export function invalidateAgentDocs(): void {
   cache = null;
 }
 
-export async function listAgentDocs(db: Db): Promise<AgentDoc[]> {
+export async function listAgentDocs(db: ConfigDb | undefined): Promise<AgentDoc[]> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.docs;
-  const rows = await restGet<DocRow>(db, 'agent_docs', {
-    select: 'id,name,kind,content,enabled,sort_order,version,updated_at',
-    order: 'sort_order.asc',
-  });
-  const docs = rows.map(toDoc);
+  if (!db) return [];
+  const { value } = await getConfig(db, 'agent_docs', []);
+  const docs = Array.isArray(value)
+    ? (value as AgentDoc[]).filter((d) => d && typeof d.id === 'string')
+    : [];
   cache = { at: Date.now(), docs };
   return docs;
 }
 
-export async function getEnabledDocs(db: Db): Promise<AgentDoc[]> {
+export async function getEnabledDocs(db: ConfigDb | undefined): Promise<AgentDoc[]> {
   const all = await listAgentDocs(db);
   return all.filter((d) => d.enabled);
 }
 
-function toDoc(r: DocRow): AgentDoc {
-  return {
-    id: r.id,
-    name: r.name,
-    kind: r.kind,
-    content: r.content,
-    enabled: r.enabled,
-    sort_order: r.sort_order,
-    version: r.version,
-    updated_at: r.updated_at,
-  };
+async function saveDocs(db: ConfigDb, docs: AgentDoc[]): Promise<void> {
+  await putConfig(db, 'agent_docs', docs);
+  cache = { at: Date.now(), docs };
 }
 
 export async function upsertAgentDoc(
-  db: Db,
+  db: ConfigDb | undefined,
   input: { id?: string; name: string; kind?: string; content: string; enabled?: boolean; sort_order?: number },
 ): Promise<AgentDoc> {
-  const kind = input.kind ?? 'custom';
-  const enabled = input.enabled ?? true;
-  const sortOrder = input.sort_order ?? 0;
+  if (!db) throw new Error('config store not bound');
+  const docs = await listAgentDocs(db);
+  const now = new Date().toISOString();
   if (input.id) {
-    const current = await restGet<{ version: number }>(db, 'agent_docs', {
-      select: 'version',
-      params: { id: input.id },
-      limit: 1,
-    });
-    if (!current[0]) throw new Error('doc not found');
-    const rows = await restUpdate<DocRow>(
-      db,
-      'agent_docs',
-      { id: input.id },
-      {
-        name: input.name,
-        kind,
-        content: input.content,
-        enabled,
-        sort_order: sortOrder,
-        version: Number(current[0].version ?? 0) + 1,
-      },
-    );
-    invalidateAgentDocs();
-    if (!rows[0]) throw new Error('doc not found');
-    return toDoc(rows[0]);
+    const index = docs.findIndex((d) => d.id === input.id);
+    if (index === -1) throw new Error('doc not found');
+    const current = docs[index];
+    const next: AgentDoc = {
+      ...current,
+      name: input.name,
+      kind: input.kind ?? current.kind,
+      content: input.content,
+      enabled: input.enabled ?? current.enabled,
+      sort_order: input.sort_order ?? current.sort_order,
+      version: current.version + 1,
+      updated_at: now,
+    };
+    docs[index] = next;
+    await saveDocs(db, docs);
+    return next;
   }
-  const [row] = await restInsert<DocRow>(db, 'agent_docs', {
+  const doc: AgentDoc = {
+    id: crypto.randomUUID(),
     name: input.name,
-    kind,
+    kind: input.kind ?? 'custom',
     content: input.content,
-    enabled,
-    sort_order: sortOrder,
+    enabled: input.enabled ?? true,
+    sort_order: input.sort_order ?? 0,
     version: 1,
-  });
-  invalidateAgentDocs();
-  return toDoc(row);
+    updated_at: now,
+  };
+  docs.push(doc);
+  docs.sort((a, b) => a.sort_order - b.sort_order);
+  await saveDocs(db, docs);
+  return doc;
 }
 
-export async function deleteAgentDoc(db: Db, id: string): Promise<boolean> {
-  const rows = await restGet<{ id: string }>(db, 'agent_docs', { select: 'id', params: { id }, limit: 1 });
-  if (!rows[0]) return false;
-  await restDelete(db, 'agent_docs', { id });
-  invalidateAgentDocs();
+export async function deleteAgentDoc(db: ConfigDb | undefined, id: string): Promise<boolean> {
+  if (!db) return false;
+  const docs = await listAgentDocs(db);
+  const next = docs.filter((d) => d.id !== id);
+  if (next.length === docs.length) return false;
+  await saveDocs(db, next);
   return true;
 }
 
-export async function reorderAgentDocs(db: Db, ids: string[]): Promise<void> {
-  for (let i = 0; i < ids.length; i++) {
-    await restUpdate(db, 'agent_docs', { id: ids[i] }, { sort_order: i * 10 });
-  }
-  invalidateAgentDocs();
+export async function reorderAgentDocs(db: ConfigDb | undefined, ids: string[]): Promise<void> {
+  if (!db) throw new Error('config store not bound');
+  const docs = await listAgentDocs(db);
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const reordered: AgentDoc[] = [];
+  ids.forEach((id, index) => {
+    const doc = byId.get(id);
+    if (!doc) return;
+    reordered.push({ ...doc, sort_order: index * 10 });
+    byId.delete(id);
+  });
+  for (const doc of byId.values()) reordered.push(doc);
+  await saveDocs(db, reordered);
 }
 
 /**
@@ -124,8 +117,8 @@ export async function reorderAgentDocs(db: Db, ids: string[]): Promise<void> {
  * + 当前时间上下文 + （新会话时）用户记忆文档。
  */
 export async function buildSystemPromptWithDocs(
-  db: Db,
-  userId: string,
+  db: ConfigDb | undefined,
+  hub: UserData,
   opts: { now?: Date; timezone?: string; newSession?: boolean } = {},
 ): Promise<string> {
   const docs = await getEnabledDocs(db);
@@ -140,7 +133,7 @@ export async function buildSystemPromptWithDocs(
     `【当前时间上下文】今天是 ${date}（用户时区：${tz}）。涉及"今天/明天/这周/月底"等相对时间表达时，必须以上述当前日期为准计算具体日期，不得使用训练数据中的年份。`,
   );
   if (opts.newSession) {
-    const memoryDoc = await buildUserMemoryDoc(db, userId);
+    const memoryDoc = await buildUserMemoryDoc(hub);
     if (memoryDoc.trim()) {
       parts.push(`【当前用户的 Jennifer 偏好与持久记忆文档】\n${memoryDoc.trim()}`);
     }

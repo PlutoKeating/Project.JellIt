@@ -25,7 +25,7 @@ describe('nudge redline (Q1 定案)', () => {
 
   it('窗口级去重（B11）：同 window 已有 nudge 则复用不新建', () => {
     const src = read('src/services/orchestrator.ts');
-    expect(src).toMatch(/window_id: windowId/);
+    expect(src).toMatch(/windowId: windowId/);
     expect(src).toMatch(/existing\[0\]/);
   });
 

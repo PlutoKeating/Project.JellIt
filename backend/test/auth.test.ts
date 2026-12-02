@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { verifyJwt, ensureUser } from '../src/lib/auth';
+import { verifyJwt } from '../src/lib/auth';
 
 const CLIENT_IDS = ['jellit-app', 'jellit-web'];
 
@@ -80,11 +80,5 @@ describe('verifyJwt（CausallyID 的访问令牌）', () => {
       'https://evil.example/',
     );
     await expect(verify(evil)).rejects.toThrow();
-  });
-});
-
-describe('ensureUser', () => {
-  it('is a no-op callable (shape covered by integration)', () => {
-    expect(typeof ensureUser).toBe('function');
   });
 });

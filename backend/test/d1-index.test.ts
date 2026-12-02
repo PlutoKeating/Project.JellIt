@@ -103,6 +103,8 @@ afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
   vi.unstubAllGlobals();
   invalidateConfig('alerts');
+  invalidateConfig('llm');
+  invalidateConfig('agent_docs');
   smtpMock.mockReset();
   smtpMock.mockResolvedValue(false);
 });
@@ -639,28 +641,14 @@ describe('admin 元数据只在 D1 侧', () => {
   it('AlertConfig.enabled=false 时不发送、不记冷却', async () => {
     const { sqlite, db } = fresh();
     insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
-    const env = {
-      ...envFor(db),
-      JNIFY_DATA_URL: 'https://data.example',
-      JNIFY_DATA_KEY: 'service-key',
-      GH_PAT: 'gh-token',
-    } as Env;
+    sqlite
+      .prepare('INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)')
+      .run('alerts', JSON.stringify({ enabled: false, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' }), Date.now());
+    const env = { ...envFor(db), GH_PAT: 'gh-token' } as Env;
     invalidateConfig('alerts');
     const calls: string[] = [];
     vi.stubGlobal('fetch', async (url: unknown) => {
-      const target = String(url);
-      calls.push(target);
-      if (target.includes('/rest/v1/system_config')) {
-        return new Response(
-          JSON.stringify([
-            {
-              value: { enabled: false, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' },
-              version: 2,
-            },
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
+      calls.push(String(url));
       return new Response('{}', { status: 201 });
     });
     const { ctx, drain } = fakeExecutionCtx();
@@ -676,8 +664,7 @@ describe('admin 元数据只在 D1 侧', () => {
     expect(body.deletionAlert).toEqual({ scheduled: false, reason: 'disabled' });
     await drain();
 
-    expect(calls.filter((url) => url.includes('api.github.com'))).toEqual([]);
-    expect(calls.some((url) => url.includes('/rest/v1/system_config'))).toBe(true);
+    expect(calls).toEqual([]);
     expect(smtpMock).not.toHaveBeenCalled();
     expect(adminConfigRow(sqlite, DELETION_ALERT_LAST_KEY)).toBeUndefined();
   });
@@ -685,27 +672,12 @@ describe('admin 元数据只在 D1 侧', () => {
   it('使用 AlertConfig.toEmail 而不是硬编码收件人，成功后记冷却', async () => {
     const { sqlite, db } = fresh();
     insertPendingDeletion(sqlite, 'stale', Date.now() - 25 * HOUR_MS);
-    const env = {
-      ...envFor(db),
-      JNIFY_DATA_URL: 'https://data.example',
-      JNIFY_DATA_KEY: 'service-key',
-    } as unknown as Env;
+    sqlite
+      .prepare('INSERT INTO admin_config (key, value, version, updated_at) VALUES (?, ?, 1, ?)')
+      .run('alerts', JSON.stringify({ enabled: true, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' }), Date.now());
+    const env = envFor(db);
     invalidateConfig('alerts');
-    vi.stubGlobal('fetch', async (url: unknown) => {
-      const target = String(url);
-      if (target.includes('/rest/v1/system_config')) {
-        return new Response(
-          JSON.stringify([
-            {
-              value: { enabled: true, complaintRateThreshold: 0.1, degradationRateThreshold: 0.3, toEmail: 'ops@example.com' },
-              version: 3,
-            },
-          ]),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
-      return new Response('{}', { status: 500 });
-    });
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }));
     smtpMock.mockResolvedValueOnce(true);
     const { ctx, drain } = fakeExecutionCtx();
 
@@ -805,18 +777,23 @@ describe('admin 元数据只在 D1 侧', () => {
     expect(await res.json()).toEqual({ detail: 'd1 schema not ready' });
   });
 
-  it('未配置 jnify-data 时历史管理路由 503，会话与 D1 元数据仍可用', async () => {
+  it('未配置 jnify-data 时配置与会话仍可用（配置在 D1 admin_config）', async () => {
     const { db } = fresh();
     const env = envFor(db);
     const app = makeApp(env);
 
-    const legacy = await app.request(
+    const llm = await app.request(
       '/admin/api/config/llm',
       { headers: { Cookie: await adminCookie() } },
       env,
     );
-    expect(legacy.status).toBe(503);
-    expect(await legacy.json()).toEqual({ detail: 'data service not configured' });
+    expect(llm.status).toBe(200);
+    expect(await llm.json()).toEqual({
+      providers: [],
+      order: [],
+      timeoutMs: 30000,
+      maxToolIterations: 6,
+    });
 
     const session = await app.request(
       '/admin/api/session',
@@ -827,23 +804,32 @@ describe('admin 元数据只在 D1 侧', () => {
     expect(await session.json()).toEqual({ authenticated: true, username: 'admin' });
   });
 
-  it('配置 jnify-data 时历史管理路由照旧注入 db', async () => {
-    const { db } = fresh();
-    const env = {
-      ...envFor(db),
-      JNIFY_DATA_URL: 'https://data.example',
-      JNIFY_DATA_KEY: 'service-key',
-    } as Env;
+  it('配置写入 D1 admin_config，不再访问 jnify-data', async () => {
+    const { db, sqlite } = fresh();
+    const env = envFor(db);
     const calls: string[] = [];
     vi.stubGlobal('fetch', async (url: unknown) => {
       calls.push(String(url));
-      return new Response(
-        JSON.stringify([
-          { value: { providers: [], order: [], timeoutMs: 1000, maxToolIterations: 2 }, version: 4 },
-        ]),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
+
+    const body = { providers: [], order: [], timeoutMs: 1000, maxToolIterations: 2 };
+    const put = await makeApp(env).request(
+      '/admin/api/config/llm',
+      {
+        method: 'PUT',
+        headers: { Cookie: await adminCookie(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    expect(put.status).toBe(200);
+    expect(calls).toEqual([]);
+
+    const row = sqlite
+      .prepare("SELECT value FROM admin_config WHERE key = 'llm'")
+      .get() as { value: string };
+    expect(JSON.parse(row.value)).toEqual(body);
 
     const res = await makeApp(env).request(
       '/admin/api/config/llm',
@@ -851,8 +837,7 @@ describe('admin 元数据只在 D1 侧', () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ providers: [], order: [], timeoutMs: 1000, maxToolIterations: 2 });
-    expect(calls[0]).toContain('https://data.example/rest/v1/system_config');
+    expect(await res.json()).toEqual(body);
   });
 });
 

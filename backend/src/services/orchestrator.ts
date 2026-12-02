@@ -1,5 +1,4 @@
-import type { Db } from '../db';
-import { restGet, restInsert, restRpc } from '../db';
+import type { UserData } from '../store/user-data';
 import { computeWindow, type WindowResult, type RhythmLike } from './window-engine';
 import { shouldNudge, type GuardrailsLike } from './escalation';
 import { draft } from './brain';
@@ -11,57 +10,42 @@ export interface ItemRowLike {
   dueAt: Date | null;
 }
 
-interface WindowRow {
-  id: string;
-  window_start: string;
-  window_end: string;
-  fit_score: number | null;
-  reason_code: string;
-  reason_text: string;
-  created_at: string;
-}
-
 // 若既有 window 未过期则复用（不重复 Nudge）；否则新建并落库。
 export async function freshOrReuseWindow(
-  db: Db,
+  hub: UserData,
   item: ItemRowLike,
   opts: { contextFeatures?: Record<string, unknown>; now?: Date; rhythm?: RhythmLike } = {},
 ): Promise<{ windowId: string; result: WindowResult }> {
   const now = opts.now ?? new Date();
-  const existing = await restGet<WindowRow>(db, 'opportunity_windows', {
-    select: 'id,window_start,window_end,fit_score,reason_code,reason_text,created_at',
-    params: { item_id: item.id },
-    order: 'created_at.desc',
-    limit: 1,
-  });
-  if (existing[0] && new Date(existing[0].window_end).getTime() > now.getTime()) {
+  const existing = await hub.latestWindow(item.id);
+  if (existing && new Date(existing.end_at).getTime() > now.getTime()) {
     return {
-      windowId: existing[0].id,
+      windowId: existing.id,
       result: {
-        reasonCode: existing[0].reason_code,
-        reasonText: existing[0].reason_text,
-        fitScore: Number(existing[0].fit_score ?? 0),
-        windowStart: new Date(existing[0].window_start),
-        windowEnd: new Date(existing[0].window_end),
+        reasonCode: existing.reason_code,
+        reasonText: existing.reason_text,
+        fitScore: Number(existing.fit_score ?? 0),
+        windowStart: new Date(existing.start_at),
+        windowEnd: new Date(existing.end_at),
       },
     };
   }
   const result = computeWindow(item, { contextFeatures: opts.contextFeatures, now, rhythm: opts.rhythm });
-  const [row] = await restInsert<{ id: string }>(db, 'opportunity_windows', {
-    item_id: item.id,
-    window_start: result.windowStart.toISOString(),
-    window_end: result.windowEnd.toISOString(),
-    fit_score: result.fitScore,
-    reason_code: result.reasonCode,
-    reason_text: result.reasonText,
+  const out = await hub.openWindow({
+    itemId: item.id,
+    windowStart: result.windowStart.toISOString(),
+    windowEnd: result.windowEnd.toISOString(),
+    fitScore: result.fitScore,
+    reasonCode: result.reasonCode,
+    reasonText: result.reasonText,
     status: 'served',
   });
-  return { windowId: row.id, result };
+  return { windowId: out.window_id, result };
 }
 
-// 窗口级去重 + 安静时段硬护栏；nudge 落库与 nudge_count+1 自增由 RPC 事务完成。
+// 窗口级去重 + 安静时段硬护栏；nudge 落库在每用户 DO 的事务里完成。
 export async function buildNudge(
-  db: Db,
+  hub: UserData,
   item: ItemRowLike,
   guardrails: GuardrailsLike,
   windowId: string,
@@ -71,21 +55,17 @@ export async function buildNudge(
 ): Promise<string | null> {
   if (!shouldNudge(guardrails, now, tz).allowed) return null;
   if (!result.reasonText) return null; // 没有理由不通知
-  const existing = await restGet<{ id: string }>(db, 'nudges', {
-    select: 'id',
-    params: { window_id: windowId },
-    limit: 1,
-  });
+  const existing = [await hub.findNudgeByWindow(windowId)].filter((row): row is { id: string } => row !== null);
   if (existing[0]) return existing[0].id; // 同一窗口只 nudge 一次（B11）
   const { title, body, options } = draft(item, result);
-  const out = await restRpc<{ nudgeId: string }>(db, 'fn_create_nudge', {
-    p_item_id: item.id,
-    p_window_id: windowId,
-    p_intensity: shouldNudge(guardrails, now, tz).intensity,
-    p_channel: 'push',
-    p_title: title,
-    p_body: body,
-    p_options: options,
+  const out = await hub.createNudge({
+    itemId: item.id,
+    windowId: windowId,
+    intensity: shouldNudge(guardrails, now, tz).intensity,
+    channel: 'push',
+    title,
+    body,
+    options,
   });
   return out.nudgeId ?? null;
 }

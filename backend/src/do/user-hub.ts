@@ -11,7 +11,12 @@ import {
   type DeleteItemInput,
   type DeliveryInput,
   type FeedbackInput,
+  type GuardrailValues,
+  type Item,
+  type MemoryFilter,
+  type MemoryRecord,
   type OpenWindowInput,
+  type StepInput,
   type UpdateItemInput,
 } from '../store/user-store';
 import { durableStorage } from './tx';
@@ -58,5 +63,124 @@ export class UserHub extends DurableObject<Env> {
 
   cancelFromSource(input: CancelFromSourceInput) {
     return this.store.cancelFromSource(input);
+  }
+
+  getItem(itemId: string) {
+    return this.store.getItem(itemId);
+  }
+
+  restoreItem(item: Item) {
+    return this.store.restoreItem(item);
+  }
+
+  listItems(status?: string) {
+    return this.store.listItems(status);
+  }
+
+  latestWindow(itemId: string) {
+    return this.store.latestWindow(itemId);
+  }
+
+  findNudgeByWindow(windowId: string) {
+    return this.store.findNudgeByWindow(windowId);
+  }
+
+  countNudgesForItem(itemId: string) {
+    return this.store.countNudgesForItem(itemId);
+  }
+
+  recentLaterDecisions(itemIds: string[], sinceIso: string) {
+    return this.store.recentLaterDecisions(itemIds, sinceIso);
+  }
+
+  recentDecisions(sinceIso: string, limit?: number) {
+    return this.store.recentDecisions(sinceIso, limit);
+  }
+
+  countFeedback(sinceIso: string, feedbackType?: string) {
+    return this.store.countFeedback(sinceIso, feedbackType);
+  }
+
+  listSteps(itemId: string) {
+    return this.store.listSteps(itemId);
+  }
+
+  replaceSteps(itemId: string, steps: StepInput[]) {
+    return this.store.replaceSteps(itemId, steps);
+  }
+
+  readGuardrails() {
+    return this.store.readGuardrails();
+  }
+
+  writeGuardrails(patch: Partial<GuardrailValues>) {
+    return this.store.writeGuardrails(patch);
+  }
+
+  readRhythm(category: string) {
+    return this.store.readRhythm(category);
+  }
+
+  writeRhythm(
+    category: string,
+    policy: { due_offsets: { days_before: number; max_nudges: number }[]; cooldown_hours: number },
+  ) {
+    return this.store.writeRhythm(category, policy);
+  }
+
+  ingestSignal(input: { signalType: string; payload: Record<string, unknown>; occurredAt: Date | string }) {
+    return this.store.ingestSignal(input);
+  }
+
+  latestContext() {
+    return this.store.latestContext();
+  }
+
+  listMemories(filter?: MemoryFilter) {
+    return this.store.listMemories(filter);
+  }
+
+  upsertMemory(input: Parameters<UserStore['upsertMemory']>[0]) {
+    return this.store.upsertMemory(input);
+  }
+
+  restoreMemory(record: MemoryRecord) {
+    return this.store.restoreMemory(record);
+  }
+
+  deleteMemory(target: { id?: string; key?: string }) {
+    return this.store.deleteMemory(target);
+  }
+
+  recordAction(input: Parameters<UserStore['recordAction']>[0]) {
+    return this.store.recordAction(input);
+  }
+
+  getAction(actionId: string) {
+    return this.store.getAction(actionId);
+  }
+
+  markAction(actionId: string, status: string) {
+    return this.store.markAction(actionId, status);
+  }
+
+  recordAgentCall(input: Parameters<UserStore['recordAgentCall']>[0]) {
+    return this.store.recordAgentCall(input);
+  }
+
+  listAgentCalls(sinceIso: string, limit?: number) {
+    return this.store.listAgentCalls(sinceIso, limit);
+  }
+
+  readProfile() {
+    return this.store.readProfile();
+  }
+
+  writeProfile(patch: { nickname?: string; timezone?: string }) {
+    return this.store.writeProfile(patch);
+  }
+
+  deleteAllData() {
+    return this.store.deleteAllData();
   }
 }

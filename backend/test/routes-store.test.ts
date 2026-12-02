@@ -1,0 +1,243 @@
+// Task 5：Worker 路由只经 USER_HUB（每用户 DO）读写，不再经过旧 Node 数据服务。
+// 这里用真实 CausallyID 形状的访问令牌 + 进程内 UserStore 替身，验证：
+// 未鉴权 401、缺 USER_HUB 503、事项路由与 store 接线、Task 2 no-op 的 404/409 映射、
+// 附件与导出路由已挂载（缺绑定时 503），以及 /v1/me 与 /v1/me/export 不冲突。
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { makeApp } from '../src/app';
+import type { Env } from '../src/config';
+import { createLocalHubBinding } from './helpers/local-hub';
+
+const CLIENT_IDS = ['jellit-app', 'jellit-web'];
+const SUB = 'user-task5';
+
+describe('Worker 路由与每用户 store', () => {
+  let server: Server;
+  let issuer: string;
+  let signKey: CryptoKey;
+  let token: string;
+  let binding: ReturnType<typeof createLocalHubBinding>;
+  let app: ReturnType<typeof makeApp>;
+  let env: Env;
+
+  const call = (path: string, init: RequestInit = {}) =>
+    app.request(
+      path,
+      {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          ...init.headers,
+        },
+      },
+      env as never,
+    );
+
+  beforeAll(async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    signKey = privateKey;
+    const jwks = JSON.stringify({
+      keys: [{ ...(await exportJWK(publicKey)), kid: 'access', alg: 'RS256', use: 'sig' }],
+    });
+    server = createServer((req, res) => {
+      if (req.url === '/.well-known/openid-configuration') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ issuer: `${issuer}/`, jwks_uri: `${issuer}/.well-known/jwks.json` }));
+        return;
+      }
+      if (req.url === '/.well-known/jwks.json') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(jwks);
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    token = await new SignJWT({
+      sub: SUB,
+      client_id: 'jellit-app',
+      scp: ['openid', 'jellit.items.read', 'jellit.items.write'],
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'access' })
+      .setIssuer(`${issuer}/`)
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(signKey);
+  });
+
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  beforeEach(() => {
+    binding?.close();
+    binding = createLocalHubBinding();
+    env = {
+      CAUSALLY_ISSUER: issuer,
+      CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(','),
+      USER_HUB: binding.binding,
+      APP_ENV: 'development',
+    } as unknown as Env;
+    app = makeApp(env);
+  });
+
+  it('未鉴权请求 401，不触达 store', async () => {
+    const res = await app.request('/v1/now');
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ detail: 'unauthorized' });
+  });
+
+  it('缺 USER_HUB 绑定时已鉴权请求 503（失败关闭）', async () => {
+    const noHub = { ...env, USER_HUB: undefined } as Env;
+    const res = await makeApp(noHub).request(
+      '/v1/items',
+      { headers: { Authorization: `Bearer ${token}` } },
+      noHub,
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ detail: 'user hub not bound' });
+  });
+
+  it('capture -> list -> patch -> delete 全程只落每用户 store', async () => {
+    const cap = await call('/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '月底还信用卡', category: 'bill', due_at: '2026-12-10T00:00:00.000Z' }),
+    });
+    expect(cap.status).toBe(200);
+    const captured = (await cap.json()) as { item: { id: string; title: string; category: string }; status: string };
+    expect(captured.status).toBe('parked');
+    expect(captured.item.title).toBe('月底还信用卡');
+
+    const list = await call('/v1/items');
+    expect(list.status).toBe(200);
+    const rows = (await list.json()) as { id: string; title: string }[];
+    expect(rows.map((r) => r.id)).toEqual([captured.item.id]);
+
+    const patched = await call(`/v1/items/${captured.item.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: '还信用卡' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as { item: { title: string } }).item.title).toBe('还信用卡');
+
+    const deleted = await call(`/v1/items/${captured.item.id}`, { method: 'DELETE' });
+    expect(deleted.status).toBe(200);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body).toEqual({ deleted: true });
+    expect(body).not.toHaveProperty('eventId');
+    expect(body).not.toHaveProperty('cursor');
+
+    expect(((await (await call('/v1/items')).json()) as unknown[])).toHaveLength(0);
+  });
+
+  it('update/delete 的 no-op 映射 404，且不返回伪造事件字段', async () => {
+    const patch = await call('/v1/items/missing', {
+      method: 'PATCH',
+      body: JSON.stringify({ title: 'x' }),
+    });
+    expect(patch.status).toBe(404);
+    const patchBody = (await patch.json()) as Record<string, unknown>;
+    expect(patchBody).toEqual({ detail: 'item not found' });
+
+    const del = await call('/v1/items/missing', { method: 'DELETE' });
+    expect(del.status).toBe(404);
+    expect(await del.json()).toEqual({ detail: 'item not found' });
+  });
+
+  it('决定：不存在 404；终止态再次决定 409（DomainError 状态码透传）', async () => {
+    const missing = await call('/v1/items/missing/decision', {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'now' }),
+    });
+    expect(missing.status).toBe(404);
+
+    const cap = await call('/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '完成这件事' }),
+    });
+    const itemId = ((await cap.json()) as { item: { id: string } }).item.id;
+    const done = await call(`/v1/items/${itemId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'now' }),
+    });
+    expect(done.status).toBe(200);
+    expect(((await done.json()) as { status: string }).status).toBe('done');
+
+    const again = await call(`/v1/items/${itemId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'later' }),
+    });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { detail: string }).detail).toMatch(/terminal/);
+  });
+
+  it('cancelFromSource：来源缺失 404、终止态 409、成功 200', async () => {
+    const missing = await call('/v1/items/cancel-source', {
+      method: 'POST',
+      body: JSON.stringify({ source: { type: 'calendar', id: 'cal-missing' } }),
+    });
+    expect(missing.status).toBe(404);
+
+    const cap = await call('/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '日历事项', source: { type: 'calendar', id: 'cal-1', revision: 3 } }),
+    });
+    const itemId = ((await cap.json()) as { item: { id: string } }).item.id;
+
+    await call(`/v1/items/${itemId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'now' }),
+    });
+    const terminal = await call('/v1/items/cancel-source', {
+      method: 'POST',
+      body: JSON.stringify({ source: { type: 'calendar', id: 'cal-1' }, item_id: itemId }),
+    });
+    expect(terminal.status).toBe(409);
+    expect(((await terminal.json()) as { reason: string }).reason).toBe('terminal');
+
+    await call('/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '可取消事项', source: { type: 'calendar', id: 'cal-2', revision: 1 } }),
+    });
+    const cancelled = await call('/v1/items/cancel-source', {
+      method: 'POST',
+      body: JSON.stringify({ source: { type: 'calendar', id: 'cal-2', revision: 2 } }),
+    });
+    expect(cancelled.status).toBe(200);
+    const cancelledBody = (await cancelled.json()) as Record<string, unknown>;
+    expect(cancelledBody).toEqual({ cancelled: true });
+    expect(cancelledBody).not.toHaveProperty('eventId');
+  });
+
+  it('附件与导出路由已挂载：已鉴权、缺绑定 503；/v1/me/export 不与 /v1/me 冲突', async () => {
+    const upload = await call('/v1/attachments', { method: 'POST', body: new Uint8Array([1, 2, 3]) });
+    expect(upload.status).toBe(503);
+    expect(['r2 not bound', 'd1 not bound']).toContain(((await upload.json()) as { detail: string }).detail);
+
+    const exported = await call('/v1/me/export', { method: 'POST' });
+    expect(exported.status).toBe(503);
+
+    const profile = await call('/v1/me/profile');
+    expect(profile.status).toBe(200);
+    expect(((await profile.json()) as { id: string }).id).toBe(SUB);
+  });
+
+  it('健康检查与账号删除回调仍可达', async () => {
+    expect((await app.request('/health')).status).toBe(200);
+    const deletion = await app.request(
+      '/api/auth/events',
+      {
+        method: 'POST',
+        body: 'garbage',
+        headers: { 'Content-Type': 'application/jwt' },
+      },
+      env,
+    );
+    // 未绑定 D1 时 fail closed，不声称已删除。
+    expect(deletion.status).toBe(503);
+  });
+});

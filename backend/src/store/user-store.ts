@@ -190,6 +190,99 @@ export type CancelFromSourceResult =
   | { cancelled: true }
   | { cancelled: false; reason: 'terminal' | 'source_not_found' | 'item_gone' };
 
+export interface ItemWithReason extends Item {
+  reason_text: string | null;
+}
+
+export interface GuardrailValues {
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  max_nudge_budget: number;
+  privacy_scope: Record<string, boolean>;
+}
+
+export interface RhythmRecord {
+  category: string;
+  due_offsets: { days_before: number; max_nudges: number }[];
+  cooldown_hours: number;
+  agent_managed: boolean;
+}
+
+export interface MemoryRecord {
+  id: string;
+  key: string | null;
+  memory_type: string;
+  content: string;
+  scope: string;
+  salience: Record<string, unknown>;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryFilter {
+  type?: string;
+  key?: string;
+  scope?: string;
+}
+
+export interface StepInput {
+  title: string;
+  est_minutes?: number;
+  step_order?: number;
+}
+
+export interface StepRecord {
+  id: string;
+  item_id: string;
+  step_order: number;
+  title: string;
+  est_minutes: number;
+  status: string;
+  created_at: string;
+  done_at: string | null;
+}
+
+export interface ActionRecord {
+  id: string;
+  session_id: string | null;
+  tool: string;
+  args: Record<string, unknown> | null;
+  before: unknown;
+  after: unknown;
+  status: string;
+  created_at: string;
+  reverted_at: string | null;
+}
+
+export interface DecisionRecord {
+  id: string;
+  item_id: string | null;
+  decision: string;
+  reason: string;
+  decided_at: string;
+}
+
+export interface ProfileRecord {
+  nickname: string | null;
+  timezone: string;
+}
+
+const DEFAULT_PRIVACY_SCOPE: Record<string, boolean> = { calendar: true, weather: true, coarse_location: true };
+const DEFAULT_QUIET_START = '23:30';
+const DEFAULT_QUIET_END = '08:30';
+const DEFAULT_MAX_NUDGE_BUDGET = 3;
+const MEMORY_TYPES = new Set(['preference', 'fact', 'event', 'lesson']);
+
+function parseJson<T>(text: string | null | undefined, fallback: T): T {
+  if (!text) return fallback;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 const ITEM_COLUMNS = new Set([
   'title',
   'raw_text',
@@ -865,4 +958,478 @@ export class UserStore {
       return { ...appended, cancelled: true };
     });
   }
+
+  // ---- 路由/服务读取（读不写行为事件） ----
+
+  getItem(itemId: string): Item | null {
+    return getItem(this.storage.sql, itemId) ?? null;
+  }
+
+  /** agent 撤销删除时恢复原行（事务外重新插入，不写行为事件）。 */
+  restoreItem(item: Item): Item {
+    this.storage.sql
+      .prepare(
+        `INSERT OR REPLACE INTO items
+          (id, title, raw_text, source_type, category, status, due_at, importance, urgency, abandon_cost,
+           est_minutes, constraints_json, behavior_source, created_at, updated_at, closed_at, muted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        item.id,
+        item.title,
+        item.raw_text,
+        item.source_type,
+        item.category,
+        item.status,
+        item.due_at,
+        item.importance,
+        item.urgency,
+        item.abandon_cost,
+        item.est_minutes,
+        item.constraints_json,
+        item.behavior_source,
+        item.created_at,
+        item.updated_at,
+        item.closed_at,
+        item.muted_at,
+      );
+    return item;
+  }
+
+  listItems(status?: string): ItemWithReason[] {
+    const sql = this.storage.sql;
+    const rows = status
+      ? sql.prepare('SELECT * FROM items WHERE status = ? ORDER BY created_at DESC').all<Item>(status)
+      : sql.prepare('SELECT * FROM items ORDER BY created_at DESC').all<Item>();
+    return rows.map((item) => ({ ...item, reason_text: latestWindowReason(sql, item.id) }));
+  }
+
+  latestWindow(itemId: string): Window | null {
+    return (
+      this.storage.sql
+        .prepare('SELECT * FROM windows WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get<Window>(itemId) ?? null
+    );
+  }
+
+  countNudgesForItem(itemId: string): number {
+    return Number(
+      this.storage.sql.prepare('SELECT count(*) AS c FROM nudges WHERE item_id = ?').get<{ c: number }>(itemId)?.c ?? 0,
+    );
+  }
+
+  findNudgeByWindow(windowId: string): { id: string } | null {
+    return (
+      this.storage.sql
+        .prepare('SELECT id FROM nudges WHERE window_id = ? ORDER BY created_at DESC LIMIT 1')
+        .get<{ id: string }>(windowId) ?? null
+    );
+  }
+
+  recentLaterDecisions(itemIds: string[], sinceIso: string): { item_id: string; decided_at: string }[] {
+    if (!itemIds.length) return [];
+    const placeholders = itemIds.map(() => '?').join(', ');
+    return this.storage.sql
+      .prepare(
+        `SELECT item_id, decided_at FROM decisions
+         WHERE decision = 'later' AND item_id IN (${placeholders}) AND decided_at > ?
+         ORDER BY decided_at DESC`,
+      )
+      .all<{ item_id: string; decided_at: string }>(...itemIds, sinceIso);
+  }
+
+  recentDecisions(sinceIso: string, limit = 50): DecisionRecord[] {
+    return this.storage.sql
+      .prepare(
+        `SELECT id, item_id, decision, reason, decided_at FROM decisions
+         WHERE decided_at > ? ORDER BY decided_at DESC LIMIT ?`,
+      )
+      .all<DecisionRecord>(sinceIso, limit);
+  }
+
+  countFeedback(sinceIso: string, feedbackType?: string): number {
+    const row = feedbackType
+      ? this.storage.sql
+          .prepare('SELECT count(*) AS c FROM feedback WHERE created_at > ? AND feedback_type = ?')
+          .get<{ c: number }>(sinceIso, feedbackType)
+      : this.storage.sql
+          .prepare('SELECT count(*) AS c FROM feedback WHERE created_at > ?')
+          .get<{ c: number }>(sinceIso);
+    return Number(row?.c ?? 0);
+  }
+
+  listSteps(itemId: string): StepRecord[] {
+    return this.storage.sql
+      .prepare('SELECT * FROM item_steps WHERE item_id = ? ORDER BY step_order ASC')
+      .all<StepRecord>(itemId);
+  }
+
+  replaceSteps(itemId: string, steps: StepInput[]): StepRecord[] {
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      sql.prepare('DELETE FROM item_steps WHERE item_id = ?').run(itemId);
+      const at = nowIso();
+      const insert = sql.prepare(
+        `INSERT INTO item_steps (id, item_id, step_order, title, est_minutes, status, action_payload, created_at, done_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+      );
+      steps.forEach((step, index) => {
+        insert.run(
+          crypto.randomUUID(),
+          itemId,
+          step.step_order ?? index,
+          step.title,
+          Number.isFinite(Number(step.est_minutes)) ? Math.max(1, Number(step.est_minutes)) : 5,
+          at,
+        );
+      });
+      return this.listSteps(itemId);
+    });
+  }
+
+  readGuardrails(): GuardrailValues {
+    const sql = this.storage.sql;
+    const rows = sql.prepare('SELECT key, value FROM guardrails').all<{ key: string; value: string }>();
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    return {
+      quiet_hours_start: map.get('quiet_hours_start') ?? DEFAULT_QUIET_START,
+      quiet_hours_end: map.get('quiet_hours_end') ?? DEFAULT_QUIET_END,
+      max_nudge_budget: Number(map.get('max_nudge_budget') ?? DEFAULT_MAX_NUDGE_BUDGET),
+      privacy_scope: { ...DEFAULT_PRIVACY_SCOPE, ...parseJson(map.get('privacy_scope'), {}) },
+    };
+  }
+
+  writeGuardrails(patch: Partial<GuardrailValues>): GuardrailValues {
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const at = nowIso();
+      const upsert = sql.prepare(
+        `INSERT INTO guardrails (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      );
+      if (patch.quiet_hours_start !== undefined) upsert.run('quiet_hours_start', patch.quiet_hours_start, at);
+      if (patch.quiet_hours_end !== undefined) upsert.run('quiet_hours_end', patch.quiet_hours_end, at);
+      if (patch.max_nudge_budget !== undefined) upsert.run('max_nudge_budget', String(patch.max_nudge_budget), at);
+      if (patch.privacy_scope !== undefined) upsert.run('privacy_scope', JSON.stringify(patch.privacy_scope), at);
+      return this.readGuardrails();
+    });
+  }
+
+  readRhythm(category: string): RhythmRecord | null {
+    const row = this.storage.sql
+      .prepare('SELECT * FROM rhythm WHERE category = ?')
+      .get<{ category: string; due_offsets: string; cooldown_hours: number; agent_managed: number }>(category);
+    if (!row) return null;
+    return {
+      category: row.category,
+      due_offsets: parseJson(row.due_offsets, []),
+      cooldown_hours: Number(row.cooldown_hours),
+      agent_managed: row.agent_managed !== 0,
+    };
+  }
+
+  writeRhythm(category: string, policy: { due_offsets: { days_before: number; max_nudges: number }[]; cooldown_hours: number }): RhythmRecord {
+    return this.storage.transaction(() => {
+      const at = nowIso();
+      this.storage.sql
+        .prepare(
+          `INSERT INTO rhythm (category, due_offsets, cooldown_hours, agent_managed, created_at, updated_at)
+           VALUES (?, ?, ?, 1, ?, ?)
+           ON CONFLICT(category) DO UPDATE SET
+             due_offsets = excluded.due_offsets,
+             cooldown_hours = excluded.cooldown_hours,
+             agent_managed = excluded.agent_managed,
+             updated_at = excluded.updated_at`,
+        )
+        .run(category, JSON.stringify(policy.due_offsets), policy.cooldown_hours, at, at);
+      const saved = this.readRhythm(category);
+      if (!saved) throw new Error('rhythm did not persist');
+      return saved;
+    });
+  }
+
+  ingestSignal(input: { signalType: string; payload: Record<string, unknown>; occurredAt: Date | string }): void {
+    const at = nowIso();
+    this.storage.sql
+      .prepare(
+        `INSERT INTO signals (id, source_id, signal_type, payload, confidence, occurred_at, ingested_at)
+         VALUES (?, NULL, ?, ?, NULL, ?, ?)`,
+      )
+      .run(
+        crypto.randomUUID(),
+        input.signalType,
+        JSON.stringify(input.payload ?? {}),
+        timestamp(input.occurredAt),
+        at,
+      );
+  }
+
+  latestContext(): Record<string, unknown> | null {
+    const row = this.storage.sql
+      .prepare('SELECT context_features FROM context_snapshots ORDER BY computed_at DESC LIMIT 1')
+      .get<{ context_features: string }>();
+    return row ? parseJson(row.context_features, null) : null;
+  }
+
+  listMemories(filter: MemoryFilter = {}): MemoryRecord[] {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (filter.type) {
+      where.push('memory_type = ?');
+      params.push(filter.type);
+    }
+    if (filter.key) {
+      where.push('key = ?');
+      params.push(filter.key);
+    }
+    if (filter.scope) {
+      where.push('scope = ?');
+      params.push(filter.scope);
+    }
+    const sql = `SELECT * FROM agent_memories${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC LIMIT 200`;
+    return this.storage.sql
+      .prepare(sql)
+      .all<{ id: string; key: string | null; memory_type: string; content: string; scope: string; salience: string; expires_at: string | null; created_at: string; updated_at: string }>(...params)
+      .map((row) => ({ ...row, salience: parseJson(row.salience, {}) }));
+  }
+
+  upsertMemory(input: {
+    key?: string | null;
+    memory_type?: string;
+    content: string;
+    scope?: string;
+    salience?: { level?: number } | null;
+    expires_at?: string | null;
+  }): MemoryRecord {
+    const content = String(input.content ?? '').trim();
+    if (!content) throw new BadRequestError('content is required');
+    const type = MEMORY_TYPES.has(input.memory_type ?? '') ? input.memory_type! : 'fact';
+    const key = input.key ? String(input.key).trim() || null : null;
+    const scope = input.scope ? String(input.scope) : 'global';
+    const salience = input.salience ?? { level: 1 };
+    const expiresAt = input.expires_at ?? null;
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const at = nowIso();
+      const existing = key
+        ? sql.prepare('SELECT id FROM agent_memories WHERE key = ?').get<{ id: string }>(key)
+        : undefined;
+      if (existing) {
+        sql
+          .prepare(
+            `UPDATE agent_memories SET memory_type = ?, content = ?, scope = ?, salience = ?, expires_at = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(type, content, scope, JSON.stringify(salience), expiresAt, at, existing.id);
+        const row = sql.prepare('SELECT * FROM agent_memories WHERE id = ?').get<Record<string, unknown>>(existing.id);
+        if (!row) throw new Error('memory update failed');
+        return { ...row, salience } as unknown as MemoryRecord;
+      }
+      const id = crypto.randomUUID();
+      sql
+        .prepare(
+          `INSERT INTO agent_memories (id, key, memory_type, content, scope, salience, expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, key, type, content, scope, JSON.stringify(salience), expiresAt, at, at);
+      const row = sql.prepare('SELECT * FROM agent_memories WHERE id = ?').get<Record<string, unknown>>(id);
+      if (!row) throw new Error('memory insert failed');
+      return { ...row, salience } as unknown as MemoryRecord;
+    });
+  }
+
+  restoreMemory(record: MemoryRecord): MemoryRecord {
+    this.storage.sql
+      .prepare(
+        `INSERT OR REPLACE INTO agent_memories
+          (id, key, memory_type, content, scope, salience, expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        record.id,
+        record.key,
+        record.memory_type,
+        record.content,
+        record.scope,
+        JSON.stringify(record.salience ?? {}),
+        record.expires_at,
+        record.created_at,
+        record.updated_at,
+      );
+    return record;
+  }
+
+  deleteMemory(target: { id?: string; key?: string }): MemoryRecord | null {
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const row = target.id
+        ? sql.prepare('SELECT * FROM agent_memories WHERE id = ?').get<Record<string, unknown>>(target.id)
+        : target.key
+          ? sql.prepare('SELECT * FROM agent_memories WHERE key = ?').get<Record<string, unknown>>(target.key)
+          : undefined;
+      if (!row) return null;
+      sql.prepare('DELETE FROM agent_memories WHERE id = ?').run(String(row.id));
+      return { ...row, salience: parseJson(row.salience as string, {}) } as unknown as MemoryRecord;
+    });
+  }
+
+  recordAction(input: {
+    sessionId?: string;
+    tool: string;
+    args: Record<string, unknown>;
+    before: unknown;
+    after: unknown;
+  }): string {
+    const id = crypto.randomUUID();
+    this.storage.sql
+      .prepare(
+        `INSERT INTO agent_action_logs (id, session_id, tool, args, before, after, status, created_at, reverted_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'applied', ?, NULL)`,
+      )
+      .run(
+        id,
+        input.sessionId ?? null,
+        input.tool,
+        JSON.stringify(input.args ?? {}),
+        input.before === undefined ? null : JSON.stringify(input.before),
+        input.after === undefined ? null : JSON.stringify(input.after),
+        nowIso(),
+      );
+    return id;
+  }
+
+  getAction(actionId: string): ActionRecord | null {
+    const row = this.storage.sql
+      .prepare('SELECT * FROM agent_action_logs WHERE id = ?')
+      .get<{
+        id: string;
+        session_id: string | null;
+        tool: string;
+        args: string | null;
+        before: string | null;
+        after: string | null;
+        status: string;
+        created_at: string;
+        reverted_at: string | null;
+      }>(actionId);
+    if (!row) return null;
+    return {
+      ...row,
+      args: parseJson(row.args, {}),
+      before: parseJson(row.before, null),
+      after: parseJson(row.after, null),
+    };
+  }
+
+  markAction(actionId: string, status: string): void {
+    this.storage.sql
+      .prepare('UPDATE agent_action_logs SET status = ?, reverted_at = ? WHERE id = ?')
+      .run(status, status === 'reverted' ? nowIso() : null, actionId);
+  }
+
+  recordAgentCall(input: {
+    sessionId?: string;
+    provider?: string | null;
+    model?: string | null;
+    ok: boolean;
+    degraded: boolean;
+    latencyMs: number;
+    promptTokens?: number | null;
+    completionTokens?: number | null;
+    totalTokens?: number | null;
+    error?: string | null;
+  }): void {
+    this.storage.sql
+      .prepare(
+        `INSERT INTO agent_call_logs
+          (id, session_id, provider, model, ok, degraded, latency_ms, prompt_tokens, completion_tokens, total_tokens, error, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        crypto.randomUUID(),
+        input.sessionId ?? null,
+        input.provider ?? null,
+        input.model ?? null,
+        input.ok ? 1 : 0,
+        input.degraded ? 1 : 0,
+        input.latencyMs,
+        input.promptTokens ?? null,
+        input.completionTokens ?? null,
+        input.totalTokens ?? null,
+        input.error ?? null,
+        nowIso(),
+      );
+  }
+
+  listAgentCalls(sinceIso: string, limit = 5000): Record<string, unknown>[] {
+    return this.storage.sql
+      .prepare(
+        `SELECT created_at, provider, model, ok, degraded, latency_ms, total_tokens
+         FROM agent_call_logs WHERE created_at > ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all<Record<string, unknown>>(sinceIso, limit);
+  }
+
+  readProfile(): ProfileRecord {
+    const sql = this.storage.sql;
+    const read = (key: string) =>
+      sql.prepare('SELECT value FROM meta WHERE key = ?').get<{ value: string }>(key)?.value ?? null;
+    return {
+      nickname: read('profile.nickname'),
+      timezone: read('profile.timezone') ?? 'UTC',
+    };
+  }
+
+  writeProfile(patch: { nickname?: string; timezone?: string }): ProfileRecord {
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const at = nowIso();
+      const upsert = sql.prepare(
+        `INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      );
+      if (patch.nickname !== undefined) upsert.run('profile.nickname', patch.nickname, at);
+      if (patch.timezone !== undefined) upsert.run('profile.timezone', patch.timezone, at);
+      return this.readProfile();
+    });
+  }
+
+  deleteAllData(): { deleted_commitments: number; deleted_signals: number } {
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const commitments = Number(sql.prepare('SELECT count(*) AS c FROM items').get<{ c: number }>()?.c ?? 0);
+      const signals = Number(sql.prepare('SELECT count(*) AS c FROM signals').get<{ c: number }>()?.c ?? 0);
+      for (const table of [
+        'item_steps',
+        'source_links',
+        'nudge_options',
+        'nudges',
+        'windows',
+        'decisions',
+        'feedback',
+        'signals',
+        'context_snapshots',
+        'agent_memories',
+        'agent_action_logs',
+        'agent_call_logs',
+        'behavior_events',
+        'behavior_aggregates',
+        'outbox',
+        'guardrails',
+        'rhythm',
+        'items',
+      ]) {
+        sql.prepare(`DELETE FROM ${table}`).run();
+      }
+      return { deleted_commitments: commitments, deleted_signals: signals };
+    });
+  }
+}
+
+function latestWindowReason(sql: SqlDb, itemId: string): string | null {
+  return (
+    sql
+      .prepare('SELECT reason_text FROM windows WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get<{ reason_text: string }>(itemId)?.reason_text ?? null
+  );
 }

@@ -9,7 +9,7 @@ import '../../auth/account.dart';
 import '../config/app_config.dart';
 import 'api_exception.dart';
 
-/// 轻量 HTTP 客户端。base URL 来自 `.env`（[AppConfig.backendBaseUrl]）；
+/// 轻量 HTTP 客户端。base URL 来自运行时配置（[AppConfig.backendBaseUrl]）；
 /// 已登录 CausallyID 账号时自动附加 `Authorization: Bearer <访问令牌>`（快过期时先静默刷新）。
 class ApiClient {
   ApiClient._();

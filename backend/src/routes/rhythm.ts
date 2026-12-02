@@ -8,11 +8,10 @@ const CATEGORIES = ['life', 'chore', 'bill', 'return', 'study', 'social'];
 
 /** 本地执行层拉取当前用户节奏策略（agent 写入后本地引擎据此提醒）。 */
 rhythm.get('/', async (c) => {
-  const db = c.get('db');
-  const userId = c.get('userId');
+  const hub = c.get('hub');
   const out: Record<string, unknown> = {};
   for (const category of CATEGORIES) {
-    out[category] = await getRhythm(db, userId, category);
+    out[category] = await getRhythm(hub, category);
   }
   return c.json(out);
 });

@@ -1,5 +1,5 @@
-import type { Db } from '../db';
-import { restGet, restInsert } from '../db';
+import type { UserData } from '../store/user-data';
+import type { RhythmRecord } from '../store/user-store';
 
 export interface RhythmPolicy {
   category: string;
@@ -8,7 +8,7 @@ export interface RhythmPolicy {
   agentManaged: boolean;
 }
 
-/** Q15 定案的类目默认节奏（agent 可覆盖，覆盖写入 rhythm_policies 用户行） */
+/** Q15 定案的类目默认节奏（agent 可覆盖，覆盖写入 per-user DO 的 rhythm 表） */
 export const DEFAULT_RHYTHMS: Record<string, RhythmPolicy> = {
   bill: { category: 'bill', dueOffsets: [{ days_before: 10, max_nudges: 1 }, { days_before: 3, max_nudges: 1 }], cooldownHours: 72, agentManaged: true },
   return: { category: 'return', dueOffsets: [{ days_before: 3, max_nudges: 1 }, { days_before: 5, max_nudges: 1 }, { days_before: 1, max_nudges: 1 }], cooldownHours: 72, agentManaged: true },
@@ -18,10 +18,10 @@ export const DEFAULT_RHYTHMS: Record<string, RhythmPolicy> = {
   life: { category: 'life', dueOffsets: [], cooldownHours: 72, agentManaged: true },
 };
 
-function normalize(row: { category: string; due_offsets: unknown; cooldown_hours: number | null; agent_managed: boolean | null }): RhythmPolicy {
+function normalize(row: RhythmRecord): RhythmPolicy {
   const base = DEFAULT_RHYTHMS[row.category] ?? DEFAULT_RHYTHMS.life;
   const offsets = Array.isArray(row.due_offsets)
-    ? (row.due_offsets as { days_before?: number; max_nudges?: number }[])
+    ? row.due_offsets
         .map((o) => ({ days_before: Number(o.days_before ?? 0), max_nudges: Number(o.max_nudges ?? 1) }))
         .filter((o) => Number.isFinite(o.days_before))
     : base.dueOffsets;
@@ -29,33 +29,23 @@ function normalize(row: { category: string; due_offsets: unknown; cooldown_hours
     category: row.category,
     dueOffsets: offsets.length ? offsets : base.dueOffsets,
     cooldownHours: Number.isFinite(Number(row.cooldown_hours)) ? Number(row.cooldown_hours) : base.cooldownHours,
-    agentManaged: row.agent_managed ?? true,
+    agentManaged: row.agent_managed,
   };
 }
 
-export async function getRhythm(db: Db, userId: string, category: string): Promise<RhythmPolicy> {
-  const rows = await restGet<{ category: string; due_offsets: unknown; cooldown_hours: number | null; agent_managed: boolean | null }>(
-    db,
-    'rhythm_policies',
-    { params: { user_id: userId, category }, limit: 1 },
-  );
-  return rows[0] ? normalize(rows[0]) : (DEFAULT_RHYTHMS[category] ?? DEFAULT_RHYTHMS.life);
+export async function getRhythm(hub: UserData, category: string): Promise<RhythmPolicy> {
+  const row = await hub.readRhythm(category);
+  return row ? normalize(row) : (DEFAULT_RHYTHMS[category] ?? DEFAULT_RHYTHMS.life);
 }
 
 export async function setRhythm(
-  db: Db,
-  userId: string,
+  hub: UserData,
   category: string,
   input: { dueOffsets?: { days_before: number; max_nudges: number }[]; cooldownHours?: number },
 ): Promise<RhythmPolicy> {
-  const current = await getRhythm(db, userId, category);
+  const current = await getRhythm(hub, category);
   const dueOffsets = input.dueOffsets ?? current.dueOffsets;
   const cooldownHours = input.cooldownHours ?? current.cooldownHours;
-  await restInsert(
-    db,
-    'rhythm_policies',
-    { user_id: userId, category, due_offsets: dueOffsets, cooldown_hours: cooldownHours, agent_managed: true },
-    { onConflict: 'user_id,category' },
-  );
-  return { category, dueOffsets, cooldownHours, agentManaged: true };
+  const saved = await hub.writeRhythm(category, { due_offsets: dueOffsets, cooldown_hours: cooldownHours });
+  return { category, dueOffsets: saved.due_offsets, cooldownHours: saved.cooldown_hours, agentManaged: saved.agent_managed };
 }

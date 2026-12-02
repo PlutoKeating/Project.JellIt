@@ -1,20 +1,16 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
-import { restGet } from '../db';
 import { draft } from '../services/brain';
 
 export const llm = new Hono<AppEnv>();
 
 llm.post('/draft', async (c) => {
-  const db = c.get('db');
-  const userId = c.get('userId');
+  const hub = c.get('hub');
   const body = await c.req.json<{ item_id?: string; window_text?: string }>();
   let title = '有一件事';
   let itemCategory = 'life';
   if (body.item_id) {
-    const [item] = await restGet<{ title: string; category: string }>(db, 'item_commitments', {
-      select: 'title,category', params: { id: body.item_id, user_id: userId }, limit: 1,
-    });
+    const item = await hub.getItem(body.item_id);
     if (!item) return c.json({ detail: 'item not found' }, 404);
     title = item.title;
     itemCategory = item.category;

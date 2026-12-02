@@ -1,5 +1,4 @@
-import type { Db } from '../db';
-import { getConfig } from './config-store';
+import { getConfig, type ConfigDb } from './config-store';
 
 export interface LlmProviderConfig {
   id: string;
@@ -57,7 +56,7 @@ function isValidOrderEntry(entry: unknown, providers: LlmProviderConfig[]): bool
   return !!p && p.models.includes(mid);
 }
 
-export async function loadLlmConfig(db: Db): Promise<LlmConfig> {
+export async function loadLlmConfig(db: ConfigDb | undefined): Promise<LlmConfig> {
   const { value } = await getConfig(db, 'llm', DEFAULT_LLM_CONFIG);
   return normalizeLlmConfig(value);
 }
@@ -219,7 +218,7 @@ async function parseStreamedCompletion(
 }
 
 /** 按 admin 配置的 provider/key/model 优先级依次尝试，失败切换下一个。 */
-export async function callLlm(db: Db, messages: ChatMessage[], tools: ToolDef[], opts: CallLlmOpts = {}): Promise<LlmResult> {
+export async function callLlm(db: ConfigDb | undefined, messages: ChatMessage[], tools: ToolDef[], opts: CallLlmOpts = {}): Promise<LlmResult> {
   const cfg = await loadLlmConfig(db);
   return callLlmWithConfig(cfg, messages, tools, opts);
 }

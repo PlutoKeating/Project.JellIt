@@ -7,6 +7,8 @@ export interface Env {
   CAUSALLY_ISSUER?: string;
   /** 在 CausallyID 登记了 JellIt 的客户端 ID，逗号分隔（jellit-app,jellit-web） */
   CAUSALLY_CLIENT_IDS?: string;
+  /** 每用户 Durable Object（idFromName(sub)）；生产必须绑定，缺失时 /v1 失败关闭 503。 */
+  USER_HUB?: DurableObjectNamespace;
   /** D1：跨用户索引、删除墓碑与待执行删除任务；生产必须绑定。 */
   DB?: D1Database;
   /** R2：附件与导出对象；私有桶，对象键 u/<sha256(sub)>/<kind>/<contentId>，无公开 URL。 */

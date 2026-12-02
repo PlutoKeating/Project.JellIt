@@ -60,8 +60,7 @@ function sseResponse(handler: (emit: (event: AgentEvent) => void) => Promise<unk
 }
 
 jennifer.post('/chat', async (c) => {
-  const db = c.get('db');
-  const userId = c.get('userId');
+  const hub = c.get('hub');
   const body = await c.req.json<ChatBody>().catch(() => ({} as ChatBody));
   const message = body.message?.trim();
   if (!message) return c.json({ detail: 'message is required' }, 422);
@@ -75,21 +74,19 @@ jennifer.post('/chat', async (c) => {
 
   if (body.stream === true) {
     return sseResponse((emit) => {
-      return runAgent(db, userId, message, opts.history, { ...opts, stream: true, emit });
+      return runAgent(hub, c.env.DB, message, opts.history, { ...opts, stream: true, emit });
     });
   }
-  const out = await runAgent(db, userId, message, opts.history, opts);
+  const out = await runAgent(hub, c.env.DB, message, opts.history, opts);
   return c.json(out);
 });
 
 /** 一键撤销 agent 数据改动（活跃会话内卡片入口；24h 保留期）。 */
 jennifer.post('/undo', async (c) => {
-  const db = c.get('db');
-  const userId = c.get('userId');
   const body = await c.req.json<{ action_id?: string }>().catch(() => ({} as { action_id?: string }));
   const actionId = body.action_id?.trim();
   if (!actionId) return c.json({ detail: 'action_id is required' }, 422);
-  const out = await revertAction(db, userId, actionId);
+  const out = await revertAction(c.get('hub'), actionId);
   if (!out.ok) return c.json({ detail: out.message ?? 'undo failed' }, 400);
   return c.json({ ok: true, tool: out.tool });
 });

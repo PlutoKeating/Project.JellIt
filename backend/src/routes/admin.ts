@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../app';
 import type { Env } from '../config';
-import { restGet, restDelete, makeDb, type Db } from '../db';
+import type { UserData } from '../store/user-data';
+import { restGet, makeDb, type Db } from '../db';
 import { getConfig, putConfig, invalidateConfig } from '../lib/config-store';
 import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie, clearAdminCookie, requireAdmin } from '../lib/admin-auth';
 import { listModelProviders } from '../lib/llm';
@@ -18,10 +19,21 @@ import {
   type PendingDeletionBacklog,
 } from '../meta/d1';
 
-export const admin = new Hono<AppEnv>();
+type AdminEnv = { Bindings: Env; Variables: AppEnv['Variables'] & { db?: Db } };
+
+export const admin = new Hono<AdminEnv>();
 
 /** 只读 D1 或会话本身的路由不依赖 jnify-data。 */
-const WITHOUT_LEGACY_DB = ['/api/meta', '/api/session'];
+const WITHOUT_LEGACY_DB = [
+  '/api/meta',
+  '/api/session',
+  '/api/config',
+  '/api/alerts/test',
+  '/api/docs',
+  '/api/memories',
+  '/api/playground',
+  '/api/models',
+];
 
 // ---- 鉴权中间件（/admin/api/*） ----
 admin.use('/api/*', async (c, next) => {
@@ -33,7 +45,7 @@ admin.use('/api/*', async (c, next) => {
   // 只读 D1 元数据的路由（/api/meta）在数据服务未配置时也要可用。
   if (c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY) {
     c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
-  } else if (!WITHOUT_LEGACY_DB.some((suffix) => c.req.path.endsWith(suffix))) {
+  } else if (!WITHOUT_LEGACY_DB.some((prefix) => c.req.path.includes(prefix))) {
     return c.json({ detail: 'data service not configured' }, 503);
   }
   await next();
@@ -52,7 +64,7 @@ type DeletionAlertStatus = {
 };
 
 /** 响应先返回；SMTP/GitHub 发送放到 waitUntil，不占用 GET。 */
-function scheduleAfterResponse(c: Context<AppEnv>, task: Promise<void>): void {
+function scheduleAfterResponse(c: Context<AdminEnv>, task: Promise<void>): void {
   try {
     c.executionCtx.waitUntil(task);
   } catch {
@@ -89,14 +101,18 @@ async function sendDeletionAlert(env: Env, config: AlertConfig, backlog: Pending
 }
 
 /** 告警配置来自 /admin/api/config/alerts（system_config）；数据服务不可用时按默认配置。 */
-async function configuredAlertConfig(c: Context<AppEnv>): Promise<AlertConfig> {
-  const db = c.get('db') as Db | undefined;
-  if (!db) return DEFAULT_ALERT_CONFIG;
+async function configuredAlertConfig(c: Context<AdminEnv>): Promise<AlertConfig> {
   try {
-    return (await getConfig(db, 'alerts', DEFAULT_ALERT_CONFIG)).value as AlertConfig;
+    return (await getConfig(c.env.DB, 'alerts', DEFAULT_ALERT_CONFIG)).value as AlertConfig;
   } catch {
     return DEFAULT_ALERT_CONFIG;
   }
+}
+
+/** 管理面按 userId 取该用户的 DO；未绑定返回 null（路由 503）。 */
+function adminHub(c: Context<AdminEnv>, userId: string): UserData | null {
+  if (!c.env.USER_HUB) return null;
+  return c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId)) as unknown as UserData;
 }
 
 // ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量/删除积压；只有计数，无正文） ----
@@ -169,12 +185,14 @@ admin.get('/api/session', async (c) => {
 
 // ---- LLM 配置（热加载） ----
 admin.get('/api/config/llm', async (c) => {
-  const { value } = await getConfig(c.get('db'), 'llm', { providers: [], order: [], timeoutMs: 30000, maxToolIterations: 6 });
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  const { value } = await getConfig(c.env.DB, 'llm', { providers: [], order: [], timeoutMs: 30000, maxToolIterations: 6 });
   return c.json(value);
 });
 
 admin.put('/api/config/llm', async (c) => {
-  const db = c.get('db');
+  const db = c.env.DB;
+  if (!db) return c.json({ detail: 'd1 not bound' }, 503);
   const body = await c.req.json<Record<string, unknown>>();
   const providers = Array.isArray(body.providers) ? body.providers : [];
   const normalized = {
@@ -210,12 +228,14 @@ admin.get('/api/models/provider/:id', async (c) => {
 
 // ---- 告警配置 ----
 admin.get('/api/config/alerts', async (c) => {
-  const { value } = await getConfig(c.get('db'), 'alerts', DEFAULT_ALERT_CONFIG);
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  const { value } = await getConfig(c.env.DB, 'alerts', DEFAULT_ALERT_CONFIG);
   return c.json(value);
 });
 
 admin.put('/api/config/alerts', async (c) => {
-  const db = c.get('db');
+  const db = c.env.DB;
+  if (!db) return c.json({ detail: 'd1 not bound' }, 503);
   const body = await c.req.json<Partial<AlertConfig>>();
   const { value } = await getConfig(db, 'alerts', DEFAULT_ALERT_CONFIG);
   const merged: AlertConfig = {
@@ -238,7 +258,7 @@ admin.post('/api/alerts/test', async (c) => {
   const results: Record<string, boolean> = {};
   if (channel === 'github' || channel === 'both') results.github = await sendGitHubIssue(env, title, content);
   if (channel === 'email' || channel === 'both') {
-    const { value } = await getConfig(c.get('db'), 'alerts', DEFAULT_ALERT_CONFIG);
+    const { value } = await getConfig(c.env.DB, 'alerts', DEFAULT_ALERT_CONFIG);
     results.email = await sendSmtpMail(env, (value as AlertConfig).toEmail || 'j_nify@yeah.net', title, `<p>${content}</p>`);
   }
   return c.json({ ok: true, results });
@@ -248,7 +268,7 @@ admin.post('/api/alerts/test', async (c) => {
 admin.get('/api/metrics/closure', async (c) => {
   const days = Number(c.req.query('days') ?? 14);
   const since = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
-  const rows = await restGet(c.get('db'), 'v_closure_rate', {
+  const rows = await restGet(c.get('db')!, 'v_closure_rate', {
     params: { day: `gte.${since}` },
     order: 'day.desc',
     limit: 90,
@@ -258,7 +278,8 @@ admin.get('/api/metrics/closure', async (c) => {
 
 // ---- Jennifer 官方文档集（保存即热重载） ----
 admin.get('/api/docs', async (c) => {
-  return c.json(await listAgentDocs(c.get('db')));
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  return c.json(await listAgentDocs(c.env.DB));
 });
 
 admin.post('/api/docs', async (c) => {
@@ -266,14 +287,16 @@ admin.post('/api/docs', async (c) => {
   const name = body.name?.trim();
   const content = body.content?.trim();
   if (!name || !content) return c.json({ detail: 'name and content are required' }, 422);
-  const doc = await upsertAgentDoc(c.get('db'), { name, kind: body.kind, content, enabled: body.enabled, sort_order: body.sort_order });
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  const doc = await upsertAgentDoc(c.env.DB, { name, kind: body.kind, content, enabled: body.enabled, sort_order: body.sort_order });
   return c.json(doc);
 });
 
 admin.put('/api/docs/reorder', async (c) => {
   const body = await c.req.json<{ ids?: string[] }>().catch(() => ({ ids: [] }));
   if (!Array.isArray(body.ids)) return c.json({ detail: 'ids required' }, 422);
-  await reorderAgentDocs(c.get('db'), body.ids);
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  await reorderAgentDocs(c.env.DB, body.ids);
   return c.json({ ok: true });
 });
 
@@ -284,7 +307,8 @@ admin.put('/api/docs/:id', async (c) => {
   const content = body.content?.trim();
   if (!name || !content) return c.json({ detail: 'name and content are required' }, 422);
   try {
-    const doc = await upsertAgentDoc(c.get('db'), { id, name, kind: body.kind, content, enabled: body.enabled, sort_order: body.sort_order });
+    if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+    const doc = await upsertAgentDoc(c.env.DB, { id, name, kind: body.kind, content, enabled: body.enabled, sort_order: body.sort_order });
     return c.json(doc);
   } catch {
     return c.json({ detail: 'doc not found' }, 404);
@@ -292,7 +316,8 @@ admin.put('/api/docs/:id', async (c) => {
 });
 
 admin.delete('/api/docs/:id', async (c) => {
-  const okDoc = await deleteAgentDoc(c.get('db'), c.req.param('id'));
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  const okDoc = await deleteAgentDoc(c.env.DB, c.req.param('id'));
   if (!okDoc) return c.json({ detail: 'doc not found' }, 404);
   return c.json({ ok: true });
 });
@@ -301,30 +326,35 @@ admin.delete('/api/docs/:id', async (c) => {
 admin.get('/api/memories', async (c) => {
   const userId = c.req.query('user_id');
   if (!userId) return c.json({ detail: 'user_id is required' }, 422);
-  return c.json(await listMemories(c.get('db'), userId));
+  const hub = adminHub(c, userId);
+  if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
+  return c.json(await listMemories(hub));
 });
 
 admin.delete('/api/memories/:id', async (c) => {
-  const db = c.get('db');
-  const rows = await restGet<{ id: string }>(db, 'agent_memories', { select: 'id', params: { id: c.req.param('id') }, limit: 1 });
-  if (!rows[0]) return c.json({ detail: 'memory not found' }, 404);
-  await restDelete(db, 'agent_memories', { id: c.req.param('id') });
+  const userId = c.req.query('user_id');
+  if (!userId) return c.json({ detail: 'user_id is required' }, 422);
+  const hub = adminHub(c, userId);
+  if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
+  const deleted = await hub.deleteMemory({ id: c.req.param('id') });
+  if (!deleted) return c.json({ detail: 'memory not found' }, 404);
   return c.json({ ok: true });
 });
 
 // ---- LLM playground（prompt 装配预览 + 工具链 + 耗时） ----
 admin.post('/api/playground', async (c) => {
-  const db = c.get('db');
+  const hub = adminHub(c, '00000000-0000-0000-0000-000000000000');
+  if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
   const body = await c.req.json<{ message?: string; context?: Record<string, unknown>; new_session?: boolean; history?: { role: string; content: unknown }[] }>();
   const message = body.message?.trim();
   if (!message) return c.json({ detail: 'message is required' }, 422);
   const tz = 'UTC';
-  const systemPrompt = await buildSystemPromptWithDocs(db, '00000000-0000-0000-0000-000000000000', {
+  const systemPrompt = await buildSystemPromptWithDocs(c.env.DB, hub, {
     newSession: body.new_session === true,
     timezone: tz,
   });
   const startedAt = Date.now();
-  const out = await runAgent(db, '00000000-0000-0000-0000-000000000000', message, body.history ?? [], {
+  const out = await runAgent(hub, c.env.DB, message, body.history ?? [], {
     context: body.context,
     newSession: body.new_session === true,
   });
@@ -350,7 +380,7 @@ admin.get('/api/costs', async (c) => {
     degraded: boolean;
     latency_ms: number | null;
     total_tokens: number | null;
-  }>(c.get('db'), 'agent_call_logs', {
+  }>(c.get('db')!, 'agent_call_logs', {
     select: 'created_at,provider,model,ok,degraded,latency_ms,total_tokens',
     params: { created_at: `gt.${since}` },
     order: 'created_at.desc',
@@ -607,7 +637,7 @@ async function toggleDoc(i){try{const d=docs[i];await j('/admin/api/docs/'+d.id,
 async function delDoc(i){try{await j('/admin/api/docs/'+docs[i].id,{method:'DELETE'});loadDocs()}catch(e){}}
 async function moveDoc(i,dir){try{const ids=docs.map(d=>d.id);const jj=i+dir;if(jj<0||jj>=ids.length)return;[ids[i],ids[jj]]=[ids[jj],ids[i]];await j('/admin/api/docs/reorder',{method:'PUT',body:JSON.stringify({ids})});loadDocs()}catch(e){}}
 async function loadMemories(){try{memories=await j('/admin/api/memories?user_id='+encodeURIComponent($('memUserId').value.trim()));$('memories').innerHTML='<table><tr><th>类型</th><th>内容</th><th>scope</th><th>更新时间</th><th></th></tr>'+memories.map((m,i)=>'<tr><td>'+esc(m.memory_type)+'</td><td>'+esc(m.content)+'</td><td>'+esc(m.scope)+'</td><td>'+esc((m.updated_at||'').slice(0,16))+'</td><td><button class="mini ghost" onclick="delMemoryIdx('+i+')">删除</button></td></tr>').join('')+'</table>'}catch(e){$('memories').innerHTML='<span class="muted">'+e.message+'</span>'}}
-async function delMemoryIdx(i){try{await j('/admin/api/memories/'+memories[i].id,{method:'DELETE'});loadMemories()}catch(e){}}
+async function delMemoryIdx(i){try{await j('/admin/api/memories/'+memories[i].id+'?user_id='+encodeURIComponent($('memUserId').value.trim()),{method:'DELETE'});loadMemories()}catch(e){}}
 async function runPlayground(){try{let ctx;const c=$('pgCtx').value.trim();ctx=c?JSON.parse(c):undefined;const started=Date.now();const r=await j('/admin/api/playground',{method:'POST',body:JSON.stringify({message:$('pgMsg').value,context:ctx,new_session:$('pgNew').checked})});$('pgOut').innerHTML='<p class="muted">耗时 '+(Date.now()-started)+' ms · 降级='+r.degraded+' · prompt≈'+r.promptTokens+' tokens</p><p><b>回复：</b>'+esc(r.reply)+'</p><h3>装配后的 system prompt</h3><pre>'+esc(r.systemPrompt)+'</pre><h3>工具结果</h3><pre>'+esc(JSON.stringify(r.toolResults,null,2))+'</pre>'}catch(e){$('pgOut').innerHTML='<span class="muted">'+e.message+'</span>'}}
 async function loadCosts(){try{const rows=await j('/admin/api/costs?days='+$('costDays').value);$('costs').innerHTML='<table><tr><th>日期</th><th>provider</th><th>model</th><th>调用</th><th>成功率</th><th>降级率</th><th>均耗时</th><th>tokens</th></tr>'+rows.map(r=>'<tr><td>'+r.day+'</td><td>'+esc(r.provider)+'</td><td>'+esc(r.model)+'</td><td>'+r.calls+'</td><td>'+(r.ok_rate*100).toFixed(1)+'%</td><td>'+(r.degraded_rate*100).toFixed(1)+'%</td><td>'+r.avg_latency_ms+'ms</td><td>'+r.total_tokens+'</td></tr>').join('')+'</table>'}catch(e){$('costs').innerHTML='<span class="muted">'+e.message+'</span>'}}
 async function init(){try{const s=await j('/admin/api/session');if(!s.authenticated){$('login').style.display='block';return}$('login').style.display='none';$('app').style.display='block';

@@ -1,7 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
 import type { Env } from '../config';
-import type { Db } from '../db';
-import { restInsert } from '../db';
 import { csv, isDeleted, verifyJwt, type Need } from './causally';
 
 export type { Need } from './causally';
@@ -45,8 +43,3 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: { userId
   c.set('userId', sub);
   await next(); // 下游错误交给 app.onError/500，不得吞成 401
 };
-
-export async function ensureUser(db: Db, userId: string): Promise<void> {
-  // upsert：users 首访懒创建（幂等）
-  await restInsert(db, 'users', { id: userId }, { onConflict: 'id' });
-}

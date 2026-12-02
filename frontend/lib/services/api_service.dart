@@ -94,7 +94,7 @@ class ApiService implements JenniferChatApi {
     return data as Map<String, dynamic>;
   }
 
-  /// 当前用户资料（邮箱来自 PlutoKeating 账号，见 [Account.email]；这里取 users.nickname）。
+  /// 当前用户资料（邮箱来自 CausallyID 账号，见 [Account.email]；这里取每用户 store 的 nickname）。
   Future<Map<String, dynamic>> getProfile() async {
     final data = await _client.get('/v1/me/profile');
     return data as Map<String, dynamic>;
@@ -114,7 +114,7 @@ class ApiService implements JenniferChatApi {
     return data as Map<String, dynamic>;
   }
 
-  /// 删除我在 JellIt 的全部数据（账号本身在 PlutoKeating 账号设置里管理）
+  /// 删除我在 JellIt 的全部数据（账号本身在 CausallyID 账号设置里管理）
   Future<Map<String, dynamic>> deleteAllData() async {
     final data = await _client.delete('/v1/me/data');
     return data as Map<String, dynamic>;

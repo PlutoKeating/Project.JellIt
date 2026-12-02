@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
-import { latestContext, restGet, restUpdate, robustGuardrails, getTimezone } from '../db';
 import { buildNudge, freshOrReuseWindow, type ItemRowLike } from '../services/orchestrator';
 import { draft } from '../services/brain';
 import { getRhythm, type RhythmPolicy } from '../services/rhythm';
@@ -8,20 +7,8 @@ import type { WindowResult } from '../services/window-engine';
 
 export const now = new Hono<AppEnv>();
 
-const ACTIVE = ['parked', 'window_candidate', 'nudged'];
+const ACTIVE = new Set(['parked', 'window_candidate', 'nudged']);
 const MAX_CANDIDATES = 20; // F1：候选上限，避免事项多时延迟线性增长
-
-interface CandidateRow {
-  id: string;
-  title: string;
-  category: string;
-  status: string;
-  raw_text: string;
-  due_at: string | null;
-  est_minutes: number | null;
-  created_at: string;
-  updated_at: string;
-}
 
 function dynamicGreeting(tz: string): string {
   const weekMap: Record<string, string> = { Sun: '周日', Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六' };
@@ -51,15 +38,13 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T,
 }
 
 now.get('/', async (c) => {
-  const db = c.get('db');
-  const userId = c.get('userId');
-  const tz = await getTimezone(db, userId);
-  const candidates = await restGet<CandidateRow>(db, 'item_commitments', {
-    select: 'id,title,category,status,raw_text,due_at,est_minutes,created_at,updated_at',
-    params: { user_id: userId, status: `in.(${ACTIVE.join(',')})`, muted_at: 'is.null' },
-    order: 'updated_at.asc',
-    limit: MAX_CANDIDATES,
-  });
+  const hub = c.get('hub');
+  const profile = await hub.readProfile();
+  const tz = profile.timezone || 'UTC';
+  const candidates = (await hub.listItems())
+    .filter((item) => ACTIVE.has(item.status) && item.muted_at == null)
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
+    .slice(0, MAX_CANDIDATES);
   if (candidates.length === 0) {
     return c.json({
       greeting: dynamicGreeting(tz),
@@ -68,34 +53,34 @@ now.get('/', async (c) => {
       empty_message: '没有必须此刻处理的事',
     });
   }
-  const ctx = await latestContext(db, userId);
-  const guardrails = await robustGuardrails(db, userId);
+  const ctx = await hub.latestContext();
+  const guardrails = await hub.readGuardrails();
 
   const rhythmCache = new Map<string, RhythmPolicy>();
   const rhythmFor = async (category: string): Promise<RhythmPolicy> => {
     const hit = rhythmCache.get(category);
     if (hit) return hit;
-    const r = await getRhythm(db, userId, category);
+    const r = await getRhythm(hub, category);
     rhythmCache.set(category, r);
     return r;
   };
 
-  const items: ItemRowLike[] = candidates.map((r) => ({ id: r.id, title: r.title, category: r.category, dueAt: r.due_at ? new Date(r.due_at) : null }));
+  const items: ItemRowLike[] = candidates.map((r) => ({
+    id: r.id,
+    title: r.title,
+    category: r.category,
+    dueAt: r.due_at ? new Date(r.due_at) : null,
+  }));
   const scored = await mapWithConcurrency(candidates, 6, async (row, i) => {
     const rhythm = await rhythmFor(row.category);
-    const { windowId, result } = await freshOrReuseWindow(db, items[i], { contextFeatures: ctx ?? undefined, rhythm });
+    const { windowId, result } = await freshOrReuseWindow(hub, items[i], { contextFeatures: ctx ?? undefined, rhythm });
     return { item: items[i], row, windowId, result, cooldownHours: rhythm.cooldownHours };
   });
   scored.sort((a, b) => b.result.fitScore - a.result.fitScore);
 
   // 「晚点」冷却：最近 cooldownHours（默认 72h，Q15）内选过 later 的事项移到队列尾
   const sinceIso = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const candidateIds = candidates.map((x) => x.id);
-  const recentDecisions = await restGet<{ item_id: string | null; decision: string; decided_at: string }>(db, 'decisions', {
-    select: 'item_id,decision,decided_at',
-    params: { user_id: userId, item_id: `in.(${candidateIds.join(',')})`, decision: 'eq.later', decided_at: `gt.${sinceIso}` },
-    order: 'decided_at.desc',
-  });
+  const recentDecisions = await hub.recentLaterDecisions(candidates.map((x) => x.id), sinceIso);
   const latestByItem = new Map<string, { decidedAt: number }>();
   for (const d of recentDecisions) {
     if (!d.item_id || latestByItem.has(d.item_id)) continue;
@@ -117,9 +102,21 @@ now.get('/', async (c) => {
 
   let nudgeId: string | null = null;
   if (!deferredIds.has(best.item.id)) {
-    nudgeId = await buildNudge(db, best.item, guardrails, best.windowId, best.result, new Date(), tz);
+    nudgeId = await buildNudge(
+      hub,
+      best.item,
+      {
+        quietHoursStart: guardrails.quiet_hours_start,
+        quietHoursEnd: guardrails.quiet_hours_end,
+        maxNudgeBudget: guardrails.max_nudge_budget,
+      },
+      best.windowId,
+      best.result,
+      new Date(),
+      tz,
+    );
     if (nudgeId) {
-      await restUpdate(db, 'item_commitments', { id: best.item.id }, { status: 'nudged' });
+      await hub.updateItem({ itemId: best.item.id, patch: { status: 'nudged' }, authority: 'system_fact' });
     }
   }
 
