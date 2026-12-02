@@ -254,7 +254,10 @@ export async function recordDeletion(
              END,
              kind = 'account_purged',
              version = MAX(deletion_receipts.version, excluded.version),
-             state = 'scheduled'`,
+             state = CASE
+               WHEN deletion_receipts.kind = 'account_purged' AND deletion_receipts.state = 'complete' THEN 'complete'
+               ELSE 'scheduled'
+             END`,
         )
         .bind(hash, now, options.receiptVersion ?? 1),
     );

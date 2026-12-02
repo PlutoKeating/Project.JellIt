@@ -3,6 +3,12 @@
 // 旧备份不能把隐私删除过的正文复活；R2 只恢复仍存活索引行。
 import { afterEach, describe, expect, it } from 'vitest';
 import { UserStore } from '../../src/store/user-store';
+import { exportDump, dumpIsEmpty } from '../../src/do/dump';
+import { makeApp } from '../../src/app';
+import type { Env } from '../../src/config';
+import { createSessionToken } from '../../src/lib/admin-auth';
+import { beginAccountDeletion } from '../../src/meta/d1';
+import { createLocalHubBinding } from '../helpers/local-hub';
 import { openNodeStorage } from '../helpers/node-storage';
 import { openMigratedD1 } from '../helpers/sqlite-d1';
 import { MemoryBucket } from '../helpers/memory-r2';
@@ -21,7 +27,7 @@ afterEach(() => {
 function freshStore() {
   const opened = openNodeStorage();
   closers.push(() => opened.db.close());
-  return { db: opened.db, store: new UserStore(opened.storage) };
+  return { db: opened.db, storage: opened.storage, store: new UserStore(opened.storage) };
 }
 
 describe('DO 备份恢复', () => {
@@ -108,6 +114,24 @@ describe('DO 备份恢复', () => {
     expect(b.store.getItem(created.item_id)).toBeNull();
     expect(b.store.handoffReceipt('sayit', 'record-privacy')).toMatchObject({ state: 'deleted', tombstone: true });
   });
+
+  it('超过 RPC 上限的 DO dump 明确失败，不静默截断', () => {
+    const a = freshStore();
+    a.store.capture({ eventId: 'evt-size-guard', rawText: '大备份' });
+    expect(() => exportDump(a.storage, 20)).toThrow(/RPC cap/);
+  });
+
+  it('废弃 DO deletion_receipts 残留不阻止 deleteAllData 后的空判定', () => {
+    const a = freshStore();
+    a.store.capture({ eventId: 'evt-deprecated-capture', rawText: '删除' });
+    a.storage.sql
+      .prepare(
+        "INSERT INTO deletion_receipts (receipt_hash, deleted_at, revision, created_at) VALUES ('x', 'now', 1, 'now')",
+      )
+      .run();
+    a.store.deleteAllData();
+    expect(dumpIsEmpty(a.store.exportDump())).toBe(true);
+  });
 });
 
 describe('R2 清单恢复', () => {
@@ -126,6 +150,7 @@ describe('R2 清单恢复', () => {
     const live = await restoreAccountObject(env, SUB, stored.key, content, 'text/plain');
     expect(live).toEqual({ restored: true, key: stored.key });
     expect(bucket.objects.has(stored.key)).toBe(true);
+    expect(bucket.objects.get(stored.key)?.contentType).toBe('text/plain');
 
     await deleteIndexes(d1 as unknown as Parameters<typeof deleteIndexes>[0], SUB);
     bucket.objects.delete(stored.key);
@@ -136,5 +161,164 @@ describe('R2 清单恢复', () => {
     const key = await objectKeyFor(SUB, 'attachments', 'other');
     const missing = await restoreAccountObject(env, SUB, key, content, 'text/plain');
     expect(missing).toEqual({ restored: false, key });
+
+    const { subHash } = await import('../../src/lib/causally');
+    const hash = await subHash(SUB);
+    d1.sqlite.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').run(hash, Date.now());
+    await expect(restoreAccountObject(env, SUB, stored.key, content, 'text/plain')).rejects.toMatchObject({
+      code: 'account_deleted',
+    });
+    d1.sqlite.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').run(hash);
+    await beginAccountDeletion(d1 as unknown as Parameters<typeof beginAccountDeletion>[0], SUB);
+    await expect(restoreAccountObject(env, SUB, stored.key, content, 'text/plain')).rejects.toMatchObject({
+      code: 'account_deleting',
+    });
+  });
+});
+
+describe('管理员备份恢复接口', () => {
+  it('dump/restore 与单对象恢复要求管理员会话，并执行 live index/哈希/删除账本检查', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const bucket = new MemoryBucket();
+    const binding = createLocalHubBinding();
+    closers.push(() => {
+      binding.close();
+      sqlite.close();
+    });
+    const store = binding.hubFor(SUB) as unknown as {
+      capture(input: Record<string, unknown>): Promise<unknown>;
+      handoff(input: Record<string, unknown>): Promise<unknown>;
+    };
+    await store.capture({ rawText: 'ADMIN-DUMP-SENTINEL' });
+    await store.handoff({
+      idempotencyKey: 'admin-dump-handoff',
+      sourceProduct: 'sayit',
+      sourceItemId: 'admin-record',
+      sourceRevision: 1,
+      derived: { title: 'ADMIN-DUMP-SENTINEL', dueAt: null, category: 'life' },
+    });
+    const env = {
+      DB: d1 as unknown as D1Database,
+      JELLIT_OBJECTS: bucket as unknown as R2Bucket,
+      USER_HUB: binding.binding,
+      SESSION_SECRET: 'test-secret',
+      APP_ENV: 'development',
+    } as unknown as Env;
+    const app = makeApp(env);
+    const cookie = `jnify_admin=${await createSessionToken('test-secret', 'admin')}`;
+    const encoded = encodeURIComponent(SUB);
+
+    const dumpUnauthorized = await app.request(`/admin/api/accounts/${encoded}/dump`, { method: 'POST' }, env);
+    expect(dumpUnauthorized.status).toBe(401);
+    const dump = await app.request(
+      `/admin/api/accounts/${encoded}/dump`,
+      { method: 'POST', headers: { Cookie: cookie } },
+      env,
+    );
+    expect(dump.status).toBe(200);
+    const dumpBody = await dump.json();
+    expect(JSON.stringify(dumpBody)).toContain('ADMIN-DUMP-SENTINEL');
+
+    const restoreDumpUnauthorized = await app.request(
+      `/admin/api/accounts/${encoded}/restore`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dumpBody) },
+      env,
+    );
+    expect(restoreDumpUnauthorized.status).toBe(401);
+    const restoreDump = await app.request(
+      `/admin/api/accounts/${encoded}/restore`,
+      { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(dumpBody) },
+      env,
+    );
+    expect(restoreDump.status).toBe(200);
+
+    const content = new TextEncoder().encode('ADMIN-OBJECT-SENTINEL');
+    const stored = await putAttachment(env, SUB, { content, contentType: 'text/plain' });
+    bucket.objects.delete(stored.key);
+    const body = {
+      key: stored.key,
+      content_base64: Buffer.from(content).toString('base64'),
+      content_type: 'text/plain',
+    };
+    const restoreUnauthorized = await app.request(
+      `/admin/api/accounts/${encoded}/objects/restore`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+    expect(restoreUnauthorized.status).toBe(401);
+    const restored = await app.request(
+      `/admin/api/accounts/${encoded}/objects/restore`,
+      { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+    expect(restored.status).toBe(200);
+    expect(await restored.json()).toEqual({ restored: true, key: stored.key });
+    expect(bucket.objects.get(stored.key)?.contentType).toBe('text/plain');
+
+    const { subHash } = await import('../../src/lib/causally');
+    const hash = await subHash(SUB);
+    sqlite.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').run(hash, Date.now());
+    const deleted = await app.request(
+      `/admin/api/accounts/${encoded}/objects/restore`,
+      { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+    expect(deleted.status).toBe(410);
+
+    sqlite.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').run(hash);
+    await beginAccountDeletion(d1 as unknown as Parameters<typeof beginAccountDeletion>[0], SUB);
+    const blocked = await app.request(
+      `/admin/api/accounts/${encoded}/objects/restore`,
+      { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+    expect(blocked.status).toBe(409);
+  });
+});
+
+describe('D1 非空恢复', () => {
+  it('恢复内容后再合并 tombstone 表，deleted_subs/deletion_receipts/pending 不丢失', async () => {
+    const source = openMigratedD1();
+    const target = openMigratedD1();
+    closers.push(() => {
+      source.sqlite.close();
+      target.sqlite.close();
+    });
+    const hash = 'a'.repeat(64);
+    const now = Date.now();
+    source.sqlite.prepare('INSERT INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').run(hash, now);
+    source.sqlite
+      .prepare("INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, 'account_purged', 1, 'complete')")
+      .run(hash, now);
+    source.sqlite
+      .prepare("INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, 'sub', 'jti', 'pending', ?)")
+      .run(hash, now);
+    target.sqlite
+      .prepare('INSERT INTO object_index (sub_hash, object_key, kind, bytes, sha256, created_at) VALUES (?, ?, ?, 1, ?, ?)')
+      .run(hash, `u/${hash}/attachments/x`, 'attachments', 'b'.repeat(64), now);
+
+    for (const table of ['deleted_subs', 'deletion_receipts', 'pending_deletions']) {
+      const columns = source.sqlite.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
+      const rows = source.sqlite.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
+      for (const row of rows) {
+        const keys = columns.map((column) => column.name);
+        target.sqlite
+          .prepare(
+            `INSERT OR REPLACE INTO "${table}" (${keys.map((key) => `"${key}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+          )
+          .run(...keys.map((key) => row[key] as string | number | null));
+      }
+    }
+
+    const count = (db: typeof target.sqlite, table: string) =>
+      Number((db.prepare(`SELECT count(*) AS c FROM ${table}`).get() as { c: number }).c);
+    expect(count(target.sqlite, 'object_index')).toBe(1);
+    expect(count(target.sqlite, 'deleted_subs')).toBe(1);
+    expect(count(target.sqlite, 'deletion_receipts')).toBe(1);
+    expect(count(target.sqlite, 'pending_deletions')).toBe(1);
+    expect(
+      (target.sqlite.prepare('SELECT state FROM deletion_receipts WHERE sub_hash = ?').get(hash) as { state: string })
+        .state,
+    ).toBe('complete');
   });
 });

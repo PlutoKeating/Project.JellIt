@@ -12,6 +12,7 @@ import {
   finishAccountDeletion,
   listPendingDeletions,
   markAccountDeletionFailed,
+  markDeleted,
   markDeletionReceiptComplete,
   purgeObjectIndexes,
   type PendingDeletionRow,
@@ -86,6 +87,8 @@ async function consumeOne(env: Env, row: PendingDeletionRow): Promise<ConsumedDe
     const dump = await hub.exportDump();
     if (!dumpIsEmpty(dump)) throw new Error('user hub still has rows after purge');
 
+    // 清理成功后把账号索引置为 deleted（幂等），再推进回执。
+    await markDeleted(db, row.sub);
     // 清理与零行校验都完成后才推进回执；barrier 仍在，上传不会在 complete 之前恢复。
     const completed = await markDeletionReceiptComplete(db, row.sub);
     if (completed === 0) throw new Error('deletion receipt missing');

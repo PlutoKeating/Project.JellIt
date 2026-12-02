@@ -67,3 +67,7 @@ LLM_MODEL = ""
 # SMTP/Admin/外部服务凭据同样为 Worker secrets。本地开发放 .dev.vars（已被 .gitignore 忽略）。
 # 登录校验用 CAUSALLY_ISSUER 与 CAUSALLY_CLIENT_IDS。
 # 迁移：npx wrangler d1 migrations apply jellit --local（生产去掉 --local）。
+
+# 自动消费 pending_deletions；flag 仍保持 "0"，验证消费者后再翻到 "1"。
+[triggers]
+crons = ["*/15 * * * *"]

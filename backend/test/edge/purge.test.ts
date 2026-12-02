@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Env } from '../../src/config';
 import { countObjectIndexes } from '../../src/meta/d1';
 import { consumePendingDeletions } from '../../src/services/deletion-consumer';
+import { recordDeletion } from '../../src/lib/causally';
 import { dumpIsEmpty } from '../../src/do/dump';
 import { putAttachment } from '../../src/storage/r2';
 import { createLocalHubBinding } from '../helpers/local-hub';
@@ -43,6 +44,24 @@ function seedPending(
     .run(subHashValue, now, kind);
 }
 
+describe('account-purged 回执重放', () => {
+  it('真实 D1 SQL：已 complete 的 account_purged 重放不降级、不刷新首次时间', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    closers.push(() => sqlite.close());
+    const db = d1 as unknown as Parameters<typeof recordDeletion>[0];
+    await recordDeletion(db, SUB, 'first', { receiptKind: 'account_purged', receiptVersion: 1 });
+    const { subHash } = await import('../../src/lib/causally');
+    const hash = await subHash(SUB);
+    sqlite.prepare("UPDATE deletion_receipts SET state = 'complete', deleted_at = 123 WHERE sub_hash = ?").run(hash);
+
+    await recordDeletion(db, SUB, 'replay', { receiptKind: 'account_purged', receiptVersion: 1 });
+    const row = sqlite
+      .prepare('SELECT state, deleted_at, kind FROM deletion_receipts WHERE sub_hash = ?')
+      .get(hash) as { state: string; deleted_at: number; kind: string };
+    expect(row).toEqual({ state: 'complete', deleted_at: 123, kind: 'account_purged' });
+  });
+});
+
 describe('账号删除消费者', () => {
   it('清空 DO/D1/R2，回执 complete，pending 删除，barrier 清除，墓碑保留', async () => {
     const { sqlite, d1 } = openMigratedD1();
@@ -74,6 +93,8 @@ describe('账号删除消费者', () => {
     expect(count(sqlite, 'pending_deletions')).toBe(0);
     expect(count(sqlite, 'account_deletion_barriers')).toBe(0);
     expect(count(sqlite, 'deleted_subs')).toBe(1);
+    const account = sqlite.prepare('SELECT status FROM accounts WHERE sub_hash = ?').get(hash) as { status: string };
+    expect(account.status).toBe('deleted');
     const receipt = sqlite
       .prepare('SELECT state, deleted_at FROM deletion_receipts WHERE sub_hash = ?')
       .get(hash) as { state: string; deleted_at: number };

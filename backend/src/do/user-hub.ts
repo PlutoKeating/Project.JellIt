@@ -2,6 +2,8 @@
 // schema、事务与领域规则在 store/user-store.ts、do/tx.ts、do/schema.ts。
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from '../config';
+import { isDeleted, subHash } from '../lib/causally';
+import { getDeletionReceipt } from '../meta/d1';
 import {
   UserStore,
   type CancelFromSourceInput,
@@ -19,14 +21,16 @@ import {
   type StepInput,
   type UpdateItemInput,
 } from '../store/user-store';
-import { durableStorage } from './tx';
+import { DomainError, durableStorage } from './tx';
 
 export class UserHub extends DurableObject<Env> {
   private readonly store: UserStore;
+  private readonly subName: string | null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.store = new UserStore(durableStorage(ctx.storage));
+    this.subName = ctx.id.name ?? null;
   }
 
   capture(input: CaptureInput) {
@@ -184,7 +188,15 @@ export class UserHub extends DurableObject<Env> {
     return this.store.exportDump();
   }
 
-  importDump(dump: Parameters<UserStore['importDump']>[0]) {
+  async importDump(dump: Parameters<UserStore['importDump']>[0]) {
+    // D1 删除账本是跨 DO 的权威事实；fresh DO 没有本地墓碑也不能绕过。
+    if (!this.subName || !this.env.DB) throw new DomainError('restore requires d1 account ledger', 503);
+    const hash = await subHash(this.subName);
+    const [tombstoned, receipt] = await Promise.all([
+      isDeleted(this.env.DB, this.subName),
+      getDeletionReceipt(this.env.DB, hash),
+    ]);
+    if (tombstoned || receipt) throw new DomainError('account deleted; restore refused', 410);
     return this.store.importDump(dump);
   }
 

@@ -61,6 +61,8 @@ export function storageErrorResponse(c: Context<AppEnv>, err: unknown): Response
       return c.json({ detail: 'd1 unavailable' }, 503);
     case 'account_deleting':
       return c.json({ detail: 'account deletion in progress' }, 409);
+    case 'account_deleted':
+      return c.json({ detail: 'account deleted' }, 410);
     case 'too_large':
       return c.json({ detail: 'attachment too large' }, 413);
     case 'invalid_id':

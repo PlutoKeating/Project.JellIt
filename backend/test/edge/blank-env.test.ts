@@ -94,6 +94,9 @@ describe('空白环境', () => {
       expect(count(sqlite, table), table).toBe(0);
     }
     const dump = await binding.hubFor(SUB).exportDump();
+    expect(dump.tables.behavior_cursors).toEqual([
+      expect.objectContaining({ id: 1, head_cursor: 0, oldest_cursor: 1 }),
+    ]);
     expect(dump.tables.items).toHaveLength(0);
     expect(dump.tables.behavior_events).toHaveLength(0);
     expect(dump.tables.agent_memories).toHaveLength(0);

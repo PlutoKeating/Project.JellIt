@@ -5,6 +5,8 @@ import { TABLES, SCHEMA_VERSION } from './schema';
 import { BadRequestError, type DbStorage, type SqlDb, type SqlValue } from './tx';
 import { enforceHandoffTombstones, listHandoffTombstones } from './behavior';
 
+export const MAX_DUMP_BYTES = 24 * 1024 * 1024;
+
 export interface UserDump {
   schemaVersion: number;
   tables: Record<string, Record<string, SqlValue>[]>;
@@ -18,12 +20,19 @@ function tableColumns(sql: SqlDb, table: string): string[] {
 }
 
 /** 导出全部领域表（含 meta 中的 handoff 绑定、用户编辑所有权与墓碑）。 */
-export function exportDump(storage: DbStorage): UserDump {
+export function exportDump(storage: DbStorage, maxBytes = MAX_DUMP_BYTES): UserDump {
   const tables: Record<string, Record<string, SqlValue>[]> = {};
   for (const table of TABLES) {
     tables[table] = storage.sql.prepare(`SELECT * FROM "${table}"`).all<Record<string, SqlValue>>();
   }
-  return { schemaVersion: SCHEMA_VERSION, tables };
+  const dump = { schemaVersion: SCHEMA_VERSION, tables };
+  const size = new TextEncoder().encode(JSON.stringify(dump)).byteLength;
+  if (size > maxBytes) {
+    throw new BadRequestError(
+      `dump is ${size} bytes, exceeds ${maxBytes}-byte RPC cap; export per-table backups instead`,
+    );
+  }
+  return dump;
 }
 
 /**
@@ -86,6 +95,8 @@ export function importDump(storage: DbStorage, dump: UserDump): { tables: number
 /** DO 数据清空校验：除 meta.schema_version 外不允许残留任何行。 */
 export function dumpIsEmpty(dump: UserDump): boolean {
   for (const [table, rows] of Object.entries(dump.tables)) {
+    // 废弃的 DO 表不再是删除能力来源，旧 DO 残留的 receipt_hash 不阻止“用户数据已清空”判定。
+    if (table === 'deletion_receipts') continue;
     if (table === 'meta') {
       const extra = rows.filter((row) => row.key !== 'schema_version');
       if (extra.length) return false;

@@ -19,6 +19,8 @@ import {
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
 import { consumePendingDeletions } from '../services/deletion-consumer';
+import { DomainError } from '../do/tx';
+import { restoreAccountObject, StorageError } from '../storage/r2';
 import {
   DELETION_ALERT_COOLDOWN_MS,
   lastDeletionAlertAt,
@@ -150,7 +152,42 @@ admin.post('/api/accounts/:userId/restore', async (c) => {
     const dump = await c.req.json();
     return c.json(await hub.importDump(dump));
   } catch (err) {
-    return c.json({ detail: err instanceof Error ? err.message : 'restore failed' }, 400);
+    const status = err instanceof DomainError ? err.status : 400;
+    return c.json({ detail: err instanceof Error ? err.message : 'restore failed' }, status as 400 | 409 | 410 | 503);
+  }
+});
+
+admin.post('/api/accounts/:userId/objects/restore', async (c) => {
+  const body = await c.req.json<{ key?: unknown; content_base64?: unknown; content_type?: unknown }>();
+  if (typeof body.key !== 'string' || typeof body.content_base64 !== 'string') {
+    return c.json({ detail: 'key and content_base64 are required' }, 422);
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(body.content_base64), (char) => char.charCodeAt(0));
+  } catch {
+    return c.json({ detail: 'invalid content_base64' }, 400);
+  }
+  try {
+    const out = await restoreAccountObject(
+      c.env,
+      c.req.param('userId'),
+      body.key,
+      bytes,
+      typeof body.content_type === 'string' ? body.content_type : undefined,
+    );
+    return c.json(out);
+  } catch (err) {
+    if (!(err instanceof StorageError)) throw err;
+    const status =
+      err.code === 'account_deleted'
+        ? 410
+        : err.code === 'account_deleting'
+          ? 409
+          : err.code === 'r2_not_bound' || err.code === 'd1_not_bound' || err.code === 'r2_operation_failed' || err.code === 'd1_operation_failed'
+            ? 503
+            : 400;
+    return c.json({ detail: err.message }, status as 400 | 409 | 410 | 503);
   }
 });
 

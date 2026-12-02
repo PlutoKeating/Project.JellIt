@@ -5,8 +5,9 @@
 // 删除与导出都从它取键，绝不调用 bucket.list 按前缀猜对象。
 // R2 与 D1 没有跨存储事务：写入先落 R2 再写索引（索引失败时回收本次对象），
 // 删除先查索引再删 R2，最后软删索引；重放安全。
-import { subHash } from '../lib/causally';
+import { isDeleted, subHash } from '../lib/causally';
 import {
+  accountDeletionBlocked,
   deleteIndexes,
   listObjects,
   reserveObject,
@@ -29,6 +30,7 @@ export type StorageErrorCode =
   | 'r2_operation_failed'
   | 'd1_operation_failed'
   | 'account_deleting'
+  | 'account_deleted'
   | 'too_large'
   | 'invalid_id'
   | 'invalid_kind'
@@ -471,6 +473,11 @@ export async function restoreAccountObject(
   const hash = await subHash(sub);
   const base = `u/${hash}/`;
   if (!key.startsWith(base) || key.includes('..')) throw new StorageError('invalid_key', 'object key outside account namespace');
+
+  if (await isDeleted(db, sub)) throw new StorageError('account_deleted', 'account is deleted; restore refused');
+  if (await accountDeletionBlocked(db, sub)) {
+    throw new StorageError('account_deleting', 'account deletion in progress; restore refused');
+  }
 
   const row = await findIndexedObject(db, hash, key, false);
   if (!row) return { restored: false, key };

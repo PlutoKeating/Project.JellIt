@@ -93,7 +93,10 @@ class FakeD1 {
         deleted_at: existing?.kind === 'account_purged' ? existing.deleted_at : now,
         kind: 'account_purged',
         version: Math.max(existing?.version ?? 0, version),
-        state: 'scheduled',
+        state:
+          existing?.kind === 'account_purged' && existing.state === 'complete'
+            ? 'complete'
+            : 'scheduled',
       });
     }
   }
@@ -278,6 +281,21 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
       env,
     );
     expect(deleted.status).toBe(410);
+  });
+
+  it('account_purged 已 complete 后重放不降级、不刷新首次删除时间', async () => {
+    const event = await signEvent(eventClaims('user-complete', 'event-complete'));
+    expect((await post(env, event)).status).toBe(202);
+    const hash = sha256('user-complete');
+    const scheduled = db.receipts.get(hash)!;
+    db.receipts.set(hash, { ...scheduled, state: 'complete' });
+
+    expect((await post(env, event)).status).toBe(202);
+    expect(db.receipts.get(hash)).toMatchObject({
+      kind: 'account_purged',
+      state: 'complete',
+      deleted_at: scheduled.deleted_at,
+    });
   });
 
   it('先 user_data_delete 再 account_purged：回执升级 kind 并刷新删除时间', async () => {

@@ -14,6 +14,7 @@ import { createSessionToken } from '../../src/lib/admin-auth';
 import { getConfig, invalidateConfig, putConfig } from '../../src/lib/config-store';
 import { objectKeyFor, type R2BucketLike } from '../../src/storage/r2';
 import { consumePendingDeletions } from '../../src/services/deletion-consumer';
+import { scheduled } from '../../src/index';
 import { dumpIsEmpty } from '../../src/do/dump';
 
 const ORIGIN = 'https://jellit.plutokeating.beer';
@@ -603,6 +604,41 @@ describe('真实 Task 8 删除消费者与备份恢复', () => {
     expect((await call(token, '/v1/now')).status).toBe(410);
   });
 
+  it('scheduled handler 自动消费 pending，回执 complete，accounts 标记 deleted', async () => {
+    const sub = uniqueSub('rt-scheduled');
+    const token = await tokenFor(sub);
+    const hash = await subHash(sub);
+    await call(token, '/v1/items/capture', { method: 'POST', body: JSON.stringify({ raw_text: '自动删除' }) });
+    const now = Date.now();
+    await bindings.DB.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').bind(hash, now).run();
+    await bindings.DB.prepare(
+      "INSERT INTO pending_deletions (sub_hash, sub, jti, state, created_at) VALUES (?, ?, 'sched-jti', 'pending', ?)",
+    )
+      .bind(hash, sub, now)
+      .run();
+    await bindings.DB.prepare(
+      "INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, version, state) VALUES (?, ?, 'account_purged', 1, 'scheduled')",
+    )
+      .bind(hash, now)
+      .run();
+
+    await scheduled({} as ScheduledController, testEnv);
+
+    const pending = await bindings.DB.prepare('SELECT count(*) AS n FROM pending_deletions WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ n: number }>();
+    expect(Number(pending?.n)).toBe(0);
+    const receipt = await bindings.DB.prepare('SELECT state FROM deletion_receipts WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ state: string }>();
+    expect(receipt?.state).toBe('complete');
+    const account = await bindings.DB.prepare('SELECT status FROM accounts WHERE sub_hash = ?')
+      .bind(hash)
+      .first<{ status: string }>();
+    expect(account?.status).toBe('deleted');
+    expect((await call(token, '/v1/now')).status).toBe(410);
+  });
+
   it('真实 DO：exportDump/importDump 保留事项与 behavior cursor', async () => {
     const source = uniqueSub('rt-dump-source');
     const target = uniqueSub('rt-dump-target');
@@ -628,6 +664,43 @@ describe('真实 Task 8 删除消费者与备份恢复', () => {
     const snapshot = await call(targetToken, '/v1/behavior/snapshot');
     expect(snapshot.status).toBe(200);
     expect(((await snapshot.json()) as { generation: number }).generation).toBeGreaterThan(0);
+  });
+
+  it('fresh DO 有 D1 删除账本时拒绝 importDump，不复活内容', async () => {
+    const source = uniqueSub('rt-ledger-source');
+    const target = uniqueSub('rt-ledger-target');
+    await call(await tokenFor(source), '/v1/items/capture', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: '不应复活' }),
+    });
+    const sourceStub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(source)) as unknown as {
+      exportDump(): Promise<unknown>;
+    };
+    const dump = await sourceStub.exportDump();
+    const hash = await subHash(target);
+    await bindings.DB.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)')
+      .bind(hash, Date.now())
+      .run();
+    try {
+      const targetStub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(target)) as unknown as {
+        importDump(dump: unknown): Promise<unknown>;
+      };
+      let restoreError: unknown;
+      try {
+        await targetStub.importDump(dump);
+      } catch (err) {
+        restoreError = err;
+      }
+      expect(restoreError).toBeInstanceOf(Error);
+      expect((restoreError as Error).message).toMatch(/deleted/);
+      const count = await runInDurableObject(
+        bindings.USER_HUB.get(bindings.USER_HUB.idFromName(target)),
+        (_instance, state) => state.storage.sql.exec('SELECT count(*) AS n FROM items').toArray(),
+      );
+      expect(Number((count[0] as { n: number }).n)).toBe(0);
+    } finally {
+      await bindings.DB.prepare('DELETE FROM deleted_subs WHERE sub_hash = ?').bind(hash).run();
+    }
   });
 });
 
