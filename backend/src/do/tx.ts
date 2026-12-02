@@ -2,6 +2,7 @@
 // 事务由 DbStorage 提供：生产是 ctx.storage.transactionSync，单测是 node:sqlite 的 BEGIN/COMMIT。
 // 每个领域事务先在事务内查 event_id，确认没有重放后才写领域状态；事件、每聚合修订、
 // 每用户游标与 outbox 在同一事务提交或回滚。
+import { createHash } from 'node:crypto';
 import { BEHAVIOR_SCHEMA_VERSION } from './schema';
 
 export type SqlValue = string | number | bigint | null | ArrayBuffer | Uint8Array;
@@ -126,19 +127,12 @@ export function canonical(value: unknown): string {
 }
 
 /**
- * 事务内同步计算的内容指纹。DO 的 SQLite 事务是同步的，WebCrypto 的 digest 是异步的；
- * 这里用 FNV-1a 双 32 位，仅用于本地幂等比较，不承担安全职责。
+ * 事务内同步计算的内容指纹：SHA-256 over canonical JSON。
+ * DO 的 SQLite 事务是同步的，WebCrypto 的 digest 是异步的；node:crypto 在有 nodejs_compat 的
+ * Worker 里可同步使用。幂等语义依赖强摘要，不能用弱分布的自定义哈希。
  */
 export function hashContent(value: unknown): string {
-  const text = canonical(value);
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    a = Math.imul(a ^ code, 0x01000193);
-    b = Math.imul(b ^ code, 0x85ebca6b);
-  }
-  return `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
+  return createHash('sha256').update(canonical(value)).digest('hex');
 }
 
 export function timestamp(value: string | Date | number): string {
