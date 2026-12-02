@@ -32,7 +32,7 @@ Android 使用 Flutter 稳定版默认编译 SDK，最低运行版本为 API 31�
 > **功能/配置变更（v0.1.5 起）**：
 > - 「我的」页加资料卡（昵称+邮箱）+ 设置入口 `SettingsScreen`。昵称经后端 `GET/PUT /v1/me/profile`。
 >
-> **登录（2026-10-07 起）**：CausallyID 账号（`https://id.causally.xyz`，client `jellit-app`，回调 `com.plutokeating.jnify://callback`）。登录页一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，没有密码）；设置页「CausallyID 账号」点开账号设置页。访问令牌快过期时用刷新令牌（30 天，滑动）静默换新。原 Supabase 的邮件确认 / 重置回调与 App Link 已去掉。
+> **登录验证**：Android 和 iOS 分别点「登录」，确认浏览器登录后经 `xyz.causally.jellit://auth` 返回 App 首页（issuer `https://id.causally.xyz`，client `jellit-app`）。在「我的」页退出后应回到 App 登录页，浏览器的 CausallyID 会话保留。
 > - ⚠️ `pubspec.yaml` 的 `+N`（=Android versionCode）**必须随发版单调递增**（v0.1.3/v0.1.4 曾 `+1` 致 versionCode=1 < v0.1.2 的 3，覆盖安装被拒）。当前最大=6（v0.3.0=`+6`），下一版本须 ≥+7。
 
 ## 配置

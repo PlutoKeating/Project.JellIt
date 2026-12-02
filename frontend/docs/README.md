@@ -29,7 +29,7 @@ frontend/
 - **主 `AndroidManifest.xml` 声明 `INTERNET` 权限**：Flutter 默认只在 debug/profile manifest 带该权限，release 只合入 main 清单；缺失 → release 包无网络（注册/登录报 `Failed host lookup`）。
 - **固定 release 签名**：`build.gradle.kts` 从环境变量读 keystore（`ANDROID_KEYSTORE_PATH/PASSWORD/ALIAS/KEY_PASSWORD`，CI 经 GH Secrets 注入；未配置回退 debug）。签名固定才支持 APK 覆盖安装更新。
 - `.env` 为可选（`isOptional:true`）：release 无 `.env` 资产时回退 dart-define/内置生产默认值。
-- **登录回调（2026-10-07 起）**：`build.gradle.kts` 设 `manifestPlaceholders["appAuthRedirectScheme"] = "com.plutokeating.jnify"`，回调 `com.plutokeating.jnify://callback`。原先给 Supabase 邮件回调用的 App Link intent-filter 已删除。
+- **原生回调**：公共客户端 `jellit-app` 的授权回调与登记的登出回调均为 `xyz.causally.jellit://auth`（host 是 `auth`，无路径、无末尾斜杠）。Android 的 `appAuthRedirectScheme` 与 iOS 的 `CFBundleURLSchemes` 只填 scheme。App 退出登录仅清本机会话，不请求 IDP 登出。
 - ⚠️ **versionCode 规则（v0.1.5 起）**：`pubspec.yaml` 的 `+N`=Android versionCode，**须随发版严格递增且 > 历史最大值**（当前最大=6，v0.3.0=`+6`）。曾因 v0.1.3/v0.1.4 用 `+1`（versionCode=1 < v0.1.2 的 3）导致覆盖安装被系统以"版本落后"拒绝。
 
 ## v0.2.0（M0.5+M1）增量

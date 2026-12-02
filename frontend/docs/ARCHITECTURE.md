@@ -4,7 +4,7 @@
 
 ## 分层
 
-- **认证层** `auth/`：`Account`（单例，`ChangeNotifier`）：`signIn()` 打开 `https://id.causally.xyz` 的登录页（邮箱验证码、通行密钥或 GitHub；第一次用自动建账号，没有密码），client `jellit-app`，回调 `com.plutokeating.jnify://callback`，scope 含 `jellit.items.read`/`jellit.items.write`；令牌存 flutter_secure_storage；`accessToken()` 在访问令牌快过期时用刷新令牌静默换新（并发只刷新一次），刷新被拒时清掉本机登录状态；邮箱与名字从 ID 令牌读，只用于显示。`AuthGate` 跟着 `Account` 切 LoginScreen / HomeShell；登录页只有一个「登录」按钮；登出在「我的」页。账号服务地址来自 `AppConfig.causallyIssuer`（生产默认 `https://id.causally.xyz`）。
+- **认证层** `auth/`：`Account.signIn()` 打开 CausallyID 的登录页，公共 client `jellit-app` 使用授权码流程，回调 `xyz.causally.jellit://auth`。原生 AppAuth 生成 PKCE 和随机 state，客户端不带 secret。请求 scope 为 `openid profile email offline_access jellit.items.read jellit.items.write`。令牌存 flutter_secure_storage；`accessToken()` 在访问令牌快过期时静默刷新（并发只刷新一次），刷新被拒时清掉本机登录状态。邮箱与名字从 ID 令牌读，只用于显示。`AuthGate` 跟着 `Account` 切 LoginScreen / HomeShell；「我的」页登出只清本机会话。账号服务地址来自 `AppConfig.causallyIssuer`（生产默认 `https://id.causally.xyz`）。
 - **配置层** `core/config/`：`AppConfig`（`flutter_dotenv` 读 `.env`）：`backendBaseUrl`（**当前线上默认 `https://jnify.plutokeating.beer`**；切流目标 `jellit`）、`causallyIssuer`（可覆盖）、`openWeatherApiKey`；client 固定在 `Account` 里；`Env` 常量（`String.fromEnvironment` 支持 dart-define）。
 - **会话**：访问令牌 1 小时，刷新令牌 30 天（滑动）；`main.dart` 启动时 `Account.load()` 只读本机存储、不触网。不再有邮件链接与 App Link。
 - **网络层** `core/api/`：`ApiClient` 自动附 `Authorization: Bearer <访问令牌>`（取令牌时按需静默刷新；401 → 清掉本机登录状态回登录页；安全存储不可用的测试环境下不带令牌）。

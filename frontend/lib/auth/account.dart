@@ -29,7 +29,7 @@ class Account extends ChangeNotifier {
 
   static String get discoveryUrl => '$issuer/.well-known/openid-configuration';
   static const clientId = 'jellit-app';
-  static const redirectUrl = 'com.plutokeating.jnify://callback';
+  static const redirectUrl = 'xyz.causally.jellit://auth';
   static String get settingsUrl => '$issuer/settings';
   static const scopes = [
     'openid',
