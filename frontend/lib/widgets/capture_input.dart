@@ -79,7 +79,7 @@ class _CaptureInputState extends State<CaptureInput> {
                 decoration: InputDecoration(
                   hintText: '交给 Jennifer…',
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: Theme.of(context).colorScheme.surfaceContainer,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   border: OutlineInputBorder(
@@ -92,7 +92,6 @@ class _CaptureInputState extends State<CaptureInput> {
             const SizedBox(width: 8),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF17171A),
                 minimumSize: const Size(72, 50),
               ),
               onPressed: _submit,

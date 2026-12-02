@@ -1,3 +1,4 @@
+import adminTheme from './admin-theme.generated.json';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../app';
 import type { Env } from '../config';
@@ -511,33 +512,41 @@ admin.post('/api/playground', async (c) => {
 // ---- 管理页 SPA ----
 const SPA = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JellIt Admin</title><style>
-body{font-family:-apple-system,"PingFang SC",sans-serif;background:#F7F7F4;color:#17171A;margin:0;padding:24px;max-width:960px;margin:0 auto}
-h1{font-size:22px}.card{background:#fff;border:1px solid #E8E8E3;border-radius:16px;padding:16px 20px;margin:16px 0}
+<title>JellIt Admin</title><script>${adminTheme.script}</script><style>
+${adminTheme.css}
+
+body{font-family:var(--qz-font-sans);background:var(--qz-void);color:var(--qz-ink);margin:0;padding:24px;max-width:960px;margin:0 auto}
+h1{font-size:22px}.card{background:var(--qz-surface);border:1px solid var(--qz-line-control);border-radius:var(--qz-radius-md);padding:16px 20px;margin:16px 0}
 h2{font-size:18px;margin:0}h3{font-size:15px;margin:18px 0 4px}
-label{display:block;font-size:13px;color:#76767D;margin:10px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #E8E8E3;border-radius:8px;font-size:14px}
-button{background:#FF5A4E;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:14px;cursor:pointer;margin:8px 8px 0 0}
-button.ghost{background:#fff;color:#17171A;border:1px solid #E8E8E3}
+label{display:block;font-size:13px;color:var(--qz-ink-support);margin:10px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--qz-line-control);border-radius:8px;font-size:14px}
+button{background:var(--qz-ink);color:var(--qz-ink-invert);border:0;border-radius:8px;padding:10px 18px;font-size:14px;cursor:pointer;margin:8px 8px 0 0}
+button.ghost{background:var(--qz-surface);color:var(--qz-ink);border:1px solid var(--qz-line-control)}
 button.mini{padding:6px 12px;margin:0}
-.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.muted{color:#76767D;font-size:12px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.muted{color:var(--qz-ink-support);font-size:12px}
 .chips{margin:4px 0 8px;display:flex;flex-wrap:wrap;gap:6px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:#F2F2ED;border:1px solid #E8E8E3;border-radius:999px;padding:4px 10px;font-size:13px;max-width:100%}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--qz-well);border:1px solid var(--qz-line-control);border-radius:999px;padding:4px 10px;font-size:13px;max-width:100%}
 .chip .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.chip .x{background:none;border:0;color:#76767D;font-size:15px;line-height:1;cursor:pointer;padding:0 2px}
-.chip .x:hover{color:#d33}
+.chip .x{background:none;border:0;color:var(--qz-ink-support);font-size:15px;line-height:1;cursor:pointer;padding:0 2px}
+.chip .x:hover{color:var(--qz-amber)}
 .addrow{display:flex;gap:8px;align-items:center;margin-top:4px}.addrow input{flex:2}.addrow select{flex:3}
 .draglist{list-style:none;padding:0;margin:6px 0}
-.dragitem{display:flex;align-items:center;gap:8px;border:1px solid #E8E8E3;border-radius:8px;padding:6px 10px;margin:6px 0;background:#fff}
+.dragitem{display:flex;align-items:center;gap:8px;border:1px solid var(--qz-line-control);border-radius:8px;padding:6px 10px;margin:6px 0;background:var(--qz-surface)}
 .dragitem.dragging{opacity:.45;border-style:dashed}
-.handle{color:#B8B8B0;cursor:grab;font-size:16px;user-select:none}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #E8E8E3;padding:8px;text-align:left}
-pre{background:#17171A;color:#cfc;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
+.handle{color:var(--qz-ink-subtle);cursor:grab;font-size:16px;user-select:none}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--qz-line-control);padding:8px;text-align:left}
+pre{background:var(--qz-well);color:var(--qz-ice);padding:12px;border-radius:8px;overflow:auto;font-size:12px}
+input,select,textarea{background:var(--qz-well);color:var(--qz-ink);font-family:inherit}
+:focus-visible{outline:2px solid var(--qz-focus);outline-offset:2px}
+.admin-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.admin-heading select{width:auto;min-height:44px}
+.row>*,.addrow>*,.dragitem>*{min-width:0}.card{overflow-x:auto}
+@media(max-width:600px){body{padding:12px}.card{padding:12px}.row,.addrow{flex-wrap:wrap}.addrow input,.addrow select{flex-basis:100%}}
 </style></head><body>
-<h1>JellIt Admin</h1>
+<header class="admin-heading"><h1><span class="qz-wordmark">JellIt</span> Admin</h1>
+<select aria-label="外观" data-jellit-theme><option value="dark">深色</option><option value="morning">晨光</option></select></header>
 <div id="login" class="card" style="display:none">
   <label>用户名</label><input id="u" autocomplete="username">
   <label>密码</label><input id="p" type="password" autocomplete="current-password">
-  <button onclick="login()">登录</button><span id="err" class="muted" style="color:#d33"></span>
+  <button onclick="login()">登录</button><span id="err" class="muted" style="color:var(--qz-amber)"></span>
 </div>
 <div id="app" style="display:none">
   <div class="card"><h2>LLM 配置（多 provider · 热加载）</h2>

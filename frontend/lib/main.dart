@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'auth/account.dart';
 import 'auth/auth_gate.dart';
 import 'core/config/app_config.dart';
+import 'core/theme/app_theme.dart';
 import 'services/jennifer_local_engine.dart';
 import 'services/notifications_service.dart';
 
@@ -17,6 +18,7 @@ Future<void> main() async {
   await AppConfig.instance.load();
   // CausallyID 账号：读出上次保存的登录状态（不触网；令牌快过期时首个请求会静默刷新）
   await Account.instance.load();
+  await Appearance.local.load();
   // 本地通知初始化 + 通知内「别再提」动作 → 本地静默 + 同步后端
   NotificationsService.instance.onMuteAction = (itemId) => JenniferLocalEngine.instance.mute(itemId);
   unawaited(NotificationsService.instance.init());
@@ -28,16 +30,17 @@ class JnifyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'JellIt',
-      debugShowCheckedModeBanner: false,
-      scaffoldMessengerKey: _rootMessengerKey,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF5A4E)),
-        scaffoldBackgroundColor: const Color(0xFFF7F7F4),
+    return ValueListenableBuilder<bool>(
+      valueListenable: Appearance.local,
+      builder: (context, morning, child) => MaterialApp(
+        title: 'JellIt',
+        debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: _rootMessengerKey,
+        theme: familyTheme(true),
+        darkTheme: familyTheme(false),
+        themeMode: morning ? ThemeMode.light : ThemeMode.dark,
+        home: const AuthGate(),
       ),
-      home: const AuthGate(),
     );
   }
 }

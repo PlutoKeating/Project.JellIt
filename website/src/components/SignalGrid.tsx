@@ -14,7 +14,7 @@ export default function SignalGrid() {
   return (
     <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {SIGNALS.map((s) => (
-        <li key={s} className="flex items-start gap-4 rounded-3xl border border-line bg-card p-5">
+        <li key={s} className="flex items-start gap-4 rounded-card border border-line bg-card p-5">
           <span className="text-2xl" aria-hidden="true">
             {ICONS[s]}
           </span>

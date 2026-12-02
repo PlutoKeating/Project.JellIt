@@ -1,21 +1,22 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-sans: var(--qz-font-sans);
 
-  --color-paper: #F7F7F4;
-  --color-card: #FFFFFF;
-  --color-ink: #17171A;
-  --color-sub: #6E6E75;
-  --color-line: #E8E8E3;
-  --color-accent: #FF5A4E;
-  --color-accent-strong: #C9342B;
-  --color-accent-soft: #FFF0EF;
-  --color-green: #35C759;
-  --color-mute: #707077;
+  --color-paper: var(--qz-void);
+  --color-card: var(--qz-surface);
+  --color-ink: var(--qz-ink);
+  --color-inverse: var(--qz-ink-invert);
+  --color-sub: var(--qz-ink-support);
+  --color-line: var(--qz-line-control);
+  --color-accent: var(--qz-ice);
+  --color-accent-strong: var(--qz-ink);
+  --color-accent-soft: var(--qz-well);
+  --color-green: var(--qz-ice);
+  --color-mute: var(--qz-ink-secondary);
 
-  --radius-card: 20px;
-  --radius-focus: 30px;
+  --radius-card: var(--qz-radius-md);
+  --radius-focus: var(--qz-radius-stage);
 
   --shadow-focus: 0 16px 46px rgba(23, 23, 28, 0.08);
   --shadow-device: 0 26px 80px rgba(0, 0, 0, 0.18);
@@ -51,14 +52,14 @@
     cursor: default;
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent-strong);
+    outline: 2px solid var(--qz-focus);
     outline-offset: 2px;
   }
 }
 
 @layer utilities {
   .display {
-    font-weight: 800;
+    font-weight: var(--qz-weight-medium);
     letter-spacing: -0.05em;
   }
 }

@@ -38,7 +38,7 @@ class TaskRow extends StatelessWidget {
       leading: IconButton(
         icon: Icon(
           done ? Icons.check_circle : Icons.radio_button_unchecked,
-          color: done ? const Color(0xFF35C759) : null,
+          color: done ? Theme.of(context).colorScheme.secondary : null,
         ),
         onPressed: onToggle,
       ),
@@ -49,8 +49,7 @@ class TaskRow extends StatelessWidget {
       subtitle: reasonText == null ? null : Text(reasonText!),
       trailing: Chip(
         label: Text(_badge),
-        backgroundColor: const Color(0xFFF7F7F4),
-        labelStyle: const TextStyle(fontSize: 12, color: Colors.grey),
+        labelStyle: const TextStyle(fontSize: 12),
       ),
     );
   }

@@ -9,14 +9,14 @@ const CHIPS = ['nudge.chipReason', 'nudge.chipCost', 'nudge.chipLater'] as const
 export default function NudgeCard() {
   const { lang } = useLang();
   const tone: Record<NudgeAction, string> = {
-    now: 'bg-accent-strong text-white',
+    now: 'bg-accent-strong text-inverse',
     later: 'bg-card border border-line text-ink',
     drop: 'text-sub',
     rescue: 'bg-accent-soft text-ink border border-accent-soft',
   };
   return (
     <div
-      className="rounded-[30px] border border-line bg-card p-6 shadow-focus"
+      className="rounded-focus border border-line bg-card p-6 shadow-focus"
       role="group"
       aria-label={t('nudge.eyebrow', lang)}
     >
@@ -24,15 +24,15 @@ export default function NudgeCard() {
         <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-accent-strong">
           {t('nudge.eyebrow', lang)}
         </p>
-        <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-semibold text-sub">
+        <span className="rounded-md border border-line px-2 py-0.5 text-[10px] font-semibold text-sub">
           {t('nudge.illustrative', lang)}
         </span>
       </div>
-      <h2 className="mt-3 text-2xl font-extrabold text-ink">{t('nudge.title', lang)}</h2>
+      <h2 className="mt-3 text-2xl font-semibold text-ink">{t('nudge.title', lang)}</h2>
       <p className="mt-3 text-[15px] leading-relaxed text-sub">{t('nudge.reason', lang)}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {CHIPS.map((chip) => (
-          <span key={chip} className="rounded-full bg-accent-soft px-3 py-1 text-xs font-medium text-ink">
+          <span key={chip} className="rounded-md bg-accent-soft px-3 py-1 text-xs font-medium text-ink">
             {t(chip, lang)}
           </span>
         ))}
@@ -41,7 +41,7 @@ export default function NudgeCard() {
         {NUDGE_ACTIONS.map((a) => (
           <div
             key={a}
-            className={`flex min-h-12 items-center justify-between rounded-2xl px-4 text-left text-sm font-semibold ${tone[a]}`}
+            className={`flex min-h-12 items-center justify-between rounded-card px-4 text-left text-sm font-semibold ${tone[a]}`}
           >
             <span>{t(`decisions.${a}`, lang)}</span>
             <span className="text-xs font-normal opacity-80">{t(`decisions.${a}D`, lang)}</span>

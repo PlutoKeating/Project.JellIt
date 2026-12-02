@@ -105,6 +105,14 @@ describe('App routing', () => {
     expect(screen.getByText(/Jennifer 会做什么/)).toBeInTheDocument();
   });
 
+  it('keeps the retired verification link informational', () => {
+    vi.mocked(globalThis.fetch).mockClear();
+    renderApp('/auth/verify');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('这个链接已不再使用');
+    expect(within(screen.getByRole('main')).getByRole('link')).toHaveAttribute('href', '/download');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   it('resolves the download route', async () => {
     renderApp('/download');
     expect(screen.getByText(/下载 JellIt/)).toBeInTheDocument();

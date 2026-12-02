@@ -37,7 +37,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final (title, body) = _pages[_page];
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F7F4),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(28),
@@ -49,7 +48,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               const SizedBox(height: 24),
               Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 12),
-              Text(body, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: const Color(0xFF76767D))),
+              Text(body, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -59,13 +58,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   margin: const EdgeInsets.symmetric(horizontal: 4),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: i == _page ? const Color(0xFFFF5A4E) : const Color(0xFFE8E8E3),
+                    color: i == _page ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outlineVariant,
                   ),
                 )),
               ),
               const Spacer(),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF5A4E), minimumSize: const Size.fromHeight(54)),
+                style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.primary, minimumSize: const Size.fromHeight(54)),
                 onPressed: () {
                   if (_page < _pages.length - 1) {
                     setState(() => _page++);

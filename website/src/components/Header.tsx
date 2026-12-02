@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
 import Wordmark from './Wordmark';
 import LanguageToggle from './LanguageToggle';
+import ThemeSelect from './ThemeSelect';
 import { t, useLang } from '../i18n';
 
 const items = [
@@ -22,7 +23,7 @@ export default function Header() {
               to={it.to}
               end={it.to === '/'}
               className={({ isActive }) =>
-                `rounded-full px-3 py-1.5 text-sm font-medium transition-[background-color,border-color,color,filter] ${
+                `rounded-md px-3 py-1.5 text-sm font-medium transition-[background-color,border-color,color,filter] ${
                   isActive ? 'bg-accent-soft text-accent-strong' : 'text-sub hover:text-ink'
                 }`
               }
@@ -32,7 +33,10 @@ export default function Header() {
           ))}
           <span className="mx-2 h-4 w-px bg-line" aria-hidden="true" />
         </div>
-        <LanguageToggle />
+        <div className="flex items-center gap-2">
+          <ThemeSelect lang={lang} />
+          <LanguageToggle />
+        </div>
       </nav>
     </header>
   );

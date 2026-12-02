@@ -30,7 +30,6 @@ class FocusCard extends StatelessWidget {
       : options;
 
   Widget _optionButton(Map<String, String> option) {
-    const accent = Color(0xFFFF5A4E);
     final code = option['code'] ?? '';
     final label = option['label'] ?? code;
     switch (code) {
@@ -39,7 +38,6 @@ class FocusCard extends StatelessWidget {
           width: double.infinity,
           child: FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: accent,
               minimumSize: const Size.fromHeight(54),
             ),
             onPressed: () => onDecide(code),
@@ -79,32 +77,28 @@ class FocusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFFFF5A4E);
     final buttons = _options;
     final chips = <Widget>[
       Chip(
         label: Text('约 ${item.estMinutes} 分钟'),
-        backgroundColor: const Color(0xFFFFF0EF),
-        labelStyle: const TextStyle(fontSize: 12, color: Color(0xFF17171A)),
+        labelStyle: const TextStyle(fontSize: 12),
         visualDensity: VisualDensity.compact,
       ),
       const Chip(
         label: Text('为什么是现在'),
-        backgroundColor: Color(0xFFFFF0EF),
-        labelStyle: TextStyle(fontSize: 12, color: Color(0xFF17171A)),
+        labelStyle: TextStyle(fontSize: 12),
         visualDensity: VisualDensity.compact,
       ),
       const Chip(
         label: Text('可晚点'),
-        backgroundColor: Color(0xFFFFF0EF),
-        labelStyle: TextStyle(fontSize: 12, color: Color(0xFF17171A)),
+        labelStyle: TextStyle(fontSize: 12),
         visualDensity: VisualDensity.compact,
       ),
     ];
     return Card(
       elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+      color: Theme.of(context).colorScheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -115,7 +109,7 @@ class FocusCard extends StatelessWidget {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: accent, fontWeight: FontWeight.bold),
+                  ?.copyWith(color: Theme.of(context).colorScheme.secondary, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 10),
             Text(
@@ -128,7 +122,7 @@ class FocusCard extends StatelessWidget {
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium
-                  ?.copyWith(color: Colors.grey[600]),
+                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             Wrap(spacing: 6, runSpacing: 6, children: chips),

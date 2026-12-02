@@ -362,7 +362,6 @@ class _ChatScreenState extends State<ChatScreen> {
                       decoration: const InputDecoration(
                         hintText: '交给 Jennifer…',
                         filled: true,
-                        fillColor: Colors.white,
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.all(Radius.circular(20)),
                             borderSide: BorderSide.none),
@@ -397,12 +396,12 @@ class _MessageBubble extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: const BoxConstraints(maxWidth: 320),
         decoration: BoxDecoration(
-          color: isUser ? const Color(0xFFFF5A4E) : Colors.white,
+          color: isUser ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(18),
-          border: isUser ? null : Border.all(color: const Color(0xFFE8E8E3)),
+          border: isUser ? null : Border.all(color: Theme.of(context).colorScheme.outlineVariant),
         ),
         child: isUser
-            ? Text(message.content, style: const TextStyle(color: Colors.white))
+            ? Text(message.content, style: TextStyle(color: Theme.of(context).colorScheme.onPrimary))
             : message.responding && message.content.isEmpty
                 ? const Row(
                     mainAxisSize: MainAxisSize.min,
@@ -413,14 +412,14 @@ class _MessageBubble extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2)),
                       SizedBox(width: 8),
                       Text('Jennifer 正在思考…',
-                          style: TextStyle(color: Color(0xFF76767D))),
+                          style: TextStyle(fontSize: 14)),
                     ],
                   )
                 : MarkdownBody(
                     data: message.content,
                     styleSheet: MarkdownStyleSheet(
                       p: const TextStyle(
-                          fontSize: 14, color: Color(0xFF17171A), height: 1.45),
+                          fontSize: 14, height: 1.45),
                     ),
                   ),
       ),
@@ -440,14 +439,14 @@ class _ActionCardView extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF7F4),
+        color: Theme.of(context).colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFF3D3CC)),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: Row(
         children: [
-          const Icon(Icons.check_circle_outline,
-              color: Color(0xFFFF5A4E), size: 20),
+          Icon(Icons.check_circle_outline,
+              color: Theme.of(context).colorScheme.secondary, size: 20),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -459,7 +458,7 @@ class _ActionCardView extends StatelessWidget {
                 if (card.subtitle != null && card.subtitle!.isNotEmpty)
                   Text(card.subtitle!,
                       style: const TextStyle(
-                          fontSize: 12, color: Color(0xFF76767D))),
+                          fontSize: 12)),
               ],
             ),
           ),
@@ -468,7 +467,7 @@ class _ActionCardView extends StatelessWidget {
             icon: const Icon(Icons.undo, size: 16),
             label: const Text('撤销'),
             style:
-                TextButton.styleFrom(foregroundColor: const Color(0xFF17171A)),
+                TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
           ),
         ],
       ),

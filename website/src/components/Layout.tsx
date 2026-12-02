@@ -21,7 +21,7 @@ function ScrollToTop() {
 export default function Layout() {
   const { lang } = useLang();
   return (
-    <div className="flex min-h-dvh flex-col bg-paper text-ink">
+    <div className="qz-page text-ink">
       <ScrollToTop />
       <Header />
       <main className="flex-1">

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../auth/account.dart';
+import '../core/theme/app_theme.dart';
 
 /// 登录页：一个「登录」按钮，打开 CausallyID 账号的登录页（邮箱验证码、通行密钥或 GitHub；第一次用自动建账号）。
 /// 登录成功后 [Account] 通知 [AuthGate] 切到 [HomeShell]。
@@ -89,6 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                const AppearanceSwitch(),
               ],
             ),
           ),

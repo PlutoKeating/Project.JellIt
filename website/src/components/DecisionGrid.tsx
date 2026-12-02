@@ -7,8 +7,8 @@ export default function DecisionGrid() {
   return (
     <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {DECISIONS.map((d) => (
-        <li key={d} className="rounded-3xl border border-line bg-card p-5">
-          <p className="font-extrabold text-ink">{t(`decisions.${d}`, lang)}</p>
+        <li key={d} className="rounded-card border border-line bg-card p-5">
+          <p className="font-semibold text-ink">{t(`decisions.${d}`, lang)}</p>
           <p className="mt-1 text-sm leading-relaxed text-sub">{t(`decisions.${d}D`, lang)}</p>
         </li>
       ))}
