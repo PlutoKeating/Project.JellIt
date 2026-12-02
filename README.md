@@ -144,6 +144,7 @@ LICENSE        AGPL-3.0
 产品落地官网（当前线上）：[https://jnify.plutokeating.beer](https://jnify.plutokeating.beer)。切流目标为 `https://jellit.plutokeating.beer`，步骤见 [`docs/devops/cutover.md`](docs/devops/cutover.md)。
 
 - 源码：`website/`（Vite + React + TypeScript + React Router + Tailwind CSS 4）
+- Web 应用候选入口：`/app`；CausallyID 换票回调：`/app/auth`。`/auth/verify` 仍只说明旧邮件链接已退役。[权限、同源路由前置及最终验收场景](docs/devops/canonical-web-app.md)。
 - 内容：首页 / 功能详解 / 下载页。此候选从同源 `/api/releases` 读取稳定版与预览版；GitHub Release 另行归档。[发行与切换门](docs/devops/official-android.md)列出已连接的 Pages 分支和受保护发布入口。
 - 官网 `jellit.plutokeating.beer` 由 `jellit-site` 通过 Git 构建；旧 `jnify.plutokeating.beer` Worker 继续服务。API 路由另行验收。
 - 本地预览：`cd website && npm ci && npm run dev`

@@ -33,6 +33,10 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 - **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。新 API 使用 Git Workers Builds；不自动执行远端 D1 迁移。
 - **数据层**：每用户 `UserHub` Durable Object 是领域状态与行为事件的唯一写者；D1 只放跨用户索引、删除墓碑与管理元数据；R2 放附件与导出。旧 jnify-data（`data/`）冻结只读，见 [`data/LEGACY.md`](../data/LEGACY.md)。
 
+## 前端（Web）
+
+独立的 canonical Web 入口见 [Web 事项流程](devops/canonical-web-app.md)：`/app` 使用同源 Worker，`/app/auth` 完成授权码换票。Web 客户端可申请事项读写，也可申请只读；下文的 Web 只读描述仅适用于只读令牌。浏览器不继承下述原生客户端的离线与刷新令牌策略。
+
 ## 前端（Flutter）
 
 - `core/config/` — `AppConfig`（dotenv 读 `.env`；`prodBackendBaseUrl` 为生产默认值）+ `Env` 常量。
