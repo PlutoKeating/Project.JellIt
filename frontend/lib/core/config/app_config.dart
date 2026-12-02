@@ -12,12 +12,13 @@ class AppConfig {
 
   static final AppConfig instance = AppConfig._();
 
-  /// 生产上线环境唯一后端 Base URL（Cloudflare Worker，2026-12-02 起 JellIt 独立 Worker）。
+  /// 当前线上主机（后端与官网同域）。切流目标是 `https://jellit.plutokeating.beer`；
+  /// `jellit` 的 DNS/Worker Route 就绪前不要改这里。切流步骤见 `docs/devops/cutover.md`。
   /// 开发环境通过 `.env` 的 `BACKEND_BASE_URL` 覆盖（见 `.env.example`）。
-  static const prodBackendBaseUrl = 'https://jellit.plutokeating.beer';
+  static const prodBackendBaseUrl = 'https://jnify.plutokeating.beer';
 
-  /// 官网生产域名（Cloudflare Pages，与 API 同域，由同域 Worker Route 接管 `/api/*`）。
-  static const websiteUrl = 'https://jellit.plutokeating.beer';
+  /// 用户可见的官方站点地址，与后端同域；切流时与 [prodBackendBaseUrl] 一起改。
+  static const publicSiteUrl = prodBackendBaseUrl;
 
   /// CausallyID 的 OIDC issuer（生产默认）；本地或测试可用 `.env` 覆盖。
   static const defaultCausallyIssuer = 'https://id.causally.xyz';

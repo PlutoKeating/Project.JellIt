@@ -29,7 +29,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
     └──▶ [ R2 ]  附件与导出（私有桶）
 ```
 
-- **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；生产地址 `https://jellit.plutokeating.beer`，过渡期 `jnify.plutokeating.beer` 仅作切流别名。
+- **前端**：Flutter（`frontend/`），flutter_appauth 登录 CausallyID 账号；当前线上地址 `https://jnify.plutokeating.beer`，切流目标 `https://jellit.plutokeating.beer`（步骤见 `docs/devops/cutover.md`）。
 - **后端**：Cloudflare Worker（`backend/`），TypeScript + Hono。部署 = GitHub Actions `wrangler deploy`（push main 自动；先应用 D1 迁移）。
 - **数据层**：每用户 `UserHub` Durable Object 是领域状态与行为事件的唯一写者；D1 只放跨用户索引、删除墓碑与管理元数据；R2 放附件与导出。旧 jnify-data（`data/`）冻结只读，见 [`data/LEGACY.md`](../data/LEGACY.md)。
 
@@ -97,8 +97,8 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 
 - **后端**：D1 绑定 `DB`（库 `jellit`）、R2 绑定 `JELLIT_OBJECTS`、DO 绑定 `USER_HUB`；vars：`CAUSALLY_ISSUER`（生产 `https://id.causally.xyz`）、`CAUSALLY_CLIENT_IDS`（`jellit-app,jellit-web`）、`CORS_ORIGINS`、`APP_ENV`、`ALLOWED_HOSTS`（过渡期 `jellit.plutokeating.beer,jnify.plutokeating.beer`）、`DELETION_CONSUMER_READY`（生产默认 `0`，Task 8 消费者就绪后改 `1`）；secrets：Admin/SMTP/LLM/GitHub/天地图，以及仅回填用的 `JNIFY_DATA_URL` / `JNIFY_DATA_KEY`。本地 `.dev.vars`（gitignored，见 `backend/.dev.vars.example`，其中 `APP_ENV=development` 让 localhost 可用）。绑定清单见 `deploy/cloudflare/jellit/bindings.md`。
 - **旧数据服务**：`data/` 冻结只读；生产数据与卷保留。退役顺序：先跑回填、核对 `admin_config`、再关停服务，见 [`data/LEGACY.md`](../data/LEGACY.md) 与 `docs/HANDOVER.md` §6.1。
-- **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网、应用 D1 迁移，再 `wrangler deploy` → 生产地址 `https://jellit.plutokeating.beer`（过渡期 `jnify.plutokeating.beer` 为别名，切流后移除）；CI 门禁另跑 test/typecheck（data 作业跑冻结数据服务的测试；backend 作业跑单测与真实 Worker 运行时测试）。
-- **官网**：与接口同一个 Worker 托管（Workers 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。主域名 `https://jellit.plutokeating.beer`，过渡期 `https://jnify.plutokeating.beer` 仍可访问；切流后只保留主域名，不再用 Pages 与其他域名。
+- **部署**：push main（backend/** 或 website/**）→ Actions 先构建官网、应用 D1 迁移，再 `wrangler deploy` → 当前线上地址 `https://jnify.plutokeating.beer`（切流目标 `jellit`，DNS/Route 就绪后切换）；CI 门禁另跑 test/typecheck（data 作业跑冻结数据服务的测试；backend 作业跑单测与真实 Worker 运行时测试）。
+- **官网**：与接口同一个 Worker 托管（Worker 静态资源：`wrangler.toml` 的 `[assets]` 指向 `website/dist`，单页应用回退；`/v1/*`、`/admin`、`/health` 先进 Worker）。当前线上 `https://jnify.plutokeating.beer`，切流目标 `https://jellit.plutokeating.beer`；不使用 Cloudflare Pages 或其他域名。
 - **生产监测**：`smoke-production.yml` 每日 01:17 UTC（北京时间 09:17）及手动执行，覆盖官网 SPA 路由、Worker `/health`、Admin 登录/会话/只读端点与 Android API 31 模拟器安装启动。
 - **发布**：tag `vX.Y.Z` → Actions 构建 APK/AAB/iOS 归档并发布 GitHub Release（详见 `docs/devops/release.md`）。Android **固定 release keystore 签名**（v0.1.2 起，keystore/口令走 GH Secrets，不入库；保证版本间签名一致、支持覆盖安装更新）。
 - **前端**：生产构建无需 `.env`（`AppConfig.load` 用 `isOptional` 回退内置生产 Base URL；账号服务地址与 client 固定在 `Account` 里）；**主 `AndroidManifest.xml` 声明 `INTERNET` 权限**（release 网络必需，Flutter 默认只在 debug/profile manifest 带）。

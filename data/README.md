@@ -39,7 +39,7 @@ npm ci
 npm run dev        # 127.0.0.1:8789，数据在 .dev/（不入库），开发密钥写在 package.json 的 dev 脚本里
 ```
 
-`backend/.dev.vars.example` 默认就指向它（`JNIFY_DATA_URL=http://127.0.0.1:8789`，密钥与 dev 脚本相同）。
+`backend/.dev.vars.example` 默认不启用旧服务；只在配置回填窗口内取消注释并填入 `JNIFY_DATA_URL` / `JNIFY_DATA_KEY`（密钥与 dev 脚本相同）。
 
 ## 部署
 

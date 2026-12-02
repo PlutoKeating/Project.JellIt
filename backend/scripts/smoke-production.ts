@@ -1,6 +1,9 @@
-// 官方地址是 jellit 主域名；过渡期 ALLOWED_HOSTS 仍接受 jnify 别名，需要时用环境变量覆盖。
-const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? 'https://jellit.plutokeating.beer').replace(/\/$/, '');
-const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? 'https://jellit.plutokeating.beer').replace(/\/$/, '');
+// 默认打当前线上主机（仓库根 site.json 的 publicSiteUrl）；切流时只改那一个值。
+// jellit 是切流目标，不要在 DNS/Worker Route 就绪前设为默认。
+import { PUBLIC_SITE_URL } from '../src/lib/site';
+
+const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? PUBLIC_SITE_URL).replace(/\/$/, '');
+const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? PUBLIC_SITE_URL).replace(/\/$/, '');
 const requireAdmin = process.env.SMOKE_REQUIRE_ADMIN === '1';
 
 async function expectOk(url: string, init?: RequestInit): Promise<Response> {

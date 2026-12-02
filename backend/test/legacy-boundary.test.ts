@@ -78,7 +78,7 @@ describe('旧数据服务边界', () => {
     expect(src).toContain("app.route('/admin', admin)");
   });
 
-  it('/auth/verify 仍由 Pages 静态页处理，Worker 不注册', async () => {
+  it('/auth/verify 由 Worker 的静态资源处理，Worker 路由不注册', async () => {
     const env = { APP_ENV: 'development' } as never;
     const res = await makeApp(env).request('/auth/verify');
     expect(res.status).toBe(404);
@@ -87,27 +87,33 @@ describe('旧数据服务边界', () => {
   it('admin.ts 只剩一个命名旧例外：一次性配置回填', () => {
     const src = read('src/routes/admin.ts');
     expect(LEGACY_BACKFILL_ROUTE).toBe('/api/config/backfill');
+    expect(src).toContain('admin.use(LEGACY_BACKFILL_ROUTE');
     expect(src).toContain('admin.post(LEGACY_BACKFILL_ROUTE');
-    expect(src).toContain('唯一例外');
     expect(src).not.toContain('/api/metrics/closure');
     expect(src).not.toContain('/api/costs');
 
-    // 旧看板的 restGet 已删除；makeDb 只在回填中间件里调用一次。
+    // 旧看板的 restGet 已删除；makeDb 只在回填中间件里调用一次，旧库句柄只在回填路由读取。
     expect(src.match(/\brestGet\b/g) ?? []).toHaveLength(0);
     expect(src.match(/\bmakeDb\s*\(/g) ?? []).toHaveLength(1);
-    // 10 处 JNIFY_DATA：导入注释、中间件注释、中间件条件(2)、注入调用(2)、/api/meta 状态(2)、告警文案、回填注释。
-    expect(src.match(/JNIFY_DATA/g) ?? []).toHaveLength(10);
+    expect(src.match(/c\.get\(['"]db['"]\)/g) ?? []).toHaveLength(1);
+    expect(src.match(/c\.env\.JNIFY_DATA_URL/g) ?? []).toHaveLength(3);
+    expect(src.match(/c\.env\.JNIFY_DATA_KEY/g) ?? []).toHaveLength(3);
     expect(read('src/lib/legacy-config.ts')).toContain("'system_config'");
   });
 
   it('backend/src 里引用旧库的只有回填链路（4 个文件）', () => {
-    const hit = walk('src').filter((file) => /JNIFY_DATA|\bmakeDb\b|\brestGet\b/.test(read(file)));
+    const hit = walk('src').filter((file) => /JNIFY_DATA|\bmakeDb\b|\brest(Get|Insert|Update|Delete|Rpc)\b|rest\/v1/.test(read(file)));
     expect(hit).toEqual([
       'src/config.ts',
       'src/db/index.ts',
       'src/lib/legacy-config.ts',
       'src/routes/admin.ts',
     ]);
+  });
+
+  it('PostgREST 客户端只存在于 db/ 与 legacy-config', () => {
+    const postgrest = walk('src').filter((file) => /\brest(Get|Insert|Update|Delete|Rpc)\b|rest\/v1/.test(read(file)));
+    expect(postgrest).toEqual(['src/db/index.ts', 'src/lib/legacy-config.ts']);
   });
 
   it('/v1 与业务服务没有任何旧库引用', () => {

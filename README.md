@@ -8,7 +8,7 @@
 
 JellIt（旧名 J-nify）是 eWave 产品系列的行动端：让事情慢慢成形，让你多一点 J。
 
-[English](README_EN.md) · [官网](https://jellit.plutokeating.beer) · [AGPL-3.0](LICENSE)
+[English](README_EN.md) · [官网](https://jnify.plutokeating.beer) · [AGPL-3.0](LICENSE)
 
 </div>
 
@@ -73,7 +73,7 @@ JellIt 与 SayIt、GleanIt、eWave Core 同属 eWave 产品系列，各自有独
 
 | 层 | 技术 | 说明 |
 | --- | --- | --- |
-| 前端 | Flutter (Dart) + flutter_appauth | 登录 CausallyID 账号（OIDC 授权码 + PKCE）；三屏 UI + 录入/决策闭环；生产地址 `https://jellit.plutokeating.beer` |
+| 前端 | Flutter (Dart) + flutter_appauth | 登录 CausallyID 账号（OIDC 授权码 + PKCE）；三屏 UI + 录入/决策闭环；当前线上地址 `https://jnify.plutokeating.beer`（切流目标 `jellit`） |
 | 后端 | **Cloudflare Worker**：TypeScript + Hono | 唯一新后端；部署=GitHub Actions `wrangler deploy`（push main 自动上线） |
 | 数据 | **每用户 Durable Object + D1 + R2** | DO SQLite 存事项/窗口/触达/决定/行为事件；D1 存账号、设备、到期索引与配置；R2 存附件与导出。旧 `jnify-data`（`data/`）冻结只读，只保留退役前的一次性配置回填 |
 | 账号 | **CausallyID**（`id.causally.xyz`） | 三产品统一账号：邮箱验证码 / 通行密钥 / GitHub，没有密码 |
@@ -141,11 +141,11 @@ LICENSE        AGPL-3.0
 
 ## 官网
 
-产品落地官网：[https://jellit.plutokeating.beer](https://jellit.plutokeating.beer)
+产品落地官网（当前线上）：[https://jnify.plutokeating.beer](https://jnify.plutokeating.beer)。切流目标为 `https://jellit.plutokeating.beer`，步骤见 [`docs/devops/cutover.md`](docs/devops/cutover.md)。
 
 - 源码：`website/`（Vite + React + TypeScript + React Router + Tailwind CSS 4）
 - 内容：首页（营销）/ 功能详解 / 下载页（实时从 GitHub Release 读取最新版本，无需跳转）
-- 部署：官网与接口由同一个 Cloudflare Worker 托管、同一个域名 `https://jellit.plutokeating.beer`（`wrangler.toml` 的 `[assets]` 指向 `website/dist`）；随 `deploy-backend.yml` 一起发布
+- 部署：官网与接口由同一个 Cloudflare Worker 托管、同一个域名（`wrangler.toml` 的 `[assets]` 指向 `website/dist`）；随 `deploy-backend.yml` 一起发布。当前正式地址是 jnify；jellit 在 DNS/Route 就绪后切换
 - 本地预览：`cd website && npm ci && npm run dev`
 - 详细部署与自定义域名配置：[`docs/devops/website-deploy.md`](docs/devops/website-deploy.md)
 
@@ -154,7 +154,7 @@ LICENSE        AGPL-3.0
 - ✅ **CI 门禁**（`.github/workflows/ci.yml`）：push / PR 自动并行校验 —— 冻结数据服务的测试+类型检查、后端单测+类型检查（含真实 Worker + 本机假 JWKS 的集成路径）、前端静态分析+测试、官网测试+lint+构建。
 - 🩺 **生产冒烟**（`.github/workflows/smoke-production.yml`）：每日及手动执行官网/后端/只读 Admin API 检查，并在 Android 模拟器验证 App 可安装启动到认证页。
 - 📦 **前端自动打包发布**（`.github/workflows/release-frontend.yml`）：推送 tag `vX.Y.Z` 触发，校验 tag 与 `frontend/pubspec.yaml` 的 version 一致后，构建 Android APK/AAB（ubuntu，**固定 release keystore 签名**）并发布 GitHub Release；iOS 归档（xcarchive，macos，未签名需 Apple 证书）。⚠️ `pubspec.yaml` 的 `+N`（=`versionCode`）必须随发版单调递增（曾因降级致覆盖安装被拒），流程详见 [`docs/devops/release.md`](docs/devops/release.md)。
-- 🚢 **部署**（`.github/workflows/deploy-backend.yml`）：push main（backend/** 或 website/**）先构建官网、应用 D1 迁移，再 `wrangler deploy`；官网与接口唯一地址 = **`https://jellit.plutokeating.beer`**（接口在 `/v1/*`、`/admin`、`/health`，其余路径是官网）。旧数据服务不在部署路径里。
+- 🚢 **部署**（`.github/workflows/deploy-backend.yml`）：push main（backend/** 或 website/**）先构建官网、应用 D1 迁移，再 `wrangler deploy`；当前官网与接口地址 = **`https://jnify.plutokeating.beer`**（切流目标 `jellit`；接口在 `/v1/*`、`/admin`、`/health`，其余路径是官网）。旧数据服务不在部署路径里。
 - 🗄️ **旧数据服务**：`data/` 冻结只读，生产数据与卷保留；退役顺序（先回填、核对 `admin_config`、再关停）见 [`data/LEGACY.md`](data/LEGACY.md) 与 [`docs/HANDOVER.md`](docs/HANDOVER.md)。
 - 📧 **告警邮件**：Worker 告警经 SMTP 发出，见 [`docs/devops/smtp.md`](docs/devops/smtp.md)。登录不再发邮件链接（验证码由 CausallyID 账号服务发送）。
 - 🔐 **密钥台账**：所有 prod 密钥以 GitHub Actions Secrets / Cloudflare Worker Secrets / 服务器上的 `data/.env` 存储，仓库内无明文密钥，见 [`docs/devops/SECRETS_REGISTRY.md`](docs/devops/SECRETS_REGISTRY.md)。
@@ -162,9 +162,9 @@ LICENSE        AGPL-3.0
 ## 路线图
 
 - ✅ **M0 骨架**（**v0.1.x 已发布**） — 录入 → 漂浮 → 手动窗口 → 四选项闭环；账户/设置/邮件深链/会话 30 天（v0.1.5）。
-- ✅ **M0.5 + M1（v0.2.0 已发布，2026-08-29）** — 本地提醒执行层（本地通知 + 别再提）、四信号源（屏幕使用/系统日历/天气/位置，本地处理）、本地窗口引擎、离线队列、自然语言对话（Jennifer agent harness）、admin 管理面板（LLM 多 provider 热加载 + 指标看板 + 告警）、提醒节奏策略、匿名指标与闭环率。
-- ✅ **M2 Jennifer 大脑（v0.3.0 已发布）** — 官方文档集（identity/workflow/tools + skill，admin 在线编辑热重载）、结构化记忆与用户记忆文档、MCP 风格本地数据原文、流式对话、数据改动卡片一键撤销、admin 文档/记忆/playground/成本看板、工具集 15 个（含兜底草稿 LLM 化）。
-- ⏳ **M3 灰度** — 指标看板已具备（admin 面板）；种子用户招募与分发后续进行。
+- ✅ **M0.5 + M1（v0.2.0 已发布，2026-08-29）** — 本地提醒执行层（本地通知 + 别再提）、四信号源（屏幕使用/系统日历/天气/位置，本地处理）、本地窗口引擎、离线队列、自然语言对话（Jennifer agent harness）、admin 管理面板（LLM 多 provider 热加载 + 告警）、提醒节奏策略、匿名指标与闭环率。旧指标/成本看板随 jnify-data 退役删除。
+- ✅ **M2 Jennifer 大脑（v0.3.0 已发布）** — 官方文档集（identity/workflow/tools + skill，admin 在线编辑热重载）、结构化记忆与用户记忆文档、MCP 风格本地数据原文、流式对话、数据改动卡片一键撤销、admin 文档/记忆/playground、工具集 15 个（含兜底草稿 LLM 化）。
+- ⏳ **M3 灰度** — 种子用户招募与分发后续进行；旧闭环率/成本看板已退役。
 
 > **功能状态标注规范（H2）**：✅ 已发布 · 🚧 进行中 · ⏳ 规划中。只有已发布能力进入官网正文；规划中能力只进路线图。详见 [`docs/DECISION_REGISTER.md`](docs/DECISION_REGISTER.md)。
 

@@ -48,7 +48,7 @@ export const DEFAULTS = {
   APP_VERSION: '0.1.0',
   ALLOWED_HOSTS: 'jellit.plutokeating.beer',
   DELETION_CONSUMER_READY: '0',
-  CORS_ORIGINS: 'https://jellit.plutokeating.beer',
+  CORS_ORIGINS: 'https://jnify.plutokeating.beer,https://jellit.plutokeating.beer',
   LOG_LEVEL: 'info',
   RATE_LIMIT_PER_MINUTE: 60,
   QUIET_HOURS_START: '23:30',

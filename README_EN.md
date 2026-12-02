@@ -8,7 +8,7 @@ Hand the small things that aren’t urgent but easy to forget to her — she’l
 
 JellIt (formerly J-nify) is the action side of the eWave product family: let things jell. A little more J.
 
-[中文](README.md) · [Website](https://jellit.plutokeating.beer) · [AGPL-3.0](LICENSE)
+[中文](README.md) · [Website](https://jnify.plutokeating.beer) · [AGPL-3.0](LICENSE)
 
 </div>
 
@@ -73,7 +73,7 @@ Engineering identifiers do not change with the public brand: the `jnify` package
 
 | Layer | Tech | Notes |
 | --- | --- | --- |
-| Frontend | Flutter (Dart) + flutter_appauth | Sign-in with a CausallyID account (OIDC authorization code + PKCE); three-screen UI + capture/decision loop; production at `https://jellit.plutokeating.beer` |
+| Frontend | Flutter (Dart) + flutter_appauth | Sign-in with a CausallyID account (OIDC authorization code + PKCE); three-screen UI + capture/decision loop; live at `https://jnify.plutokeating.beer` (target: `jellit`) |
 | Backend | **Cloudflare Worker**: TypeScript + Hono | The only new backend; deploy = GitHub Actions `wrangler deploy` (auto on push to main) |
 | Data | **Per-user Durable Object + D1 + R2** | DO SQLite holds items/windows/nudges/decisions/behavior events; D1 holds accounts, devices, due indexes and config; R2 holds attachments and exports. Legacy `jnify-data` (`data/`) is frozen read-only and kept only for the one-time config backfill |
 | Account | **CausallyID** (`id.causally.xyz`) | One account for all three products: email code / passkey / GitHub, no password |
@@ -136,11 +136,11 @@ LICENSE        AGPL-3.0
 
 ## Website
 
-Product landing site: [https://jellit.plutokeating.beer](https://jellit.plutokeating.beer)
+Product landing site (live): [https://jnify.plutokeating.beer](https://jnify.plutokeating.beer). Target for cutover: `https://jellit.plutokeating.beer`; see [`docs/devops/cutover.md`](docs/devops/cutover.md).
 
 - Source: `website/` (Vite + React + TypeScript + React Router + Tailwind CSS 4)
 - Content: Home (marketing) / Features / Download (reads the latest release live from GitHub Release, no redirect away)
-- Deploy: the website and the API are served by the same Cloudflare Worker on one domain, `https://jellit.plutokeating.beer` (`[assets]` in `wrangler.toml` points at `website/dist`), released by `deploy-backend.yml`
+- Deploy: the website and the API are served by the same Cloudflare Worker on one domain (`[assets]` in `wrangler.toml` points at `website/dist`), released by `deploy-backend.yml`. The live host is jnify; jellit switches after DNS/Route is ready
 - Local preview: `cd website && npm ci && npm run dev`
 - Full deploy & custom-domain config: [`docs/devops/website-deploy.md`](docs/devops/website-deploy.md)
 
@@ -149,7 +149,7 @@ Product landing site: [https://jellit.plutokeating.beer](https://jellit.plutokea
 - ✅ **CI gate** (`.github/workflows/ci.yml`): on push / PR, parallel checks —— frozen data-service tests + type check, backend unit/type checks (incl. a real Worker + local fake JWKS integration path), frontend analysis + tests, and website tests + lint + build.
 - 🩺 **Production smoke** (`.github/workflows/smoke-production.yml`): daily/manual public-site, backend, read-only Admin API checks, plus Android-emulator launch verification.
 - 📦 **Frontend auto build & release** (`.github/workflows/release-frontend.yml`): trigger on tag `vX.Y.Z`, verify the tag matches `frontend/pubspec.yaml`'s version, build Android APK/AAB (ubuntu, **fixed release-keystore signed**), and publish a GitHub Release; iOS archive (xcarchive, macos, unsigned — needs Apple cert). ⚠️ The `+N` in `pubspec.yaml` (= Android `versionCode`) must strictly increase per release (a decrease once blocked overlay installs); see [`docs/devops/release.md`](docs/devops/release.md).
-- 🚢 **Deploy** (`.github/workflows/deploy-backend.yml`): on push to main (backend/** or website/**) it builds the website, applies D1 migrations, then runs `wrangler deploy`; the one address for site and API = **`https://jellit.plutokeating.beer`** (API under `/v1/*`, `/admin`, `/health`; everything else is the website). The legacy data service is not in the deploy path.
+- 🚢 **Deploy** (`.github/workflows/deploy-backend.yml`): on push to main (backend/** or website/**) it builds the website, applies D1 migrations, then runs `wrangler deploy`; the live address for site and API = **`https://jnify.plutokeating.beer`** (target: `jellit`; API under `/v1/*`, `/admin`, `/health`; everything else is the website). The legacy data service is not in the deploy path.
 - 🗄️ **Legacy data service**: `data/` is frozen read-only; production data and volumes are retained. Retirement order (backfill first, verify `admin_config`, then stop the service) is in [`data/LEGACY.md`](data/LEGACY.md) and [`docs/HANDOVER.md`](docs/HANDOVER.md).
 - 📧 **Alert email**: Worker alerts go out over SMTP; see [`docs/devops/smtp.md`](docs/devops/smtp.md). Sign-in no longer sends email links (codes are sent by the CausallyID account service).
 - 🔐 **Secrets registry**: all prod secrets live in GitHub Actions Secrets / Cloudflare Worker Secrets / the legacy server's `data/.env`; no plaintext secrets in the repo; see [`docs/devops/SECRETS_REGISTRY.md`](docs/devops/SECRETS_REGISTRY.md).

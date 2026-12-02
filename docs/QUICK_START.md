@@ -25,11 +25,11 @@ npx wrangler dev                # 本地起 Worker（http://localhost:8787；DO 
 ```
 
 - `.dev.vars.example` 里 `APP_ENV=development`：覆盖 `wrangler.toml` 的生产值，否则 Host 白名单会拒绝 `localhost`。生产（`APP_ENV=production`）只接受 `ALLOWED_HOSTS`，不接受 localhost。
-- Host 过渡期：`jellit.plutokeating.beer` 是主域名，`jnify.plutokeating.beer` 是切流前别名；切流后从 `ALLOWED_HOSTS` 删除 jnify。
+- Host：`jnify.plutokeating.beer` 是当前线上主机；`jellit.plutokeating.beer` 是切流目标，DNS/Route 就绪前不要当默认地址。切流后从 `ALLOWED_HOSTS` 删除 jnify。
 - 业务接口要 CausallyID 账号的访问令牌（issuer 由 `CAUSALLY_ISSUER` 配置，生产 `https://id.causally.xyz`）。本地调接口最省事的办法是用 App 登录后发请求；自动化测试见下方「验证清单」，用本机假 JWKS，不需要真账号。
 
 **部署（生产）**：push `main` 且改动 `backend/**` → GitHub Actions 先应用 D1 迁移，再 `wrangler deploy` 到
-主域名 `https://jellit.plutokeating.beer`；过渡期 `https://jnify.plutokeating.beer` 仅作切流别名，切流后移除。亦可 Dashboard → Actions → Deploy Backend → Run workflow 手动触发。旧数据服务不在部署路径里。
+当前线上 `https://jnify.plutokeating.beer`；切流目标 `https://jellit.plutokeating.beer`，DNS/Route 就绪后切换。亦可 Dashboard → Actions → Deploy Backend → Run workflow 手动触发。旧数据服务不在部署路径里。
 
 ## 前端（Flutter）
 
@@ -48,7 +48,7 @@ flutter run
 - 源码：`website/`
 - 本地预览：`cd website && npm ci && npm run dev`
 - 构建：`cd website && npm run build`（产物 `website/dist/`）
-- 生产域名：主域名 **https://jellit.plutokeating.beer**；过渡期 **https://jnify.plutokeating.beer** 仍是别名，切流后移除（与接口同一个 Worker，push `main` 自动发布）；部署说明见 `docs/devops/website-deploy.md`。
+- 生产域名：当前线上 **https://jnify.plutokeating.beer**；切流目标 **https://jellit.plutokeating.beer**（与接口同一个 Worker，push `main` 自动发布）；部署与切流见 `docs/devops/website-deploy.md`、`docs/devops/cutover.md`。
 
 ## 验证清单
 

@@ -13,7 +13,7 @@
 | `OPENWEATHER_API_KEY` | App 本地天气查询（免费可商用，需署名 "Weather by OpenWeather"；2026-08-29 用户提供 prod key） | GitHub Actions Secrets（已存）；release 构建经 `--dart-define` 注入，本地开发走 gitignored `.env` | `gh secret set OPENWEATHER_API_KEY` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin 面板登录账号口令；生产只读冒烟使用 | GitHub Actions Secrets（管理员 2026-08-30 更新）+ CF Worker Secrets（同日已同步） | 先 `gh secret set`，再运行 `configure-worker-secrets`，最后运行 `smoke-production.yml` 验证登录 |
 | `GH_PAT` | 告警自动建 GitHub Issue（fine-grained，仅 Issues read/write） | GitHub Actions Secrets（已存）+ CF Worker Secrets（已同步） | 创建/轮换指引见 `docs/DECISION_REGISTER.md` §5.2 |
-| `TIANDITU_KEY` | 天地图逆地理编码（**浏览器端**类型 key，域名白名单 `jellit.plutokeating.beer`（Worker 代理调用时带的 Referer）；App 经 `/v1/geo/reverse` 代理调用，不打包进 APK；代理请求携带 Referer 过白名单，见 DECISION_REGISTER §5.1） | 已配置（2026-08-29，用户提供）→ CF Worker Secrets | 天地图控制台申请「浏览器端」key → 白名单配本站域名 |
+| `TIANDITU_KEY` | 天地图逆地理编码（**浏览器端**类型 key，域名白名单 `jellit.plutokeating.beer`（Worker 代理调用时带的 Referer，见 `src/routes/geo.ts`）；App 经 `/v1/geo/reverse` 代理调用，不打包进 APK；代理请求携带 Referer 过白名单，见 DECISION_REGISTER §5.1） | 已配置（2026-08-29，用户提供）→ CF Worker Secrets | 天地图控制台申请「浏览器端」key → 白名单配本站域名 |
 | `CLOUDFLARE_ACCOUNT_ID` | Wrangler 定位 Cloudflare 账户 | GitHub Actions Secrets（已存） | 部署/运维工作流使用；更换账户时更新 |
 | `CLOUDFLARE_API_TOKEN` | Worker 部署（官网 + 接口）与 Worker secrets | GitHub Actions Secrets（已存） | Cloudflare 控制台轮换后 `gh secret set`；权限保持最小化 |
 | `JNIFY_DATA_URL`（**LEGACY，退役后删**） | 仅用于退役前一次性配置回填：Worker 读旧 jnify-data 的地址（生产 `https://data.jnify.plutokeating.beer`） | CF Worker Secrets；请求路径不使用；回填时本地 `backend/.dev.vars` 可临时指向 `http://127.0.0.1:8789` | `wrangler secret put JNIFY_DATA_URL`；回填并核对 `admin_config` 后删除 |

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jnify_app/core/config/app_config.dart';
@@ -12,5 +15,11 @@ void main() {
 
     // 未抛异常即通过到此处；并确认默认值生效（生产 URL / dart-define 注入值）。
     expect(AppConfig.instance.backendBaseUrl, AppConfig.prodBackendBaseUrl);
+  });
+
+  test('Flutter 对外地址与仓库根 site.json 一致', () {
+    final site = jsonDecode(File('../site.json').readAsStringSync()) as Map<String, dynamic>;
+    expect(AppConfig.prodBackendBaseUrl, site['publicSiteUrl']);
+    expect(AppConfig.publicSiteUrl, site['publicSiteUrl']);
   });
 }

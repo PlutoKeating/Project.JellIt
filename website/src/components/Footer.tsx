@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { t, useLang } from '../i18n';
-
-const PROD_DOMAIN = 'https://jellit.plutokeating.beer';
+import { PUBLIC_SITE_URL } from '../config/site';
 
 export default function Footer() {
   const { lang } = useLang();
@@ -24,7 +23,7 @@ export default function Footer() {
           <Link to="/privacy" className="inline-flex min-h-11 items-center hover:text-accent-strong sm:min-h-0">
             {t('footer.privacy', lang)}
           </Link>
-          <a href={PROD_DOMAIN} className="inline-flex min-h-11 items-center hover:text-accent-strong sm:min-h-0">
+          <a href={PUBLIC_SITE_URL} className="inline-flex min-h-11 items-center hover:text-accent-strong sm:min-h-0">
             {t('footer.domain', lang)}
           </a>
         </div>

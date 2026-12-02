@@ -118,7 +118,7 @@ export function makeApp(env: Env): Hono<AppEnv> {
   });
   app.notFound((c) => c.json({ detail: 'not found' }, 404));
 
-  // /auth/verify 仍是 Pages 静态页；Worker 只接 /api/*（含账号删除回调）、/v1/*、/admin*、/health。
+  // /auth/verify 由同一 Worker 的 [assets] 静态站点处理；Worker 只接 /api/*（含账号删除回调）、/v1/*、/admin*、/health。
   app.route('/', health);
   app.route('/', authEvents);
   app.route('/v1/items', items);

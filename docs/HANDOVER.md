@@ -70,7 +70,7 @@
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | 后端业务端点 | ✅ 生产可用 | `/v1/*`：items(capture/list/patch/delete/decision)、now、guardrails×2、me(profile×2/timezone/data)、llm/draft、signals、metrics/events、geo/reverse、**jennifer/chat（含 SSE 流式）/undo**、**rhythm** + /health |
-| 后端管理面 | ✅ 生产可用 | `/admin` SPA + `/admin/api/*`：LLM 多 provider 热加载、指标看板、告警配置/测试、**文档集 docs、记忆 memories、playground、成本 costs** |
+| 后端管理面 | ✅ 生产可用 | `/admin` SPA + `/admin/api/*`：LLM 多 provider 热加载、告警配置/测试、**文档集 docs、记忆 memories、playground**；旧指标/成本看板已随 jnify-data 退役 |
 | 数据库 | ✅ | 迁移 `0000..0004` + `20260829000000_v020_*` + `20260829000001_jennifer_full` 全应用；共 23 表 + RPC + 视图（含 agent_docs / agent_memories / agent_action_logs / agent_call_logs） |
 | **数据安全 RLS** | ✅ | 全表 RLS + anon/authenticated 权限回收；publishable key 直读数据 → 401（解包攻击路径封死） |
 | **生产邮件** | ✅ | SMTP live：`smtp.yeah.net:465`、`j_nify@yeah.net`、sender `J-nify Jennifer`、`mailer_autoconfirm=false`（确认开启） |
@@ -132,7 +132,7 @@
 - 迁移 golden rule：改表/函数一律 `backend/supabase/migrations/<ts>_<name>.sql` + `npm run db:migrate`（DIRECT_DATABASE_URL=pooler 串），禁 Dashboard 直改。
 - 临时文件约定：探针等放 `backend/.scratch/`（已 gitignore），收尾整体清一次；**工作途中不执行 rm**。
 - 邮件模板：默认 Supabase 文案在用；自设计模板（docs/devops/smtp.md 内 HTML）可后续贴入 Auth → Email Templates。
-- **Jennifer 运维要点（v0.3.0）**：① agent 人设/流程/工具规范 = `agent_docs` 三件套，admin `/admin` → Jennifer 文档集 在线编辑，**保存即热重载**，无需重新部署；② 用户记忆在 `agent_memories`（新会话注入 system prompt），admin 可查看/删除；③ 撤销入口仅在活跃会话内（前端卡片），服务端 `agent_action_logs` 保留 24h；④ 成本/降级看板数据源 = `agent_call_logs`，告警自动评估按 R6 暂缓（后续接 CF cron 即可复用）；⑤ LLM provider 配置在 D1 `admin_config.llm`（admin 热加载）；旧 jnify-data `system_config` 在旧服务退役前用 `/admin/api/config/backfill` 一次性导入，API key 明文存库（已知风险）。
+- **Jennifer 运维要点（v0.3.0）**：① agent 人设/流程/工具规范 = `agent_docs` 三件套，admin `/admin` → Jennifer 文档集 在线编辑，**保存即热重载**，无需重新部署；② 用户记忆在 `agent_memories`（新会话注入 system prompt），admin 可查看/删除；③ 撤销入口仅在活跃会话内（前端卡片），服务端 `agent_action_logs` 保留 24h；④ `agent_call_logs` 仍记录调用，但旧成本/降级看板已随 jnify-data 退役；告警自动评估按 R6 暂缓（后续接 CF cron 即可复用）；⑤ LLM provider 配置在 D1 `admin_config.llm`（admin 热加载）；旧 jnify-data `system_config` 在旧服务退役前用 `/admin/api/config/backfill` 一次性导入，API key 明文存库（已知风险）。
 - **Admin 凭据轮换顺序**：先在 GitHub 更新 `ADMIN_USERNAME` / `ADMIN_PASSWORD`，再手动运行 `Configure Worker Secrets (Ops)` 且 `confirm=YES`，最后运行 `Production Smoke`。不要只改 Worker 后直接运行同步，否则 GH 中的旧值会覆盖 Worker。
 
 ### 6.1 配置回填（退役 jnify-data 前必须执行）
@@ -144,12 +144,12 @@
 ```bash
 # 1) 只读预演：看哪些 key 会写入、哪些缺失
 curl -sS -b "jnify_admin=<cookie>" -X POST \
-  https://jellit.plutokeating.beer/admin/api/config/backfill \
+  https://jnify.plutokeating.beer/admin/api/config/backfill \
   -H 'Content-Type: application/json' -d '{"dry_run":true}'
 
 # 2) 真正写入（重复执行幂等，值未变的 key 跳过，不递增 version）
 curl -sS -b "jnify_admin=<cookie>" -X POST \
-  https://jellit.plutokeating.beer/admin/api/config/backfill \
+  https://jnify.plutokeating.beer/admin/api/config/backfill \
   -H 'Content-Type: application/json' -d '{}'
 ```
 
@@ -208,7 +208,7 @@ git tag v<pubspec 版本> && git push origin v<tag>   # 触发 Release 工作流
 1. **完整人工真机验收（用户）**：CI/本机模拟器已自动验证安装启动；仍需侧载正式 APK 验证真实邮件、权限、天气/日历/UsageStats、对话改动与重启恢复等硬件/账户链路。
 2. **Admin 写操作验收（管理员）**：每日工作流已只读验证登录、会话、文档和成本接口；编辑 identity、playground LLM 调用等有成本/写入的操作仍由管理员人工验收。
 3. **告警自动评估**（R6 暂缓）：`agent_call_logs` / `metrics_events` 数据已具备，后续加 CF Cron Trigger 即可启用投诉率/降级率自动告警（现有 admin 手动测试通道可用）。
-4. **M3 灰度**：100–300 种子用户招募与分发（指标看板已具备）。
+4. **M3 灰度**：100–300 种子用户招募与分发；旧指标/成本看板已随 jnify-data 退役。
 5. iOS 发布签名（需 Apple Developer 账号 + macOS 签名链路，GAP-IOS）；数据导出（GAP-EXPORT）；FCM/APNs 后端推送（GAP-FCM）；第三方日历 OAuth（GAP-CAL-OAUTH）。
 6. 邮件模板美化（可用 smtp.md 内 HTML 贴入 Supabase Auth → Email Templates）。
 

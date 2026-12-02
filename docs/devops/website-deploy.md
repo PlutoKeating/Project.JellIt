@@ -1,6 +1,6 @@
 # 官网部署
 
-官网与接口由**同一个 Cloudflare Worker** 托管，官方域名是 **https://jellit.plutokeating.beer**。过渡期 `jnify.plutokeating.beer` 仅作切流别名，切流完成后从 `ALLOWED_HOSTS` 与 Cloudflare Route 删除。不再用 Cloudflare Pages，也不再用原来的 `j-nify.arr2018.dpdns.org`（官网）与 `j-nify.williamhvollita.dpdns.org`（接口）。
+官网与接口由**同一个 Cloudflare Worker** 托管。当前线上域名是 **https://jnify.plutokeating.beer**；切流目标是 **https://jellit.plutokeating.beer**，DNS/Worker Route 就绪后按 [`cutover.md`](cutover.md) 切换。不再用 Cloudflare Pages，也不再用原来的 `j-nify.arr2018.dpdns.org`（官网）与 `j-nify.williamhvollita.dpdns.org`（接口）。
 
 ## 怎么分流
 

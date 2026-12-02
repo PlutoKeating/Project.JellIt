@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jnify_app/auth/account.dart';
+import 'package:jnify_app/core/config/app_config.dart';
 import 'package:jnify_app/screens/home_shell.dart';
 import 'package:jnify_app/screens/login_screen.dart';
 import 'package:jnify_app/screens/me_screen.dart';
@@ -154,6 +155,7 @@ void main() {
         find.textContaining('JellIt 曾用名 J-nify；Jennifer 的名字与产品承诺保留。'),
         findsOneWidget,
       );
+      expect(find.text(AppConfig.publicSiteUrl), findsOneWidget);
 
       await tester.ensureVisible(find.text('隐私说明'));
       await tester.tap(find.text('隐私说明'));

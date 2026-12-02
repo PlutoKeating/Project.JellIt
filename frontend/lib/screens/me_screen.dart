@@ -218,7 +218,9 @@ class _MeScreenState extends State<MeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text('官方网站：'),
-                              Flexible(child: SelectableText('https://jellit.plutokeating.beer')),
+                              Flexible(
+                                child: SelectableText(AppConfig.publicSiteUrl),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 4),

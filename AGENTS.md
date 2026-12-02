@@ -6,9 +6,9 @@
 
 JellIt（旧名 J-nify）是 eWave 产品系列的行动端：用户把「不急但会忘」的小事交给品牌人格 Jennifer，她在真正顺手的时机带着理由回来触达，并把完成、延期、放弃与兜底结果回采。`jell` 表示事情与计划逐渐清晰、成形；`J` 保留「P 人一点一点变 J」的意思；`It` 与 SayIt / GleanIt 构成系列。**J-nify 是旧名**，只保留在仓库名、工程标识与历史档案里。
 
-Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker）与 jnify-data（SQLite）保存事项、窗口、触达与决定。
+Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker + 每用户 Durable Object）、D1 与 R2 保存事项、窗口、触达与决定；旧 jnify-data 数据服务冻结只读。
 
-公开名与工程名分层：`jnify.*` OIDC scope、client ID（`jnify-app` / `quetzal-runtime`）、`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与现有 URL 都是兼容标识，不随公开品牌改名。
+公开名与工程名分层：OIDC scope 与 client ID 用 `jellit.*` / `jellit-app` / `jellit-web`；`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与历史 URL 是兼容标识，不随公开品牌改名。
 
 ## 产品系列与依赖方向
 
@@ -25,13 +25,13 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker�
 - 结构链：SayIt 结构与子树快照进入 GleanIt。
 - 行为链：JellIt 行为结果流进入 GleanIt。
 
-账号与路由以产品系列架构为准：SayIt 当前使用 Causally issuer，JellIt 使用 PlutoKeating issuer；首版由用户显式建立 `(sayit_sub, jellit_sub)` 映射，不按邮箱或 `sub` 自动合并。每条 GleanIt 连接显式绑定一个 `agent_id`，不默认进入所有 Agent 可读的公共池。设计依据为 eWave ADR-017 与产品系列架构 v1。
+账号与路由以产品系列架构为准：三产品统一使用 CausallyID 的 `issuer` / `sub`；首版由用户显式建立连接映射，不按邮箱或 `sub` 自动合并。每条 GleanIt 连接显式绑定一个 `agent_id`，不默认进入所有 Agent 可读的公共池。设计依据为 eWave ADR-017 与产品系列架构 v1。
 
 ## 命令
 
-- 安装：`cd data && npm ci && cd ../backend && npm ci && cd ../website && npm ci && cd ../frontend && flutter pub get`
-- 验证：`cd data && npm test && npm run typecheck`；`cd backend && npm test && npm run typecheck`（集成测试 `npm run test:integration`）；`cd frontend && flutter analyze && flutter test`；`cd website && npm test && npm run lint && npm run build`
-- 本地运行：`cd data && npm run dev`（127.0.0.1:8789）→ `cd backend && cp .dev.vars.example .dev.vars && npx wrangler dev`；官网 `cd website && npm run dev`；App `cd frontend && cp .env.example .env && flutter run`
+- 安装：`cd backend && npm ci && cd ../website && npm ci && cd ../frontend && flutter pub get`；只跑冻结数据服务测试时再 `cd data && npm ci`
+- 验证：`cd backend && npm test && npm run typecheck`（真实 DO/D1/R2 用 `npm run test:workers`）；`cd frontend && flutter analyze && flutter test`；`cd website && npm test && npm run lint && npm run build`；冻结数据服务回归 `cd data && npm test && npm run typecheck`
+- 本地运行：`cd backend && cp .dev.vars.example .dev.vars && npx wrangler d1 migrations apply jellit --local && npx wrangler dev`；官网 `cd website && npm run dev`；App `cd frontend && cp .env.example .env && flutter run`。`data/` 只在退役前一次性配置回填时临时启动。
 
 ## 目录
 
@@ -39,7 +39,7 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker�
 |---|---|---|
 | `backend/` | Cloudflare Worker 后端（TS + Hono，`src/`、`test/`、`wrangler.toml`） | 长期 |
 | `frontend/` | Flutter 客户端（`lib/`、`test/`、`android/`、`ios/`、`web/`、`docs/`） | 长期 |
-| `data/` | jnify-data 数据服务（Node + Hono + node:sqlite，Docker）；运行时 SQLite 在服务器 `data/data/`，不入库 | 长期 |
+| `data/` | 旧 jnify-data 数据服务（Node + Hono + node:sqlite，Docker）；冻结只读，生产数据与卷保留，只在退役前配置回填时临时启动 | 冻结 |
 | `docs/` | 产品与工程文档；`docs/compose/` 是带日期的计划/规格/报告档案 | 长期，档案只读 |
 | `website/` | Vite + React + Tailwind 官网，随 Worker 一起部署 | 长期 |
 | `.github/` | CI、后端/官网部署、App 发布、运维与生产冒烟工作流 | 长期 |
@@ -58,7 +58,7 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker�
 - Jennifer agent：`docs/JENNIFER_AGENT_REPORT.md`、`docs/compose/specs/2026-08-29-jennifer-agent-complete-spec.md`
 - 运维：`docs/devops/release.md`、`docs/devops/SECRETS_REGISTRY.md`、`docs/devops/smtp.md`、`docs/devops/website-deploy.md`
 - 前端模块：`frontend/docs/README.md`、`frontend/docs/ARCHITECTURE.md`、`frontend/docs/QUICK_START.md`
-- 数据服务：`data/README.md`
+- 旧数据服务：`data/LEGACY.md`、`data/README.md`
 
 ## 本地硬约束
 
@@ -66,11 +66,11 @@ Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker�
 - App 发布只认 `frontend/pubspec.yaml` 的 `version`，tag 必须等于 `v<name>`；`+N`（versionCode）必须严格递增，当前最大 `+6`。
 - 仓库是 public：任何密钥明文不得入库。prod 密钥只在 GitHub Actions Secrets、Cloudflare Worker Secrets、服务器上的 `data/.env`；本地 `backend/.dev.vars`、`data/.env`、`frontend/.env` 均已 gitignore。
 - `node_modules/`、`website/dist/`、`backend/.wrangler/`、`data/.dev/` 都是产物，不入库。
-- 前端 App 不直连数据服务，只经 Worker API；jnify-data 只认 `JNIFY_DATA_KEY`。
+- 前端 App 不直连数据面，只经 Worker API；`JNIFY_DATA_KEY` 只用于退役前的一次性配置回填，请求路径不读取。
 
 ## 谁能授权
 
-- 生产发布：仓库维护者 PlutoKeating 本人（push `main` 触发 Worker + 官网部署；推 tag `vX.Y.Z` 触发 App 发布；服务器上 `cd data && ./start.sh` 更新数据服务）
+- 生产发布：仓库维护者 PlutoKeating 本人（push `main` 触发 Worker + 官网部署；推 tag `vX.Y.Z` 触发 App 发布；旧数据服务冻结，关停需维护者授权）
 - 改仓库可见性：GitHub 仓库所有者 PlutoKeating
 
 ---

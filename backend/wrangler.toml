@@ -3,7 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2026-08-01"
 compatibility_flags = ["nodejs_compat"] # Worker 告警 SMTP 客户端使用 node:net/tls
 workers_dev = false
-# 唯一的对外地址 jellit.plutokeating.beer（Cloudflare Pages 官网 + 同域 Worker Route 接管 API）。
+# 当前线上地址 jnify.plutokeating.beer（同一 Worker 的 [assets] 官网 + API）；
+# jellit.plutokeating.beer 是切流目标，DNS/Worker Route 就绪后切换（docs/devops/cutover.md）。
 # 自定义域在 Cloudflare 上绑定，不写在这里——写在这里会要求部署用的令牌有该域名区域的权限。
 
 # 官网（website/ 构建产物）由同一个 Worker 托管：接口路径先进 Worker，其余是静态页，子路由回退到 index.html
@@ -44,7 +45,7 @@ bucket_name = "jellit-objects"
 APP_ENV = "production"
 APP_VERSION = "0.3.0"
 # 浏览器只接受 JellIt 自己的来源；Host 由 Worker 中间件按 ALLOWED_HOSTS 限定。
-CORS_ORIGINS = "https://jellit.plutokeating.beer"
+CORS_ORIGINS = "https://jnify.plutokeating.beer,https://jellit.plutokeating.beer"
 # jellit 是主域名；jnify 只在切流前作为过渡别名。切流后从 ALLOWED_HOSTS 删掉 jnify。
 ALLOWED_HOSTS = "jellit.plutokeating.beer,jnify.plutokeating.beer"
 # 统一账号：CausallyID（生产 issuer）。账号删除推送到 /api/auth/events。

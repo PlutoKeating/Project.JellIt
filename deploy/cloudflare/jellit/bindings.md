@@ -6,7 +6,7 @@
 
 - 名称：`j-nify-backend`（工程标识；对外产品名 JellIt）
 - 入口：`backend/src/index.ts`
-- 路由：`jellit.plutokeating.beer` 为主域名；`jnify.plutokeating.beer` 为过渡别名，切流后从 `ALLOWED_HOSTS` 与 Cloudflare Route 删除。
+- 路由：当前线上 `jnify.plutokeating.beer`；`jellit.plutokeating.beer` 为切流目标，DNS/Worker Route 就绪后切换，再删除 jnify。
 - `workers_dev = false`
 
 ## D1
@@ -42,5 +42,5 @@
 
 ## 相关 vars
 
-- `ALLOWED_HOSTS`：`jellit.plutokeating.beer,jnify.plutokeating.beer`（过渡期）
+- `ALLOWED_HOSTS`：`jellit.plutokeating.beer,jnify.plutokeating.beer`（切流前 jnify 为线上主机；切流后只留 jellit）
 - `DELETION_CONSUMER_READY`：`0`（Task 8 消费者就绪后改 `1`）

@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LangProvider } from '../src/i18n';
 import App from '../src/App';
+import { PUBLIC_SITE_URL } from '../src/config/site';
 
 function renderApp(path = '/') {
   return render(
@@ -95,8 +96,8 @@ describe('App routing', () => {
     renderApp('/');
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
     const site = screen.getByRole('link', { name: '官网' });
-    expect(site).toHaveAttribute('href', 'https://jellit.plutokeating.beer');
-    expect(screen.queryByRole('link', { name: 'https://jellit.plutokeating.beer' })).not.toBeInTheDocument();
+    expect(site).toHaveAttribute('href', PUBLIC_SITE_URL);
+    expect(screen.queryByRole('link', { name: PUBLIC_SITE_URL })).not.toBeInTheDocument();
   });
 
   it('resolves the features route', () => {
