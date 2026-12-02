@@ -28,12 +28,10 @@ releases.get('/channels', async c => {
   if (!bucket || !channels) return unavailable();
   for (const r of [channels.stable, channels.preview]) {
     if (!r) continue;
-    const files = [];
     for (const f of r.files) {
       const o = await bucket.head(fileKey(r, f));
-      if (o && matches(o, f)) files.push(f);
+      if (!o || !matches(o, f)) return unavailable();
     }
-    r.files = files;
   }
   return c.json(channels);
 });

@@ -91,10 +91,14 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
   it('rejects unlisted and missing files, never substitutes a different version', async () => {
     await save({ ...fixture, stable: { ...fixture.stable, files: fixture.stable.files.slice(1) } });
     expect((await request(path)).status).toBe(404);
+    expect((await (await request('channels')).json()).stable.files).toEqual(fixture.stable.files.slice(1));
     await save(fixture);
     await bucket.delete(path);
     expect((await request(path)).status).toBe(404);
-    expect((await (await request('channels')).json()).stable.files).toEqual(fixture.stable.files.slice(1));
+    const manifest = await request('channels');
+    expect(manifest.status).toBe(503);
+    expect(manifest.headers.get('cache-control')).toContain('no-store');
+    expect(await manifest.json()).toEqual({ detail: 'release unavailable' });
   });
 
   it('fails closed on digest mismatch (including partial reads) or malformed index', async () => {
@@ -102,10 +106,9 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
     await bucket.put(path, bytes, { sha256: createHash('sha256').update(bytes).digest('hex') });
     expect((await request(path)).status).toBe(503);
     const manifest = await request('channels');
-    expect(manifest.status).toBe(200);
-    const available = await manifest.json();
-    expect(available.stable.files).toEqual(fixture.stable.files.slice(1));
-    expect(available.preview).toEqual(fixture.preview);
+    expect(manifest.status).toBe(503);
+    expect(manifest.headers.get('cache-control')).toContain('no-store');
+    expect(await manifest.json()).toEqual({ detail: 'release unavailable' });
     expect((await request(path, { headers: { range: 'bytes=0-1' } })).status).toBe(503);
     await save({ ...fixture, preview: { ...fixture.preview, files: [{ ...fixture.preview.files[1], purpose: 'install' }] } });
     expect((await request('files/v0.3.0/app-release.aab')).status).toBe(503);

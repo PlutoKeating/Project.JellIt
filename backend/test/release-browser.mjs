@@ -48,10 +48,29 @@ try {
   await page.getByText(/稳定版暂无可安装的 APK，本次提供预览版 v0.3.0/).waitFor();
   await clickAPK(fixture.preview);
   assert.equal(await page.getByRole('link', { name: /Google Play.*AAB/ }).getAttribute('href'), '/api/releases/files/v0.2.0/app-release.aab');
+  async function expectUnavailable(button) {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === `${origin}/api/releases/channels`),
+      page.getByRole('button', { name: button }).click(),
+    ]);
+    assert.equal(response.status(), 503);
+    assert.match(response.headers()['cache-control'], /no-store/);
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.locator('a[download]').count(), 0);
+  }
+  // Preview is intact in both cases. A broken promise in the index must never authorize fallback.
+  const wrong = structuredClone(fixture);
+  wrong.generation = 4;
+  wrong.stable.files[0].sha256 = '0'.repeat(64);
+  await bucket.put('channels.json', JSON.stringify(wrong));
+  await expectUnavailable('刷新渠道');
+  await bucket.put('channels.json', JSON.stringify({ ...fixture, generation: 5 }));
+  await bucket.delete('files/v0.2.0/app-release.apk');
+  await expectUnavailable('重试');
   assert.deepEqual(blocked, []);
   assert.deepEqual(outbound, []);
   assert.equal(documents, 1);
-  console.log('Browser → workerd → R2: stale stable APK 404; in-page refresh announced preview APK, stable AAB remained store-only. 3 APK hashes verified; 1 document; 0 external requests.');
+  console.log('Browser → workerd → R2: withdrawn stable APK → announced preview; listed APK with wrong SHA or missing object → 503 no-store, no download links. 3 APK hashes verified; 1 document; 0 external requests.');
 } finally {
   await browser?.close();
   await mf.dispose();
