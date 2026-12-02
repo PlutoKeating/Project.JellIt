@@ -1,0 +1,293 @@
+// Durable Object SQLite 的事务与行为事件写入。
+// 事务由 DbStorage 提供：生产是 ctx.storage.transactionSync，单测是 node:sqlite 的 BEGIN/COMMIT。
+// 每个领域事务先在事务内查 event_id，确认没有重放后才写领域状态；事件、每聚合修订、
+// 每用户游标与 outbox 在同一事务提交或回滚。
+import { BEHAVIOR_SCHEMA_VERSION } from './schema';
+
+export type SqlValue = string | number | bigint | null | ArrayBuffer | Uint8Array;
+
+export interface SqlStatement {
+  run(...params: SqlValue[]): { changes: number };
+  get<T = Record<string, unknown>>(...params: SqlValue[]): T | undefined;
+  all<T = Record<string, unknown>>(...params: SqlValue[]): T[];
+}
+
+export interface SqlDb {
+  exec(sql: string): void;
+  prepare(sql: string): SqlStatement;
+}
+
+export interface DbStorage {
+  sql: SqlDb;
+  transaction<T>(fn: () => T): T;
+}
+
+export class DomainError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = this.constructor.name;
+  }
+}
+
+export class BadRequestError extends DomainError {
+  constructor(message: string) {
+    super(message, 400);
+  }
+}
+
+export class NotFoundError extends DomainError {
+  constructor(message: string) {
+    super(message, 404);
+  }
+}
+
+export class ConflictError extends DomainError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
+export type BehaviorAuthority =
+  | 'user_behavior'
+  | 'delivery_receipt'
+  | 'reality_receipt'
+  | 'model_interpretation'
+  | 'draft'
+  | 'system_fact';
+
+export type BehaviorAggregateType = 'item' | 'window' | 'nudge' | 'decision' | 'feedback';
+
+const AUTHORITIES = new Set<BehaviorAuthority>([
+  'user_behavior',
+  'delivery_receipt',
+  'reality_receipt',
+  'model_interpretation',
+  'draft',
+  'system_fact',
+]);
+
+const AGGREGATE_TYPES = new Set<BehaviorAggregateType>(['item', 'window', 'nudge', 'decision', 'feedback']);
+
+export interface BehaviorSource {
+  accountId?: string;
+  objectId?: string;
+  revision?: number;
+  upstream?: unknown;
+}
+
+export interface BehaviorScope {
+  fields: string[];
+  purpose: 'behavior_evidence';
+}
+
+export interface BehaviorEventSpec {
+  eventId?: string;
+  aggregateType: BehaviorAggregateType;
+  aggregateId: string;
+  kind: string;
+  authority: BehaviorAuthority;
+  occurredAt?: string | Date | number;
+  source?: BehaviorSource;
+  scope?: BehaviorScope;
+  payload?: Record<string, unknown> | null;
+  tombstone?: boolean;
+  contentHash: string;
+  result?: unknown;
+}
+
+export interface BehaviorEventResult {
+  eventId: string;
+  cursor: number;
+  revision: number;
+}
+
+export type EventResult = BehaviorEventResult;
+
+export interface StoredEvent {
+  cursor: number;
+  revision: number;
+  content_hash: string;
+  result_json: string | null;
+}
+
+/** 稳定 JSON：键排序、忽略 undefined，只用于幂等比较。 */
+export function canonical(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((key) => obj[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(obj[key])}`).join(',')}}`;
+}
+
+/**
+ * 事务内同步计算的内容指纹。DO 的 SQLite 事务是同步的，WebCrypto 的 digest 是异步的；
+ * 这里用 FNV-1a 双 32 位，仅用于本地幂等比较，不承担安全职责。
+ */
+export function hashContent(value: unknown): string {
+  const text = canonical(value);
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x85ebca6b);
+  }
+  return `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function timestamp(value: string | Date | number): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) throw new BadRequestError('invalid timestamp');
+  return date.toISOString();
+}
+
+export function timestampOrNull(value: string | Date | number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return timestamp(value);
+}
+
+function requiredString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new BadRequestError(`${name} must be a non-empty string`);
+  return value;
+}
+
+export function findEvent(sql: SqlDb, eventId: string): StoredEvent | undefined {
+  return sql
+    .prepare('SELECT cursor, revision, content_hash, result_json FROM behavior_events WHERE event_id = ?')
+    .get<StoredEvent>(eventId);
+}
+
+export function replayEvent<T extends Record<string, unknown>>(
+  sql: SqlDb,
+  eventId: string | undefined,
+  contentHash: string,
+): (T & BehaviorEventResult) | null {
+  if (!eventId) return null;
+  const row = findEvent(sql, eventId);
+  if (!row) return null;
+  if (row.content_hash !== contentHash) {
+    throw new ConflictError(`event_id already exists with different content: ${eventId}`);
+  }
+  const data = row.result_json ? (JSON.parse(row.result_json) as T) : ({} as T);
+  return { ...data, eventId, cursor: Number(row.cursor), revision: Number(row.revision) };
+}
+
+/** 在当前事务内追加事件、推进聚合修订与游标、写一条只有 ID 的 outbox。 */
+export function appendEvent(sql: SqlDb, spec: BehaviorEventSpec): BehaviorEventResult {
+  if (!AGGREGATE_TYPES.has(spec.aggregateType)) throw new BadRequestError(`unsupported aggregate: ${spec.aggregateType}`);
+  if (!AUTHORITIES.has(spec.authority)) throw new BadRequestError(`unsupported authority: ${spec.authority}`);
+  const aggregateId = requiredString(spec.aggregateId, 'aggregateId');
+  const kind = requiredString(spec.kind, 'kind');
+
+  const tombstone = spec.tombstone === true;
+  if (tombstone && spec.payload && Object.keys(spec.payload).length) {
+    throw new BadRequestError('tombstones cannot carry content');
+  }
+  const payload = tombstone ? null : (spec.payload ?? null);
+  const eventId = spec.eventId ?? crypto.randomUUID();
+  const occurredAt = spec.occurredAt === undefined ? new Date().toISOString() : timestamp(spec.occurredAt);
+  const recordedAt = new Date().toISOString();
+  const sourceRevision = Number.isInteger(spec.source?.revision) ? Number(spec.source!.revision) : null;
+
+  const aggregate = sql
+    .prepare(
+      'SELECT revision, source_revision FROM behavior_aggregates WHERE aggregate_type = ? AND aggregate_id = ?',
+    )
+    .get<{ revision: number; source_revision: number | null }>(spec.aggregateType, aggregateId);
+
+  if (sourceRevision !== null && aggregate?.source_revision != null && sourceRevision <= Number(aggregate.source_revision)) {
+    throw new ConflictError(`source revision did not advance: ${sourceRevision} <= ${aggregate.source_revision}`);
+  }
+
+  const revision = Number(aggregate?.revision ?? 0) + 1;
+  const cursorRow = sql.prepare('SELECT head_cursor FROM behavior_cursors WHERE id = 1').get<{ head_cursor: number }>();
+  const cursor = Number(cursorRow?.head_cursor ?? 0) + 1;
+
+  if (cursorRow) {
+    sql.prepare('UPDATE behavior_cursors SET head_cursor = ?, updated_at = ? WHERE id = 1').run(cursor, recordedAt);
+  } else {
+    sql
+      .prepare('INSERT INTO behavior_cursors (id, head_cursor, oldest_cursor, updated_at) VALUES (1, ?, 1, ?)')
+      .run(cursor, recordedAt);
+  }
+
+  sql
+    .prepare(
+      `INSERT INTO behavior_events
+        (cursor, event_id, aggregate_type, aggregate_id, kind, authority, revision, occurred_at, recorded_at,
+         source, scope, payload, tombstone, schema_version, content_hash, result_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      cursor,
+      eventId,
+      spec.aggregateType,
+      aggregateId,
+      kind,
+      spec.authority,
+      revision,
+      occurredAt,
+      recordedAt,
+      spec.source ? JSON.stringify(spec.source) : null,
+      spec.scope ? JSON.stringify(spec.scope) : null,
+      payload ? JSON.stringify(payload) : null,
+      tombstone ? 1 : 0,
+      BEHAVIOR_SCHEMA_VERSION,
+      spec.contentHash,
+      spec.result === undefined ? null : JSON.stringify(spec.result),
+    );
+
+  sql
+    .prepare(
+      `INSERT INTO behavior_aggregates
+        (aggregate_type, aggregate_id, revision, source_revision, last_cursor, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(aggregate_type, aggregate_id) DO UPDATE SET
+         revision = excluded.revision,
+         source_revision = COALESCE(excluded.source_revision, behavior_aggregates.source_revision),
+         last_cursor = excluded.last_cursor,
+         updated_at = excluded.updated_at`,
+    )
+    .run(spec.aggregateType, aggregateId, revision, sourceRevision, cursor, recordedAt);
+
+  sql
+    .prepare(
+      `INSERT OR IGNORE INTO outbox (id, event_id, topic, payload, created_at)
+       VALUES (?, ?, 'behavior.event', ?, ?)`,
+    )
+    .run(eventId, eventId, JSON.stringify({ event_id: eventId, cursor }), recordedAt);
+
+  return { eventId, cursor, revision };
+}
+
+/** 生产环境：Durable Object 的 SQLite + transactionSync。 */
+export function durableStorage(storage: DurableObjectStorage): DbStorage {
+  const sql: SqlDb = {
+    exec: (query) => {
+      storage.sql.exec(query);
+    },
+    prepare: (query) => ({
+      run: (...params) => {
+        const cursor = storage.sql.exec(query, ...params);
+        return { changes: cursor.rowsWritten };
+      },
+      get: <T = Record<string, unknown>>(...params: SqlValue[]): T | undefined => {
+        const rows = storage.sql.exec(query, ...params).toArray();
+        return rows[0] as T | undefined;
+      },
+      all: <T = Record<string, unknown>>(...params: SqlValue[]): T[] => {
+        return storage.sql.exec(query, ...params).toArray() as T[];
+      },
+    }),
+  };
+  return {
+    sql,
+    transaction: <T>(fn: () => T): T => storage.transactionSync(fn),
+  };
+}

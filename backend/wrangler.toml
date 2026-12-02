@@ -14,6 +14,16 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/v1/*", "/api/*", "/admin", "/admin/*", "/health"]
 
 
+# 每用户一个 SQLite Durable Object：领域状态与行为事件的唯一写者。
+# 迁移 tag 只增不改；new_sqlite_classes 创建 SQLite 后端类。
+[[durable_objects.bindings]]
+name = "USER_HUB"
+class_name = "UserHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserHub"]
+
 [vars]
 APP_ENV = "production"
 APP_VERSION = "0.3.0"

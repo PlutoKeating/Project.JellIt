@@ -1,0 +1,752 @@
+// 每用户领域写入口。所有方法都在一个 SQLite 事务里完成：
+// 先查 event_id 重放，再写领域状态，最后追加事件、推进修订与 outbox。
+// 路由和 Jennifer agent 只能经这些方法改事项，不直接写 DO 表。
+import { captureValues } from '../services/capture';
+import { initSchema } from '../do/schema';
+import {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+  appendEvent,
+  hashContent,
+  replayEvent,
+  timestamp,
+  timestampOrNull,
+  type BehaviorAuthority,
+  type BehaviorSource,
+  type DbStorage,
+  type EventResult,
+  type SqlDb,
+} from '../do/tx';
+
+export interface Item {
+  id: string;
+  title: string;
+  raw_text: string;
+  source_type: string;
+  category: string;
+  status: string;
+  due_at: string | null;
+  importance: number;
+  urgency: number;
+  abandon_cost: number;
+  est_minutes: number;
+  constraints_json: string | null;
+  behavior_source: string | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  muted_at: string | null;
+}
+
+export interface Window {
+  id: string;
+  item_id: string;
+  context_id: string | null;
+  start_at: string;
+  end_at: string;
+  fit_score: number | null;
+  reason_code: string;
+  reason_text: string;
+  status: string;
+  created_at: string;
+  expired_at: string | null;
+}
+
+export interface Nudge {
+  id: string;
+  item_id: string;
+  window_id: string | null;
+  channel: string;
+  title: string;
+  body: string;
+  status: string;
+  scheduled_at: string | null;
+  sent_at: string | null;
+  opened_at: string | null;
+  created_at: string;
+}
+
+export interface SourceIdentity {
+  type: string;
+  id: string;
+  revision?: number;
+}
+
+export interface EventMeta {
+  eventId?: string;
+  occurredAt?: string | Date;
+  authority?: BehaviorAuthority;
+  behaviorSource?: BehaviorSource;
+}
+
+export interface CaptureInput extends EventMeta {
+  itemId?: string;
+  rawText: string;
+  sourceType?: string;
+  category?: string;
+  dueAt?: string | Date | null;
+  estMinutes?: number;
+  title?: string;
+  source?: SourceIdentity;
+}
+
+export interface UpdateItemInput extends EventMeta {
+  itemId: string;
+  patch: Record<string, unknown>;
+}
+
+export interface DeleteItemInput extends EventMeta {
+  itemId: string;
+}
+
+export interface OpenWindowInput extends EventMeta {
+  windowId?: string;
+  itemId: string;
+  contextId?: string | null;
+  windowStart: string | Date;
+  windowEnd: string | Date;
+  fitScore?: number | null;
+  reasonCode: string;
+  reasonText: string;
+  status?: string;
+}
+
+export interface NudgeOptionInput {
+  code: string;
+  label: string;
+  actionType: string;
+  actionPayload?: unknown;
+  sortOrder?: number;
+}
+
+export interface CreateNudgeInput extends EventMeta {
+  nudgeId?: string;
+  itemId: string;
+  windowId?: string | null;
+  intensity?: number;
+  channel: string;
+  title: string;
+  body: string;
+  options: NudgeOptionInput[];
+  scheduledAt?: string | Date | null;
+}
+
+export interface DecideInput extends EventMeta {
+  itemId: string;
+  decision: string;
+  reason?: string;
+  nudgeId?: string | null;
+  optionId?: string | null;
+}
+
+export interface FeedbackInput extends EventMeta {
+  decisionId?: string | null;
+  feedbackType?: string;
+  rating?: number | null;
+  comment?: string | null;
+}
+
+export interface DeliveryInput extends EventMeta {
+  nudgeId: string;
+  status?: 'delivered' | 'failed' | 'opened' | string;
+  channel?: string;
+  receiptId?: string;
+}
+
+export interface CancelFromSourceInput extends EventMeta {
+  source: SourceIdentity;
+}
+
+type CaptureData = { item: Item; status: string };
+type UpdateData = { item: Item };
+type DeleteData = { deleted: true };
+type WindowData = { window: Window };
+type NudgeData = { nudgeId: string };
+type DecideData = { status: string; decisionId: string };
+type FeedbackData = { feedbackId: string };
+type DeliveryData = { status: string };
+type CancelData = { cancelled: true };
+
+export type CaptureResult = EventResult & CaptureData;
+export type UpdateItemResult = (EventResult & UpdateData) | { item: null };
+export type DeleteItemResult = (EventResult & DeleteData) | { deleted: false };
+export type OpenWindowResult = EventResult & WindowData;
+export type CreateNudgeResult = EventResult & NudgeData;
+export type DecideResult = EventResult & DecideData;
+export type FeedbackResult = EventResult & FeedbackData;
+export type DeliveryResult = EventResult & DeliveryData;
+export type CancelFromSourceResult = (EventResult & CancelData) | { cancelled: true } | { cancelled: false };
+
+const ITEM_COLUMNS = new Set([
+  'title',
+  'raw_text',
+  'source_type',
+  'category',
+  'status',
+  'due_at',
+  'importance',
+  'urgency',
+  'abandon_cost',
+  'est_minutes',
+  'constraints_json',
+  'behavior_source',
+  'closed_at',
+  'muted_at',
+]);
+
+const TIMESTAMP_COLUMNS = new Set(['due_at', 'closed_at', 'muted_at']);
+const TERMINAL_STATUSES = new Set(['done', 'abandoned', 'cancelled']);
+const STATUS: Record<string, string> = { now: 'done', later: 'parked', drop: 'abandoned', rescue: 'rescued' };
+const DELIVERY_STATUSES = new Set(['delivered', 'failed', 'opened']);
+
+const nowIso = () => new Date().toISOString();
+
+function requireText(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new BadRequestError(`${name} must be a non-empty string`);
+  return value;
+}
+
+function getItem(sql: SqlDb, itemId: string): Item | undefined {
+  return sql.prepare('SELECT * FROM items WHERE id = ?').get<Item>(itemId);
+}
+
+function getWindow(sql: SqlDb, windowId: string): Window | undefined {
+  return sql.prepare('SELECT * FROM windows WHERE id = ?').get<Window>(windowId);
+}
+
+function normalizePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || key === 'updated_at') continue;
+    if (!ITEM_COLUMNS.has(key)) throw new BadRequestError(`cannot update item column ${key}`);
+    if (TIMESTAMP_COLUMNS.has(key)) out[key] = timestampOrNull(value as string | Date | number | null);
+    else if (key === 'constraints_json' || key === 'behavior_source') {
+      out[key] = typeof value === 'string' || value === null ? value : JSON.stringify(value);
+    } else out[key] = value;
+  }
+  return out;
+}
+
+function upsertSourceLink(sql: SqlDb, itemId: string, source: SourceIdentity, at: string): void {
+  sql
+    .prepare(
+      `INSERT INTO source_links (id, item_id, source_type, source_id, source_revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(source_type, source_id) DO UPDATE SET
+         item_id = excluded.item_id,
+         source_revision = excluded.source_revision,
+         updated_at = excluded.updated_at`,
+    )
+    .run(crypto.randomUUID(), itemId, source.type, source.id, source.revision ?? null, at, at);
+}
+
+function serializeSource(source: BehaviorSource | undefined): string | null {
+  return source ? JSON.stringify(source) : null;
+}
+
+function sourceAsBehaviorSource(source: SourceIdentity | undefined): BehaviorSource | undefined {
+  if (!source) return undefined;
+  return source.revision === undefined ? { objectId: source.id } : { objectId: source.id, revision: source.revision };
+}
+
+export class UserStore {
+  constructor(private readonly storage: DbStorage) {
+    initSchema(storage.sql);
+  }
+
+  capture(input: CaptureInput): CaptureResult {
+    const rawText = requireText(input.rawText, 'rawText').trim();
+    const values = captureValues({
+      rawText,
+      sourceType: input.sourceType,
+      category: input.category,
+      dueAt: input.dueAt ? new Date(input.dueAt) : null,
+      estMinutes: input.estMinutes,
+    });
+    const title = input.title?.trim() || values.title;
+    const dueAt = timestampOrNull(input.dueAt ?? null);
+    const eventSource = input.behaviorSource ?? sourceAsBehaviorSource(input.source);
+    const contentHash = hashContent({
+      kind: 'item.created',
+      rawText,
+      sourceType: values.sourceType,
+      category: values.category,
+      dueAt,
+      estMinutes: values.estMinutes,
+      title,
+      source: input.source ?? null,
+      behaviorSource: eventSource ?? null,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<CaptureData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const itemId = input.itemId ?? crypto.randomUUID();
+      const at = nowIso();
+      sql
+        .prepare(
+          `INSERT INTO items
+            (id, title, raw_text, source_type, category, status, due_at, importance, urgency, abandon_cost,
+             est_minutes, constraints_json, behavior_source, created_at, updated_at, closed_at, muted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL)`,
+        )
+        .run(
+          itemId,
+          title,
+          rawText,
+          values.sourceType,
+          values.category,
+          values.status,
+          dueAt,
+          values.importance,
+          values.urgency,
+          values.abandonCost,
+          values.estMinutes,
+          serializeSource(eventSource),
+          at,
+          at,
+        );
+
+      if (input.source) upsertSourceLink(sql, itemId, input.source, at);
+      const item = getItem(sql, itemId);
+      if (!item) throw new Error('capture did not persist item');
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'item',
+        aggregateId: itemId,
+        kind: 'item.created',
+        authority: input.authority ?? 'user_behavior',
+        occurredAt: input.occurredAt,
+        source: eventSource,
+        contentHash,
+        payload: {
+          title: item.title,
+          category: item.category,
+          status: item.status,
+          source_type: item.source_type,
+          due_at: item.due_at,
+          importance: item.importance,
+          urgency: item.urgency,
+          abandon_cost: item.abandon_cost,
+          est_minutes: item.est_minutes,
+        },
+        result: { item, status: item.status },
+      });
+      return { ...event, item, status: item.status };
+    });
+  }
+
+  updateItem(input: UpdateItemInput): UpdateItemResult {
+    const patch = normalizePatch(input.patch);
+    const keys = Object.keys(patch);
+    if (!keys.length) throw new BadRequestError('nothing to update');
+    const contentHash = hashContent({ kind: 'item.updated', itemId: input.itemId, patch, behaviorSource: input.behaviorSource ?? null });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<UpdateData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const before = getItem(sql, input.itemId);
+      if (!before) return { item: null };
+
+      const at = nowIso();
+      sql
+        .prepare(
+          `UPDATE items SET ${keys.map((key) => `"${key}" = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
+        )
+        .run(...keys.map((key) => patch[key] as string | number | null), at, input.itemId);
+      const item = getItem(sql, input.itemId);
+      if (!item) throw new Error('update did not persist item');
+
+      const payload: Record<string, unknown> = { item_id: input.itemId };
+      for (const key of keys) {
+        if (key !== 'raw_text' && key !== 'updated_at') payload[key] = patch[key];
+      }
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'item',
+        aggregateId: input.itemId,
+        kind: 'item.updated',
+        authority: input.authority ?? 'user_behavior',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload,
+        result: { item },
+      });
+      return { ...event, item };
+    });
+  }
+
+  deleteItem(input: DeleteItemInput): DeleteItemResult {
+    const contentHash = hashContent({ kind: 'item.deleted', itemId: input.itemId, behaviorSource: input.behaviorSource ?? null });
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<DeleteData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+      if (!getItem(sql, input.itemId)) return { deleted: false };
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'item',
+        aggregateId: input.itemId,
+        kind: 'item.deleted',
+        authority: input.authority ?? 'user_behavior',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        tombstone: true,
+        contentHash,
+        result: { deleted: true },
+      });
+      sql.prepare('DELETE FROM items WHERE id = ?').run(input.itemId);
+      return { ...event, deleted: true };
+    });
+  }
+
+  openWindow(input: OpenWindowInput): OpenWindowResult {
+    const windowId = input.windowId ?? crypto.randomUUID();
+    const startAt = timestamp(input.windowStart);
+    const endAt = timestamp(input.windowEnd);
+    const fitScore = input.fitScore === undefined || input.fitScore === null ? null : Number(input.fitScore);
+    if (fitScore !== null && !Number.isFinite(fitScore)) throw new BadRequestError('fitScore must be a number');
+    const status = input.status ?? 'served';
+    const contentHash = hashContent({
+      kind: 'window.created',
+      itemId: input.itemId,
+      windowId: input.windowId ?? null,
+      contextId: input.contextId ?? null,
+      startAt,
+      endAt,
+      fitScore,
+      reasonCode: input.reasonCode,
+      reasonText: input.reasonText,
+      status,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<WindowData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+      if (!getItem(sql, input.itemId)) throw new NotFoundError('item not found');
+
+      const at = nowIso();
+      sql
+        .prepare(
+          `INSERT INTO windows
+            (id, item_id, context_id, start_at, end_at, fit_score, reason_code, reason_text, status, created_at, expired_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        )
+        .run(windowId, input.itemId, input.contextId ?? null, startAt, endAt, fitScore, input.reasonCode, input.reasonText, status, at);
+      const window = getWindow(sql, windowId);
+      if (!window) throw new Error('openWindow did not persist window');
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'window',
+        aggregateId: windowId,
+        kind: 'window.created',
+        authority: input.authority ?? 'system_fact',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload: {
+          item_id: input.itemId,
+          context_id: input.contextId ?? null,
+          window_start: startAt,
+          window_end: endAt,
+          fit_score: fitScore,
+          reason_code: input.reasonCode,
+          reason_text: input.reasonText,
+          status,
+        },
+        result: { window },
+      });
+      return { ...event, window };
+    });
+  }
+
+  createNudge(input: CreateNudgeInput): CreateNudgeResult {
+    if (!Array.isArray(input.options)) throw new BadRequestError('options must be an array');
+    const nudgeId = input.nudgeId ?? crypto.randomUUID();
+    const intensity = Number.isFinite(Number(input.intensity)) ? Number(input.intensity) : 1;
+    const scheduledAt = timestampOrNull(input.scheduledAt ?? null);
+    const contentHash = hashContent({
+      kind: 'nudge.created',
+      itemId: input.itemId,
+      nudgeId: input.nudgeId ?? null,
+      windowId: input.windowId ?? null,
+      channel: input.channel,
+      title: input.title,
+      body: input.body,
+      intensity,
+      options: input.options,
+      scheduledAt,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<NudgeData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+      if (!getItem(sql, input.itemId)) throw new NotFoundError('item not found');
+
+      const at = nowIso();
+      sql
+        .prepare(
+          `INSERT INTO nudges
+            (id, item_id, window_id, template_id, intensity, channel, title, body, status, scheduled_at, sent_at, opened_at, created_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'scheduled', ?, NULL, NULL, ?)`,
+        )
+        .run(nudgeId, input.itemId, input.windowId ?? null, intensity, input.channel, input.title, input.body, scheduledAt, at);
+
+      const insertOption = sql.prepare(
+        `INSERT INTO nudge_options (id, nudge_id, option_code, label, action_type, action_payload, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      input.options.forEach((option, index) => {
+        insertOption.run(
+          crypto.randomUUID(),
+          nudgeId,
+          option.code,
+          option.label,
+          option.actionType,
+          option.actionPayload === undefined ? null : JSON.stringify(option.actionPayload),
+          option.sortOrder ?? index,
+        );
+      });
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'nudge',
+        aggregateId: nudgeId,
+        kind: 'nudge.created',
+        authority: input.authority ?? 'system_fact',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload: {
+          item_id: input.itemId,
+          window_id: input.windowId ?? null,
+          channel: input.channel,
+          intensity,
+        },
+        result: { nudgeId },
+      });
+      return { ...event, nudgeId };
+    });
+  }
+
+  decide(input: DecideInput): DecideResult {
+    const status = STATUS[input.decision];
+    if (!status) throw new BadRequestError(`invalid decision: ${input.decision}`);
+    const reason = input.reason ?? '';
+    const contentHash = hashContent({
+      kind: 'decision.recorded',
+      itemId: input.itemId,
+      decision: input.decision,
+      reason,
+      nudgeId: input.nudgeId ?? null,
+      optionId: input.optionId ?? null,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<DecideData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const item = getItem(sql, input.itemId);
+      if (!item) throw new NotFoundError('item not found');
+      if (TERMINAL_STATUSES.has(item.status)) throw new ConflictError(`item is already terminal: ${item.status}`);
+
+      const decisionId = crypto.randomUUID();
+      const now = new Date();
+      const at = now.toISOString();
+      sql
+        .prepare(
+          `INSERT INTO decisions (id, item_id, nudge_id, option_id, decision, reason, effect_metrics, decided_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          decisionId,
+          input.itemId,
+          input.nudgeId ?? null,
+          input.optionId ?? null,
+          input.decision,
+          reason,
+          JSON.stringify({ decision: input.decision, reason }),
+          at,
+        );
+
+      if (input.decision === 'later') {
+        sql
+          .prepare("UPDATE items SET status = 'parked', updated_at = ? WHERE id = ?")
+          .run(new Date(now.getTime() + 1).toISOString(), input.itemId);
+      } else {
+        sql
+          .prepare('UPDATE items SET status = ?, closed_at = ? WHERE id = ?')
+          .run(status, input.decision === 'now' || input.decision === 'drop' ? at : null, input.itemId);
+      }
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'decision',
+        aggregateId: decisionId,
+        kind: 'decision.recorded',
+        authority: input.authority ?? 'user_behavior',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload: { item_id: input.itemId, decision: input.decision, reason, status },
+        result: { status, decisionId },
+      });
+      return { ...event, status, decisionId };
+    });
+  }
+
+  recordFeedback(input: FeedbackInput): FeedbackResult {
+    const feedbackType = input.feedbackType ?? 'implicit';
+    const rating = input.rating === undefined || input.rating === null ? null : Number(input.rating);
+    if (rating !== null && !Number.isFinite(rating)) throw new BadRequestError('rating must be a number');
+    const comment = input.comment ?? null;
+    const contentHash = hashContent({
+      kind: 'feedback.recorded',
+      decisionId: input.decisionId ?? null,
+      feedbackType,
+      rating,
+      comment,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<FeedbackData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const feedbackId = crypto.randomUUID();
+      const at = nowIso();
+      sql
+        .prepare(
+          `INSERT INTO feedback (id, decision_id, feedback_type, rating, comment, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(feedbackId, input.decisionId ?? null, feedbackType, rating, comment, at);
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'feedback',
+        aggregateId: feedbackId,
+        kind: 'feedback.recorded',
+        authority: input.authority ?? 'user_behavior',
+        occurredAt: input.occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload: { decision_id: input.decisionId ?? null, feedback_type: feedbackType, rating, comment },
+        result: { feedbackId },
+      });
+      return { ...event, feedbackId };
+    });
+  }
+
+  recordDelivery(input: DeliveryInput): DeliveryResult {
+    const status = input.status ?? 'delivered';
+    if (!DELIVERY_STATUSES.has(status)) throw new BadRequestError(`invalid delivery status: ${status}`);
+    const contentHash = hashContent({
+      kind: status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered',
+      nudgeId: input.nudgeId,
+      status,
+      channel: input.channel ?? null,
+      receiptId: input.receiptId ?? null,
+    });
+
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<DeliveryData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const nudge = sql
+        .prepare('SELECT id, channel, item_id FROM nudges WHERE id = ?')
+        .get<{ id: string; channel: string; item_id: string }>(input.nudgeId);
+      if (!nudge) throw new NotFoundError('nudge not found');
+
+      const occurredAt = input.occurredAt === undefined ? nowIso() : timestamp(input.occurredAt);
+      if (status === 'delivered') {
+        sql.prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?) WHERE id = ?').run(occurredAt, input.nudgeId);
+      } else if (status === 'opened') {
+        sql
+          .prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?), opened_at = COALESCE(opened_at, ?) WHERE id = ?')
+          .run(occurredAt, occurredAt, input.nudgeId);
+      }
+      const kind = status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered';
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'nudge',
+        aggregateId: input.nudgeId,
+        kind,
+        authority: 'delivery_receipt',
+        occurredAt,
+        source: input.behaviorSource,
+        contentHash,
+        payload: {
+          item_id: nudge.item_id,
+          channel: input.channel ?? nudge.channel,
+          status,
+          receipt_id: input.receiptId ?? null,
+        },
+        result: { status },
+      });
+      return { ...event, status };
+    });
+  }
+
+  cancelFromSource(input: CancelFromSourceInput): CancelFromSourceResult {
+    const source = input.source;
+    if (!source || typeof source.type !== 'string' || typeof source.id !== 'string' || !source.type || !source.id) {
+      throw new BadRequestError('source type and id are required');
+    }
+    const eventSource = input.behaviorSource ?? sourceAsBehaviorSource(source);
+    const contentHash = hashContent({ kind: 'item.cancelled', source, behaviorSource: eventSource ?? null });
+    return this.storage.transaction(() => {
+      const sql = this.storage.sql;
+      const replay = replayEvent<CancelData>(sql, input.eventId, contentHash);
+      if (replay) return replay;
+
+      const link = sql
+        .prepare('SELECT item_id FROM source_links WHERE source_type = ? AND source_id = ?')
+        .get<{ item_id: string }>(source.type, source.id);
+      if (!link) return { cancelled: false };
+
+      const item = getItem(sql, link.item_id);
+      if (!item) return { cancelled: false };
+      if (item.status === 'cancelled') return { cancelled: true };
+
+      const at = nowIso();
+      sql
+        .prepare("UPDATE items SET status = 'cancelled', closed_at = ?, updated_at = ? WHERE id = ?")
+        .run(at, at, link.item_id);
+      sql
+        .prepare("UPDATE windows SET status = 'cancelled' WHERE item_id = ? AND status IN ('candidate', 'served')")
+        .run(link.item_id);
+      sql
+        .prepare("UPDATE nudges SET status = 'cancelled' WHERE item_id = ? AND status = 'scheduled'")
+        .run(link.item_id);
+
+      const event = appendEvent(sql, {
+        eventId: input.eventId,
+        aggregateType: 'item',
+        aggregateId: link.item_id,
+        kind: 'item.cancelled',
+        authority: input.authority ?? 'system_fact',
+        occurredAt: input.occurredAt,
+        source: eventSource,
+        contentHash,
+        payload: { previous_status: item.status },
+        result: { cancelled: true },
+      });
+      return { ...event, cancelled: true };
+    });
+  }
+}
