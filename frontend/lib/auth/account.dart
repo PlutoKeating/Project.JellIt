@@ -5,11 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// PlutoKeating 账号（作者各产品共用的统一账号，`id.plutokeating.beer`）。
+import '../core/config/app_config.dart';
+
+/// CausallyID（三产品统一账号，issuer 由 [AppConfig] 配置，生产默认 `id.causally.xyz`）。
 ///
 /// 登录走标准的 OpenID Connect 授权码 + PKCE（flutter_appauth：Android 用 Custom Tabs，iOS 用
-/// ASWebAuthenticationSession），打开的就是账号服务的登录页：邮箱验证码、通行密钥、GitHub 三选一，
-/// 第一次用自动建账号。App 自己不处理密码或验证码。
+/// ASWebAuthenticationSession），打开的就是 CausallyID 的登录页。App 自己不处理密码或验证码。
 ///
 /// 令牌只存在系统的安全存储里（Android Keystore / iOS Keychain）：
 /// - 访问令牌（1 小时）给后端用，快过期时用刷新令牌（30 天，滑动）静默换新；
@@ -21,14 +22,28 @@ class Account extends ChangeNotifier {
 
   static final Account instance = Account._();
 
-  static const issuer = 'https://id.plutokeating.beer/';
-  static const discoveryUrl = 'https://id.plutokeating.beer/.well-known/openid-configuration';
-  static const clientId = 'jnify-app';
-  static const redirectUrl = 'com.plutokeating.jnify://callback';
-  static const settingsUrl = 'https://id.plutokeating.beer/settings';
-  static const scopes = ['openid', 'profile', 'email', 'offline_access', 'jnify.items.read', 'jnify.items.write'];
+  static String get issuer {
+    final raw = AppConfig.instance.causallyIssuer;
+    return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
 
-  static const _kAccess = 'pk.access', _kRefresh = 'pk.refresh', _kId = 'pk.id', _kExpiry = 'pk.expiry';
+  static String get discoveryUrl => '$issuer/.well-known/openid-configuration';
+  static const clientId = 'jellit-app';
+  static const redirectUrl = 'com.plutokeating.jnify://callback';
+  static String get settingsUrl => '$issuer/settings';
+  static const scopes = [
+    'openid',
+    'profile',
+    'email',
+    'offline_access',
+    'jellit.items.read',
+    'jellit.items.write',
+  ];
+
+  static const _kAccess = 'jellit.access',
+      _kRefresh = 'jellit.refresh',
+      _kId = 'jellit.id',
+      _kExpiry = 'jellit.expiry';
 
   final FlutterAppAuth _appAuth;
   final FlutterSecureStorage _storage;

@@ -3,8 +3,12 @@ export interface Env {
   JNIFY_DATA_URL: string;
   /** jnify-data 的服务密钥（Worker secret；与服务器上 data/.env 的 JNIFY_DATA_KEY 相同） */
   JNIFY_DATA_KEY: string;
-  /** 账号服务（PlutoKeating 账号，OIDC issuer），缺省 https://id.plutokeating.beer/ */
-  ID_ISSUER?: string;
+  /** CausallyID（三产品统一账号服务）的 OIDC issuer，例如 https://id.causally.xyz */
+  CAUSALLY_ISSUER?: string;
+  /** 在 CausallyID 登记了 JellIt 的客户端 ID，逗号分隔（jellit-app,jellit-web） */
+  CAUSALLY_CLIENT_IDS?: string;
+  /** D1：跨用户索引与 deleted_subs；绑定在后续任务加入 */
+  DB?: D1Database;
   APP_ENV?: string;
   APP_VERSION?: string;
   CORS_ORIGINS?: string;
@@ -31,7 +35,7 @@ export interface Env {
 export const DEFAULTS = {
   APP_ENV: 'development',
   APP_VERSION: '0.1.0',
-  CORS_ORIGINS: '*',
+  CORS_ORIGINS: 'https://jellit.plutokeating.beer',
   LOG_LEVEL: 'info',
   RATE_LIMIT_PER_MINUTE: 60,
   QUIET_HOURS_START: '23:30',

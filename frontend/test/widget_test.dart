@@ -53,11 +53,11 @@ void main() {
       expect(strings, contains('<string name="app_name">JellIt</string>'));
     });
 
-    test('OIDC client ID 与 jnify scope 保持不变', () {
-      expect(Account.clientId, 'jnify-app');
+    test('OIDC client ID 使用 jellit-app，scope 使用 jellit.items', () {
+      expect(Account.clientId, 'jellit-app');
       expect(
         Account.scopes,
-        containsAll(<String>['jnify.items.read', 'jnify.items.write']),
+        containsAll(<String>['jellit.items.read', 'jellit.items.write']),
       );
     });
 

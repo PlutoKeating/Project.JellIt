@@ -39,12 +39,19 @@ describe('integration e2e（Worker + jnify-data）', () => {
     const data = await listen(createApp(db, KEY).fetch);
     const { publicKey, privateKey } = await generateKeyPair('RS256');
     const jwks = JSON.stringify({ keys: [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }] });
-    const id = await listen(() => new Response(jwks, { headers: { 'Content-Type': 'application/json' } }));
+    const id = await listen((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === '/.well-known/openid-configuration') {
+        const base = `${url.protocol}//${url.host}`;
+        return Response.json({ issuer: `${base}/`, jwks_uri: `${base}/.well-known/jwks.json` });
+      }
+      return new Response(jwks, { headers: { 'Content-Type': 'application/json' } });
+    });
     servers.push(data.server, id.server);
     const issuer = `${id.url}/`;
-    token = await new SignJWT({ sub: userId, client_id: 'jnify-app', scp: ['openid', 'jnify.items.read', 'jnify.items.write'] })
+    token = await new SignJWT({ sub: userId, client_id: 'jellit-app', scp: ['openid', 'jellit.items.read', 'jellit.items.write'] })
       .setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(issuer).setIssuedAt().setExpirationTime('1h').sign(privateKey);
-    env = { JNIFY_DATA_URL: data.url, JNIFY_DATA_KEY: KEY, ID_ISSUER: issuer, QUIET_HOURS_START: '23:30', QUIET_HOURS_END: '08:30', MAX_NUDGE_BUDGET: '3' } as never;
+    env = { JNIFY_DATA_URL: data.url, JNIFY_DATA_KEY: KEY, CAUSALLY_ISSUER: issuer, CAUSALLY_CLIENT_IDS: 'jellit-app,jellit-web', QUIET_HOURS_START: '23:30', QUIET_HOURS_END: '08:30', MAX_NUDGE_BUDGET: '3' } as never;
     app = makeApp(env);
   });
   afterAll(() => { for (const s of servers) s.close(); db.close(); });

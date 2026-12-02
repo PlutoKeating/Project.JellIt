@@ -3,21 +3,25 @@ main = "src/index.ts"
 compatibility_date = "2026-08-01"
 compatibility_flags = ["nodejs_compat"] # Worker 告警 SMTP 客户端使用 node:net/tls
 workers_dev = true
-# 唯一的对外地址 jnify.plutokeating.beer：官网与接口同一个 Worker（Worker 的自定义域名，在 Cloudflare 上绑定，不写在这里——
-# 写在这里会要求部署用的令牌有该域名区域的权限）。不再用 Pages 与其他域名。
+# 唯一的对外地址 jellit.plutokeating.beer（Cloudflare Pages 官网 + 同域 Worker Route 接管 API）。
+# 自定义域在 Cloudflare 上绑定，不写在这里——写在这里会要求部署用的令牌有该域名区域的权限。
 
 # 官网（website/ 构建产物）由同一个 Worker 托管：接口路径先进 Worker，其余是静态页，子路由回退到 index.html
 [assets]
 directory = "../website/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/v1/*", "/admin", "/admin/*", "/health"]
+run_worker_first = ["/v1/*", "/api/*", "/admin", "/admin/*", "/health"]
 
 
 [vars]
 APP_ENV = "production"
 APP_VERSION = "0.3.0"
-CORS_ORIGINS = "*"
+# 浏览器只接受 JellIt 自己的来源；Host 由同域 Worker Route 限定。
+CORS_ORIGINS = "https://jellit.plutokeating.beer"
+# 统一账号：CausallyID（生产 issuer）。账号删除推送到 /api/auth/events。
+CAUSALLY_ISSUER = "https://id.causally.xyz"
+CAUSALLY_CLIENT_IDS = "jellit-app,jellit-web"
 LOG_LEVEL = "info"
 RATE_LIMIT_PER_MINUTE = "60"
 QUIET_HOURS_START = "23:30"
@@ -26,4 +30,5 @@ MAX_NUDGE_BUDGET = "3"
 LLM_API_BASE = ""
 LLM_MODEL = ""
 # 注意：JNIFY_DATA_URL / JNIFY_DATA_KEY（jnify-data 数据服务）及 SMTP/Admin/外部服务凭据为 Worker secrets，
-# 不写入本文件；本地开发放 .dev.vars（已被 .gitignore 忽略）。登录校验用的账号服务地址 ID_ISSUER 缺省为 https://id.plutokeating.beer/。
+# 不写入本文件；本地开发放 .dev.vars（已被 .gitignore 忽略）。登录校验用 CAUSALLY_ISSUER 与 CAUSALLY_CLIENT_IDS。
+# D1 绑定的 deleted_subs 在后续任务加入；加入前 /api/auth/events 返回 500（server misconfigured）。

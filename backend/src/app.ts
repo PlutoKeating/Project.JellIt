@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import type { Env } from './config';
-import { num } from './config';
+import { DEFAULTS, num } from './config';
 import { ensureUser, requireAuth } from './lib/auth';
 import { slidingWindow } from './lib/rate-limit';
 import { makeDb, type Db } from './db';
@@ -18,12 +18,13 @@ import { jennifer } from './routes/jennifer';
 import { metrics } from './routes/metrics';
 import { geo } from './routes/geo';
 import { rhythm } from './routes/rhythm';
+import { authEvents } from './routes/auth-events';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; db: Db } };
 
 export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  app.use('*', cors({ origin: (env.CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()) }));
+  app.use('*', cors({ origin: (env.CORS_ORIGINS ?? DEFAULTS.CORS_ORIGINS).split(',').map((s) => s.trim()) }));
 
   // 先鉴权（拿到 userId 再限流，按用户计；未鉴权不建连）
   app.use('/v1/*', requireAuth);
@@ -47,6 +48,7 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.notFound((c) => c.json({ detail: 'not found' }, 404));
 
   app.route('/', health);
+  app.route('/', authEvents);
   app.route('/v1/items', items);
   app.route('/v1/now', now);
   app.route('/v1/signals', signals);
