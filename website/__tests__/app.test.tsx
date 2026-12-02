@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LangProvider } from '../src/i18n';
 import App from '../src/App';
@@ -52,6 +52,36 @@ describe('App routing', () => {
     expect(screen.getByText('可晚点')).toBeInTheDocument();
   });
 
+  it('does not render literal Markdown emphasis markers in English', () => {
+    localStorage.setItem('jnify-lang', 'en');
+    renderApp('/');
+    expect(document.body.textContent).not.toMatch(/\*/);
+    expect(screen.getByText(/why now/)).toBeInTheDocument();
+    expect(screen.getByText(/choice and a comfortable moment/)).toBeInTheDocument();
+  });
+
+  it('uses a sane heading order on home', () => {
+    renderApp('/');
+    const levels = screen.getAllByRole('heading').map((heading) => Number(heading.tagName.slice(1)));
+    expect(levels[0]).toBe(1);
+    expect(levels[1]).toBe(2);
+  });
+
+  it('gives the primary CTA an immediate, non-transitioning focus ring', () => {
+    renderApp('/');
+    const cta = screen.getByRole('link', { name: '把一件小事交给 Jennifer' });
+    expect(cta.className).not.toContain('transition-colors');
+  });
+
+  it('gives mobile footer links and the language toggle 44px touch targets', () => {
+    renderApp('/');
+    const footer = screen.getByRole('contentinfo');
+    for (const name of ['首页', '功能详解', '下载', '隐私政策', '官网']) {
+      expect(within(footer).getByRole('link', { name })).toHaveClass('min-h-11');
+    }
+    expect(screen.getByRole('button', { name: /当前语言/ })).toHaveClass('min-h-11');
+  });
+
   it('exposes exactly one h1 on every route', async () => {
     for (const path of ['/', '/features', '/download']) {
       const { unmount } = renderApp(path);
@@ -74,9 +104,10 @@ describe('App routing', () => {
     expect(screen.getByText(/Jennifer 会做什么/)).toBeInTheDocument();
   });
 
-  it('resolves the download route', () => {
+  it('resolves the download route', async () => {
     renderApp('/download');
     expect(screen.getByText(/下载 JellIt/)).toBeInTheDocument();
+    await screen.findByText(/无法获取版本信息/);
   });
 
   it('explains the JellIt name story', () => {

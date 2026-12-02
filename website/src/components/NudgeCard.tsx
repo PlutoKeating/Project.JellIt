@@ -28,7 +28,7 @@ export default function NudgeCard() {
           {t('nudge.illustrative', lang)}
         </span>
       </div>
-      <h3 className="mt-3 text-2xl font-extrabold text-ink">{t('nudge.title', lang)}</h3>
+      <h2 className="mt-3 text-2xl font-extrabold text-ink">{t('nudge.title', lang)}</h2>
       <p className="mt-3 text-[15px] leading-relaxed text-sub">{t('nudge.reason', lang)}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {CHIPS.map((chip) => (

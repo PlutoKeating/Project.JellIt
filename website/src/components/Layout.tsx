@@ -42,7 +42,7 @@ export default function Layout() {
               to={tab.to}
               end={tab.to === '/'}
               className={({ isActive }) =>
-                `flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                `flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-[background-color,border-color,color,filter] ${
                   isActive ? 'text-accent-strong' : 'text-sub'
                 }`
               }

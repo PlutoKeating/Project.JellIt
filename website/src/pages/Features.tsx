@@ -99,7 +99,7 @@ export default function Features() {
       </Section>
 
       <div className="pb-24 text-center">
-        <Link to="/download" className="inline-flex min-h-12 items-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-colors hover:brightness-95">
+        <Link to="/download" className="inline-flex min-h-12 items-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95">
           {t('cta.button', lang)}
         </Link>
       </div>

@@ -41,7 +41,7 @@ export default function Download() {
           <button
             type="button"
             onClick={refetch}
-            className="mt-4 inline-flex min-h-11 items-center rounded-full border border-line bg-paper px-5 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
+            className="mt-4 inline-flex min-h-11 items-center rounded-full border border-line bg-paper px-5 text-sm font-semibold text-ink transition-[background-color,border-color,color,filter] hover:border-accent hover:text-accent-strong"
           >
             {t('download.retry', lang)}
           </button>
@@ -81,20 +81,20 @@ export default function Download() {
           <a
             href={apk.browser_download_url}
             download
-            className="group flex items-center justify-between gap-4 rounded-3xl border border-line bg-card p-6 transition-colors hover:border-accent"
+            className="group flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-line bg-card p-6 transition-[background-color,border-color,color,filter] hover:border-accent"
           >
-            <div className="flex items-center gap-4">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-xl" aria-hidden="true">
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-xl" aria-hidden="true">
                 📱
               </span>
-              <div>
-                <p className="font-bold text-ink">{apk.name}</p>
+              <div className="min-w-0">
+                <p className="whitespace-nowrap font-bold text-ink">{apk.name}</p>
                 <p className="text-xs text-mute">
                   {t('download.size', lang)} {formatSize(apk.size)}
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-accent-strong px-4 py-2 text-xs font-bold text-white">{t('download.recommended', lang)} ↓</span>
+            <span className="ml-auto shrink-0 rounded-full bg-accent-strong px-4 py-2 text-xs font-bold text-white">{t('download.recommended', lang)} ↓</span>
           </a>
         ) : (
           <p className="text-sm text-sub">{t('download.error', lang)}</p>
@@ -104,21 +104,21 @@ export default function Download() {
           <a
             href={aab.browser_download_url}
             download
-            className="group mt-3 flex items-center justify-between gap-4 rounded-3xl border border-line bg-card p-6 transition-colors hover:border-accent"
+            className="group mt-3 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-line bg-card p-6 transition-[background-color,border-color,color,filter] hover:border-accent"
           >
-            <div className="flex items-center gap-4">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-card text-xl" aria-hidden="true">
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-card text-xl" aria-hidden="true">
                 🛒
               </span>
-              <div>
-                <p className="font-bold text-ink">{aab.name}</p>
+              <div className="min-w-0">
+                <p className="whitespace-nowrap font-bold text-ink">{aab.name}</p>
                 <p className="text-xs text-mute">
                   {t('download.play', lang)} · {t('download.size', lang)}{' '}
                   {formatSize(aab.size)}
                 </p>
               </div>
             </div>
-            <span className="text-mute">↓</span>
+            <span className="ml-auto shrink-0 text-mute">↓</span>
           </a>
         )}
 
@@ -126,6 +126,7 @@ export default function Download() {
       </Section>
 
       <Section title={t('download.releaseNotes', lang)}>
+        <p className="mb-4 max-w-2xl text-xs leading-relaxed text-sub">{t('download.historyNote', lang)}</p>
         <ReleaseNote body={release.body} />
       </Section>
 

@@ -38,13 +38,13 @@ export default function Home() {
         <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             to="/download"
-            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-colors hover:brightness-95"
+            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95"
           >
             {t('hero.ctaPrimary', lang)}
           </Link>
           <Link
             to="/features"
-            className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-card px-6 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
+            className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-card px-6 text-sm font-semibold text-ink transition-[background-color,border-color,color,filter] hover:border-accent hover:text-accent-strong"
           >
             {t('hero.ctaSecondary', lang)}
           </Link>
@@ -119,7 +119,7 @@ export default function Home() {
         <p className="mt-3 text-sm text-sub">{t('cta.sub', lang)}</p>
         <Link
           to="/download"
-          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-full bg-accent-strong px-7 text-sm font-bold text-white transition-colors hover:brightness-95"
+          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-full bg-accent-strong px-7 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95"
         >
           {t('cta.button', lang)}
         </Link>

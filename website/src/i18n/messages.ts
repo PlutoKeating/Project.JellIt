@@ -90,7 +90,7 @@ export const messages: Messages = {
   'signals.deadlineD': { zh: '还剩 10 天，来得及，不是来不及', en: '10 days left — enough, not “too late”' },
   'signals.reason': {
     zh: '每次出现，她都会告诉你「为什么是现在」——没有理由，她就不出现。',
-    en: 'Every time she appears, she tells you *why now* — no reason, no nudge.',
+    en: 'Every time she appears, she tells you “why now” — no reason, no nudge.',
   },
 
   // 四个决定（核心）
@@ -124,7 +124,7 @@ export const messages: Messages = {
   'scenario.bill.title': { zh: '信用卡账单 · 月底才到期', en: 'Credit-card bill · due end of month' },
   'scenario.bill.body': {
     zh: '现在才月初，月底还早。账单进来当天，她只说一句：「我帮您记下了，不会打扰您。」9 月 20 日，她轻轻弹出：「老板，那笔账单还有 10 天。现在手头宽裕吗？顺手的话 2 分钟就能搞定；在等工资的话，我 25 号再提醒您。」她没说「你该还钱了」，而是把决策权和舒服的时机一起递过来。',
-    en: 'It’s early in the month; the end is far off. On arrival she says only: “Noted — I won’t bother you.” On the 20th she slips in: “Boss, that bill is 10 days out. Cash handy? 2 min and it’s done. Waiting for payday? I’ll nudge you on the 25th.” She never says “pay up” — she hands you the choice *and* a comfortable moment.',
+    en: 'It’s early in the month; the end is far off. On arrival she says only: “Noted — I won’t bother you.” On the 20th she slips in: “Boss, that bill is 10 days out. Cash handy? 2 min and it’s done. Waiting for payday? I’ll nudge you on the 25th.” She never says “pay up” — she hands you the choice and a comfortable moment.',
   },
   'scenario.xm.title': { zh: '回小明 · 过两天再回', en: 'Reply to Xiaoming · “in a couple days”' },
   'scenario.xm.body': {
@@ -256,6 +256,10 @@ export const messages: Messages = {
   'download.play': { zh: 'Google Play（AAB 上架）', en: 'Google Play (AAB listing)' },
   'download.ios': { zh: 'iOS 未签名归档，需 Apple 证书后分发。', en: 'iOS archive is unsigned; needs an Apple cert before distribution.' },
   'download.releaseNotes': { zh: '版本发布说明', en: 'Release notes' },
+  'download.historyNote': {
+    zh: '以下为 GitHub 发布的原始版本记录，可能仍使用旧产品名 J-nify。',
+    en: 'The release record below is shown as published on GitHub; it is historical and may still use the former product name, J-nify.',
+  },
   'download.loading': { zh: '正在同步最新版本…', en: 'Syncing the latest version…' },
   'download.error': { zh: '暂时无法获取版本信息，请稍后再试。', en: 'Couldn’t fetch version info. Please try again shortly.' },
   'download.retry': { zh: '重试', en: 'Retry' },

@@ -22,7 +22,7 @@ export default function Header() {
               to={it.to}
               end={it.to === '/'}
               className={({ isActive }) =>
-                `rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                `rounded-full px-3 py-1.5 text-sm font-medium transition-[background-color,border-color,color,filter] ${
                   isActive ? 'bg-accent-soft text-accent-strong' : 'text-sub hover:text-ink'
                 }`
               }

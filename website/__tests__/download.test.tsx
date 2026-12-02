@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { LangProvider } from '../src/i18n';
 import Download from '../src/pages/Download';
@@ -58,6 +58,21 @@ describe('Download page', () => {
     );
   });
 
+  it('labels release notes as a historical GitHub record', async () => {
+    mockFetch(release);
+    renderDownload();
+    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+    expect(screen.getByText(/GitHub 发布的原始版本记录/)).toBeInTheDocument();
+    expect(screen.getByText(/旧产品名 J-nify/)).toBeInTheDocument();
+  });
+
+  it('keeps the APK filename on one line', async () => {
+    mockFetch(release);
+    renderDownload();
+    await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
+    expect(screen.getByText('app-release.apk')).toHaveClass('whitespace-nowrap');
+  });
+
   it('renders release notes markdown', async () => {
     mockFetch(release);
     renderDownload();
@@ -71,7 +86,7 @@ describe('Download page', () => {
     renderDownload();
     await waitFor(() => expect(screen.getByText(/无法获取版本信息/)).toBeInTheDocument());
     spy.mockResolvedValue({ ok: true, json: async () => release } as Response);
-    (await screen.findByText('重试')).click();
+    fireEvent.click(await screen.findByText('重试'));
     await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
   });
 });
