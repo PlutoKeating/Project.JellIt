@@ -152,6 +152,44 @@ test('2 -> 3 withdrawal: original producer receipt cannot replay; reader refuses
   assert.equal((await fetch(url)).status,404);
 });
 
+test('standalone GC after withdrawal retires A without replaying C or collecting the next candidate',async t=>{
+  const {send,bucket,origin}=await runtime(t);
+  const runner=await import('./runner.mjs');
+  const [a,b,c,d]=[fixture.stable,fixture.preview,...[7,8].map(n=>({...fixture.preview,version:`v1.0.${n}`,sequence:n}))];
+  const put=async(r,source=r,limit=2)=>{
+    assert.equal((await send('/begin',{method:'POST',body:JSON.stringify(r)})).status,200);
+    for(const f of r.files.slice(0,limit)) assert.equal((await send(`/${r.version}/${f.name}`,{method:'PUT',body:`${source.version}:${f.name.slice(-3)}`})).status,200);
+  };
+  for(const r of [a,b,c]){
+    await put(r,r===c?b:r);
+    assert.equal((await send(`/${r.version}/commit`,{method:'POST'})).status,200);
+  }
+  const state=async()=> (await send('/state')).json();
+  const before=await state();
+  assert.equal((await send('/withdraw',{method:'POST',headers:{authorization:'Bearer local-withdraw','if-match':before.etag},body:JSON.stringify({generation:3,version:b.version})})).status,200);
+  const after=await state();assert.equal(after.generation,4);
+  assert.equal((await send(`/${c.version}/clean/3`,{method:'POST'})).status,409);
+  await put(d,b,1);
+  const assertHidden=async()=>{
+    for(const r of [a,b,d]) for(const init of [{},{method:'HEAD'},{headers:{range:'bytes=0-1'}}]){
+      assert.equal((await fetch(`${origin}/api/releases/files/${r.version}/app-release.apk`,init)).status,404);
+    }
+  };
+  await assertHidden();
+  for(const f of a.files) assert.ok(await bucket.head(`files/${a.version}/${f.name}`));
+  const gc=({etag,generation})=>send('/gc',{method:'POST',headers:{'if-match':etag},body:JSON.stringify({generation})});
+  assert.equal((await gc(before)).status,412);
+  for(let i=0;i<2;i++){
+    await runner.collectGarbage(send);
+    assert.deepEqual(await state(),after);
+    for(const f of a.files) assert.equal(await bucket.head(`files/${a.version}/${f.name}`),null);
+    assert.ok(await bucket.head(`files/${d.version}/app-release.apk`));
+    assert.equal((await fetch(`${origin}/api/releases/files/${c.version}/app-release.apk`)).status,200);
+  }
+  assert.equal((await send(`/${b.version}/commit`,{method:'POST'})).status,409);
+  await assertHidden();
+});
+
 // Opt-in: the public signed tag assets are never checked into the repository.
 test.skipIf(!process.env.JELLIT_SIGNED_SAMPLES)('verify and publish three historical signed releases; read back every native checksum and byte',async t=>{
   const {execFileSync}=await import('node:child_process');

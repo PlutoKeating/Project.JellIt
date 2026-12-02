@@ -21,11 +21,43 @@ async function intact(b: R2Bucket, release: Release | null) {
 const same = (a: unknown,b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const valid = (r: Release) => isChannels({schemaVersion:1,product:'jellit',generation:1,preview:r,stable:null}) && r?.files.length === 2;
 
+// A version's immutable receipt prevents its path from becoming live again after
+// its base generation is gone. GC never creates receipts or changes channels.
+async function sweep(b:R2Bucket, index:Channels, etag:string) {
+  if (!await intact(b,index.stable) || !await intact(b,index.preview)) return conflict();
+  const current = async () => (await b.head('channels.json'))?.etag === etag;
+  let cursor: string | undefined;
+  do {
+    const page = await b.list({prefix:'files/',cursor});
+    for (const {key:objectKey} of page.objects) {
+      const m = /^files\/(v\d+\.\d+\.\d+)\/(app-release\.(?:apk|aab))$/.exec(objectKey);
+      if (!m) return conflict();
+      if ([index.preview?.version,index.stable?.version].includes(m[1])) continue;
+      const old = await (await b.get(key(m[1])))?.json<Receipt>();
+      if (!old || !valid(old.release) || old.release.version !== m[1] || !Number.isSafeInteger(old.generation) || old.generation < 0 ||
+          (old.generation === 0 ? old.base !== null : !old.base || typeof old.base !== 'string')) return conflict();
+      if (old.generation >= index.generation) continue;
+      const f = old.release.files.find(f=>f.name === m[2]);
+      const obj = await b.head(objectKey);
+      if (!obj) continue; // Another collector may have completed this deletion.
+      if (!f || !match(obj,f) || !await current()) return conflict();
+      await b.delete(objectKey);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return await current() ? Response.json({cleaned:index.generation}) : conflict();
+}
+
 async function handle(req: Request, b: R2Bucket) {
   const path = new URL(req.url).pathname;
   const {index,etag} = await snapshot(b);
   const generation = index?.generation ?? 0;
   if (path === '/state' && req.method === 'GET') return Response.json({generation,etag:etag ? `"${etag}"` : null});
+  if (path === '/gc' && req.method === 'POST') {
+    const {generation:expected} = await req.json<{generation:number}>();
+    if (!index || !etag || expected !== generation || req.headers.get('if-match') !== `"${etag}"`) return new Response(null,{status:412});
+    return sweep(b,index,etag);
+  }
   if (path === '/withdraw' && req.method === 'POST') {
     const input = await req.json<{generation:number;version:string}>();
     const expected = req.headers.get('if-match');
@@ -57,26 +89,8 @@ async function handle(req: Request, b: R2Bucket) {
   if (!receipt || !valid(receipt.release) || receipt.release.version !== version) return conflict();
   const {release} = receipt;
   if (target && req.method === 'POST') {
-    if (!index || !same(index.preview,release) || generation !== receipt.generation+1 || generation !== Number(target)) return conflict();
-    if (!await intact(b,index.stable) || !await intact(b,release)) return conflict();
-    // Only retire immutable, journalled versions already fenced out by this commit.
-    // A later writer can never reuse their paths (receipt.base pins the original generation).
-    let cursor: string | undefined;
-    do {
-      const page = await b.list({prefix:'files/',cursor});
-      for (const {key:objectKey} of page.objects) {
-        const m = /^files\/(v\d+\.\d+\.\d+)\/(app-release\.(?:apk|aab))$/.exec(objectKey);
-        if (!m) return conflict();
-        if ([version,index.stable?.version].includes(m[1])) continue;
-        const old = await (await b.get(key(m[1])))?.json<Receipt>();
-        if (!old || !valid(old.release) || old.release.version !== m[1] || !Number.isSafeInteger(old.generation)) return conflict();
-        if (old.generation >= generation) continue; // candidate prepared for the next commit
-        if ((await b.head('channels.json'))?.etag !== etag) return conflict();
-        await b.delete(objectKey);
-      }
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor);
-    return Response.json({cleaned:generation});
+    if (!index || !etag || !same(index.preview,release) || generation !== receipt.generation+1 || generation !== Number(target)) return conflict();
+    return sweep(b,index,etag);
   }
   if (receipt.base !== etag || receipt.generation !== generation) return conflict();
   const file = release.files.find(f=>f.name === op);

@@ -32,11 +32,25 @@ export async function publish(release, folder, send) {
   console.log(`cleanup confirmed: generation ${cleaned}`);
 }
 
+export async function collectGarbage(send) {
+  const state=await send('/state',{method:'GET'});
+  if (!state.ok) throw Error(`/state: HTTP ${state.status}`);
+  const {etag,generation}=await state.json();
+  const result=await send('/gc',{method:'POST',headers:{'if-match':etag},body:JSON.stringify({generation})});
+  if (!result.ok) throw Error(`/gc: HTTP ${result.status}`);
+  if ((await result.json()).cleaned !== generation) throw Error('GC not confirmed');
+  console.log(`GC confirmed: generation ${generation}`);
+}
+
 if (import.meta.main) {
   const folder=process.argv[2];
   const origin=new URL(process.env.JELLIT_PUBLISH_ORIGIN);
   if(origin.protocol !== 'https:' || !process.env.JELLIT_PUBLISH_TOKEN) throw Error('private HTTPS writer required');
-  const manifest=JSON.parse(await readFile(join(folder,'release.json'),'utf8'));
-  if (manifest.version !== process.env.GITHUB_REF_NAME) throw Error('artifact/tag mismatch');
-  await publish(manifest,folder,(path,init)=>fetch(origin.origin+path,{...init,redirect:'error',headers:{authorization:`Bearer ${process.env.JELLIT_PUBLISH_TOKEN}`}}));
+  const send=(path,init)=>fetch(origin.origin+path,{...init,redirect:'error',headers:{...init.headers,authorization:`Bearer ${process.env.JELLIT_PUBLISH_TOKEN}`}});
+  if (folder === '--gc') await collectGarbage(send);
+  else {
+    const manifest=JSON.parse(await readFile(join(folder,'release.json'),'utf8'));
+    if (manifest.version !== process.env.GITHUB_REF_NAME) throw Error('artifact/tag mismatch');
+    await publish(manifest,folder,send);
+  }
 }
