@@ -86,21 +86,29 @@ export interface BehaviorScope {
   purpose: 'behavior_evidence';
 }
 
-export interface BehaviorEventSpec {
-  eventId?: string;
+export interface EventEnvelopeInput {
   aggregateType: BehaviorAggregateType;
   aggregateId: string;
   kind: string;
   authority: BehaviorAuthority;
-  occurredAt?: string | Date | number;
   source?: BehaviorSource;
   scope?: BehaviorScope;
   payload?: Record<string, unknown> | null;
   tombstone?: boolean;
   /** 只参与幂等摘要、不落行为事件的领域输入（正文、提醒标题、选项等）。 */
   content?: unknown;
+}
+
+export interface BehaviorEventSpec extends EventEnvelopeInput {
+  eventId?: string;
+  occurredAt?: string | Date | number;
   /** 只存消费方可见的 ID/状态/修订摘要，绝不存事项正文。 */
   result?: Record<string, unknown> | null;
+  /**
+   * 只用调用方输入构造的幂等信封；存在时摘要只看它。
+   * 用于避免为了拿 domain 字段而在 replay 之前查 nudge/source_links。
+   */
+  idempotency?: EventEnvelopeInput;
 }
 
 export interface EventEnvelope {
@@ -157,24 +165,24 @@ export function hashContent(value: unknown): string {
  * tombstone 与 schema 版本。occurredAt 与本地分配的 cursor/revision 不进摘要。
  * 聚合 ID 必须在调用前生成好；同一 event_id 换一个聚合 ID 必须冲突，不能重放。
  */
-export function eventEnvelope(spec: BehaviorEventSpec): EventEnvelope {
-  const tombstone = spec.tombstone === true;
+export function eventEnvelope(input: EventEnvelopeInput): EventEnvelope {
+  const tombstone = input.tombstone === true;
   return {
     schemaVersion: BEHAVIOR_SCHEMA_VERSION,
-    aggregateType: spec.aggregateType,
-    aggregateId: spec.aggregateId,
-    kind: spec.kind,
-    authority: spec.authority,
-    source: spec.source ?? null,
-    scope: spec.scope ?? null,
-    payload: tombstone ? null : (spec.payload ?? null),
+    aggregateType: input.aggregateType,
+    aggregateId: input.aggregateId,
+    kind: input.kind,
+    authority: input.authority,
+    source: input.source ?? null,
+    scope: input.scope ?? null,
+    payload: tombstone ? null : (input.payload ?? null),
     tombstone,
-    content: spec.content ?? null,
+    content: input.content ?? null,
   };
 }
 
-export function hashEventEnvelope(spec: BehaviorEventSpec): string {
-  return hashContent(eventEnvelope(spec));
+export function hashEventEnvelope(input: EventEnvelopeInput): string {
+  return hashContent(eventEnvelope(input));
 }
 
 export function timestamp(value: string | Date | number): string {
@@ -207,7 +215,7 @@ export function replayEvent<T extends Record<string, unknown>>(
   if (!eventId) return null;
   const row = findEvent(sql, eventId);
   if (!row) return null;
-  const contentHash = hashEventEnvelope(spec);
+  const contentHash = hashEventEnvelope(spec.idempotency ?? spec);
   if (row.content_hash !== contentHash) {
     throw new ConflictError(`event_id already exists with different content: ${eventId}`);
   }
@@ -227,7 +235,7 @@ export function appendEvent(sql: SqlDb, spec: BehaviorEventSpec): BehaviorEventR
     throw new BadRequestError('tombstones cannot carry content');
   }
   const payload = tombstone ? null : (spec.payload ?? null);
-  const contentHash = hashEventEnvelope(spec);
+  const contentHash = hashEventEnvelope(spec.idempotency ?? spec);
   const eventId = spec.eventId ?? crypto.randomUUID();
   const occurredAt = spec.occurredAt === undefined ? new Date().toISOString() : timestamp(spec.occurredAt);
   const recordedAt = new Date().toISOString();

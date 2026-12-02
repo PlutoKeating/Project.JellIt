@@ -16,6 +16,7 @@ import {
   type BehaviorScope,
   type BehaviorSource,
   type DbStorage,
+  type EventEnvelopeInput,
   type EventResult,
   type SqlDb,
 } from '../do/tx';
@@ -159,28 +160,35 @@ export interface DeliveryInput extends EventMeta {
 }
 
 export interface CancelFromSourceInput extends EventMeta {
+  itemId?: string;
   source: SourceIdentity;
 }
 
-type CaptureData = { item: Item; status: string };
-type UpdateData = { item: Item };
+type CaptureData = { item: Item; item_id: string; status: string };
+type CaptureGone = { item: null; item_id: string; status: string };
+type UpdateData = { item: Item; item_id: string };
+type UpdateGone = { item: null; item_id: string };
 type DeleteData = { deleted: true };
-type WindowData = { window: Window };
+type WindowData = { window: Window; window_id: string; item_id: string };
+type WindowGone = { window: null; window_id: string; item_id: string };
 type NudgeData = { nudgeId: string };
 type DecideData = { status: string; decisionId: string };
 type FeedbackData = { feedbackId: string };
 type DeliveryData = { status: string };
 type CancelData = { cancelled: true };
 
-export type CaptureResult = EventResult & CaptureData;
-export type UpdateItemResult = (EventResult & UpdateData) | { item: null };
+export type CaptureResult = (EventResult & CaptureData) | (EventResult & CaptureGone);
+export type UpdateItemResult = (EventResult & UpdateData) | (EventResult & UpdateGone) | { item: null; item_id: string };
 export type DeleteItemResult = (EventResult & DeleteData) | { deleted: false };
-export type OpenWindowResult = EventResult & WindowData;
+export type OpenWindowResult = (EventResult & WindowData) | (EventResult & WindowGone);
 export type CreateNudgeResult = EventResult & NudgeData;
 export type DecideResult = EventResult & DecideData;
 export type FeedbackResult = EventResult & FeedbackData;
 export type DeliveryResult = EventResult & DeliveryData;
-export type CancelFromSourceResult = (EventResult & CancelData) | { cancelled: true } | { cancelled: false };
+export type CancelFromSourceResult =
+  | (EventResult & CancelData)
+  | { cancelled: true }
+  | { cancelled: false; reason: 'terminal' | 'source_not_found' | 'item_gone' };
 
 const ITEM_COLUMNS = new Set([
   'title',
@@ -312,8 +320,23 @@ export class UserStore {
       const replay = replayEvent<{ item_id: string; status: string }>(sql, input.eventId, event);
       if (replay) {
         const item = getItem(sql, replay.item_id);
-        if (!item) throw new NotFoundError('item not found');
-        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item, status: replay.status };
+        return item
+          ? {
+              eventId: replay.eventId,
+              cursor: replay.cursor,
+              revision: replay.revision,
+              item,
+              item_id: replay.item_id,
+              status: replay.status,
+            }
+          : {
+              eventId: replay.eventId,
+              cursor: replay.cursor,
+              revision: replay.revision,
+              item: null,
+              item_id: replay.item_id,
+              status: replay.status,
+            };
       }
 
       const at = nowIso();
@@ -345,7 +368,7 @@ export class UserStore {
       const appended = appendEvent(sql, event);
       const item = getItem(sql, itemId);
       if (!item) throw new Error('capture did not persist item');
-      return { ...appended, item, status: values.status };
+      return { ...appended, item, item_id: itemId, status: values.status };
     });
   }
 
@@ -377,12 +400,12 @@ export class UserStore {
       if (replay) {
         const item = getItem(sql, replay.item_id);
         return item
-          ? { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item }
-          : { item: null };
+          ? { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item, item_id: replay.item_id }
+          : { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item: null, item_id: replay.item_id };
       }
 
       const before = getItem(sql, input.itemId);
-      if (!before) return { item: null };
+      if (!before) return { item: null, item_id: input.itemId };
 
       const at = nowIso();
       sql
@@ -394,7 +417,7 @@ export class UserStore {
       if (!item) throw new Error('update did not persist item');
 
       const appended = appendEvent(sql, event);
-      return { ...appended, item };
+      return { ...appended, item, item_id: input.itemId };
     });
   }
 
@@ -469,8 +492,23 @@ export class UserStore {
       const replay = replayEvent<{ window_id: string; item_id: string }>(sql, input.eventId, event);
       if (replay) {
         const window = getWindow(sql, replay.window_id);
-        if (!window) throw new NotFoundError('window not found');
-        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, window };
+        return window
+          ? {
+              eventId: replay.eventId,
+              cursor: replay.cursor,
+              revision: replay.revision,
+              window,
+              window_id: replay.window_id,
+              item_id: replay.item_id,
+            }
+          : {
+              eventId: replay.eventId,
+              cursor: replay.cursor,
+              revision: replay.revision,
+              window: null,
+              window_id: replay.window_id,
+              item_id: replay.item_id,
+            };
       }
 
       const item = getItem(sql, input.itemId);
@@ -489,7 +527,7 @@ export class UserStore {
       if (!window) throw new Error('openWindow did not persist window');
 
       const appended = appendEvent(sql, event);
-      return { ...appended, window };
+      return { ...appended, window, window_id: windowId, item_id: input.itemId };
     });
   }
 
@@ -581,7 +619,7 @@ export class UserStore {
       occurredAt: input.occurredAt,
       source: input.behaviorSource,
       scope: input.scope,
-      payload: { item_id: input.itemId, decision: input.decision, reason, status },
+      payload: { item_id: input.itemId, decision: input.decision, status },
       content: {
         itemId: input.itemId,
         decision: input.decision,
@@ -657,7 +695,7 @@ export class UserStore {
       occurredAt: input.occurredAt,
       source: input.behaviorSource,
       scope: input.scope,
-      payload: { decision_id: input.decisionId ?? null, feedback_type: feedbackType, rating, comment },
+      payload: { decision_id: input.decisionId ?? null, feedback_type: feedbackType, rating },
       content: { decisionId: input.decisionId ?? null, feedbackType, rating, comment },
       result: { feedback_id: feedbackId, decision_id: input.decisionId ?? null },
     };
@@ -690,43 +728,61 @@ export class UserStore {
   recordDelivery(input: DeliveryInput): DeliveryResult {
     const status = input.status ?? 'delivered';
     if (!DELIVERY_STATUSES.has(status)) throw new BadRequestError(`invalid delivery status: ${status}`);
+    const kind = status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered';
+    const deliveredAt = input.occurredAt === undefined ? null : timestamp(input.occurredAt);
+    // 幂等信封只取输入字段；nudge 的 item_id/实际 channel 需要查库，不能参与 replay 前的摘要。
+    const idempotency: EventEnvelopeInput = {
+      aggregateType: 'nudge',
+      aggregateId: input.nudgeId,
+      kind,
+      authority: 'delivery_receipt',
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload: {
+        nudge_id: input.nudgeId,
+        channel: input.channel ?? null,
+        status,
+        receipt_id: input.receiptId ?? null,
+      },
+      content: {
+        nudgeId: input.nudgeId,
+        status,
+        channel: input.channel ?? null,
+        deliveredAt,
+        receiptId: input.receiptId ?? null,
+      },
+    };
+    const baseEvent: BehaviorEventSpec = {
+      eventId: input.eventId,
+      ...idempotency,
+      idempotency,
+      occurredAt: deliveredAt ?? undefined,
+      result: { nudge_id: input.nudgeId, status },
+    };
+
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
+      const replay = replayEvent<{ nudge_id: string; status: string }>(sql, input.eventId, baseEvent);
+      if (replay) {
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, status: replay.status };
+      }
+
       const nudge = sql
         .prepare('SELECT id, channel, item_id FROM nudges WHERE id = ?')
         .get<{ id: string; channel: string; item_id: string }>(input.nudgeId);
       if (!nudge) throw new NotFoundError('nudge not found');
 
-      const occurredAt = input.occurredAt === undefined ? nowIso() : timestamp(input.occurredAt);
-      const kind = status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered';
+      const occurredAt = deliveredAt ?? nowIso();
       const event: BehaviorEventSpec = {
-        eventId: input.eventId,
-        aggregateType: 'nudge',
-        aggregateId: input.nudgeId,
-        kind,
-        authority: 'delivery_receipt',
+        ...baseEvent,
         occurredAt,
-        source: input.behaviorSource,
-        scope: input.scope,
         payload: {
           item_id: nudge.item_id,
           channel: input.channel ?? nudge.channel,
           status,
           receipt_id: input.receiptId ?? null,
         },
-        content: {
-          nudgeId: input.nudgeId,
-          status,
-          channel: input.channel ?? null,
-          receiptId: input.receiptId ?? null,
-        },
-        result: { nudge_id: input.nudgeId, status },
       };
-
-      const replay = replayEvent<{ nudge_id: string; status: string }>(sql, input.eventId, event);
-      if (replay) {
-        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, status: replay.status };
-      }
 
       if (status === 'delivered') {
         sql.prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?) WHERE id = ?').run(occurredAt, input.nudgeId);
@@ -747,41 +803,48 @@ export class UserStore {
       throw new BadRequestError('source type and id are required');
     }
     const eventSource = input.behaviorSource ?? sourceAsBehaviorSource(source);
+    // 只用输入字段构造幂等信封；source_links/item 是 domain 查询，必须放在 replay 之后。
+    const idempotency: EventEnvelopeInput = {
+      aggregateType: 'item',
+      aggregateId: input.itemId ?? `source:${source.type}:${source.id}`,
+      kind: 'item.cancelled',
+      authority: input.authority ?? 'system_fact',
+      source: eventSource,
+      scope: input.scope,
+      payload: {
+        source_type: source.type,
+        source_id: source.id,
+        source_revision: source.revision ?? null,
+      },
+      content: { source, itemId: input.itemId ?? null },
+    };
+    const baseEvent: BehaviorEventSpec = {
+      eventId: input.eventId,
+      ...idempotency,
+      idempotency,
+      occurredAt: input.occurredAt,
+      result: { item_id: input.itemId ?? null, status: 'cancelled' },
+    };
+
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const link = sql
-        .prepare('SELECT item_id FROM source_links WHERE source_type = ? AND source_id = ?')
-        .get<{ item_id: string }>(source.type, source.id);
-      if (!link) return { cancelled: false };
-
-      const item = getItem(sql, link.item_id);
-      if (!item) return { cancelled: false };
-
-      // payload 只放稳定的来源身份；previous_status 随状态变化，不能进幂等摘要。
-      const event: BehaviorEventSpec = {
-        eventId: input.eventId,
-        aggregateType: 'item',
-        aggregateId: link.item_id,
-        kind: 'item.cancelled',
-        authority: input.authority ?? 'system_fact',
-        occurredAt: input.occurredAt,
-        source: eventSource,
-        scope: input.scope,
-        payload: {
-          source_type: source.type,
-          source_id: source.id,
-          source_revision: source.revision ?? null,
-        },
-        content: { source },
-        result: { item_id: link.item_id, status: 'cancelled' },
-      };
-
-      const replay = replayEvent<{ item_id: string; status: string }>(sql, input.eventId, event);
+      const replay = replayEvent<{ item_id: string | null; status: string }>(sql, input.eventId, baseEvent);
       if (replay) {
         return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, cancelled: true };
       }
+
+      const link = sql
+        .prepare('SELECT item_id FROM source_links WHERE source_type = ? AND source_id = ?')
+        .get<{ item_id: string }>(source.type, source.id);
+      if (!link) return { cancelled: false, reason: 'source_not_found' };
+      if (input.itemId && input.itemId !== link.item_id) {
+        throw new ConflictError('source link points to a different item');
+      }
+
+      const item = getItem(sql, link.item_id);
+      if (!item) return { cancelled: false, reason: 'item_gone' };
       if (item.status === 'cancelled') return { cancelled: true };
-      if (item.status === 'done' || item.status === 'abandoned') return { cancelled: false };
+      if (item.status === 'done' || item.status === 'abandoned') return { cancelled: false, reason: 'terminal' };
 
       const at = nowIso();
       sql
@@ -794,6 +857,11 @@ export class UserStore {
         .prepare("UPDATE nudges SET status = 'cancelled' WHERE item_id = ? AND status = 'scheduled'")
         .run(link.item_id);
 
+      const event: BehaviorEventSpec = {
+        ...baseEvent,
+        aggregateId: link.item_id,
+        result: { item_id: link.item_id, status: 'cancelled' },
+      };
       const appended = appendEvent(sql, event);
       return { ...appended, cancelled: true };
     });
