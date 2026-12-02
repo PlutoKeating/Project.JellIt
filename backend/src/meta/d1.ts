@@ -1,0 +1,299 @@
+// D1 跨用户索引与管理元数据：账号、设备、到期窗口、对象索引、用量与管理配置。
+// 只放索引与元数据，不放标题、正文、原因或 payload；用户维度一律写 sub_hash（sub 的 sha256），
+// 原始 sub 不出现在表、对象键或日志里。删除墓碑与清理任务由 Task 1 的 deleted_subs /
+// pending_deletions 承担，这里只读取与更新索引，不假装有跨存储事务。
+import { isDeleted, subHash } from '../lib/causally';
+
+export { isDeleted };
+
+/** meta/d1 只依赖 prepare/batch；单测用 node:sqlite 实现同形门面。 */
+export type MetaDb = Pick<D1Database, 'prepare' | 'batch'>;
+
+export class MetaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MetaError';
+  }
+}
+
+export interface AccountRow {
+  sub_hash: string;
+  status: string;
+  created_at: number;
+}
+
+export interface DeviceRow {
+  sub_hash: string;
+  device_id: string;
+  platform: string;
+  push_token: string | null;
+  last_seen: number;
+}
+
+export interface DueWindowRow {
+  sub_hash: string;
+  item_id: string;
+  window_id: string;
+  start_at: number;
+  end_at: number;
+  state: string;
+}
+
+export interface ObjectRow {
+  sub_hash: string;
+  object_key: string;
+  kind: string;
+  bytes: number;
+  sha256: string;
+  created_at: number;
+  deleted_at: number | null;
+}
+
+export interface MetaSummary {
+  accounts: { active: number; deleted: number };
+  devices: number;
+  dueWindows: number;
+  objects: { live: number; bytes: number };
+  usage24h: number;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+async function hashedSub(sub: string): Promise<string> {
+  if (!sub) throw new MetaError('sub is required');
+  return subHash(sub);
+}
+
+function required(value: string, field: string): string {
+  if (!value) throw new MetaError(`${field} is required`);
+  return value;
+}
+
+/** 首访建账号（幂等）：同一 sub 重复调用不新建、不改 created_at。 */
+export async function ensureAccount(db: MetaDb, sub: string, now = Date.now()): Promise<AccountRow> {
+  const hash = await hashedSub(sub);
+  await db
+    .prepare("INSERT OR IGNORE INTO accounts (sub_hash, status, created_at) VALUES (?, 'active', ?)")
+    .bind(hash, now)
+    .run();
+  const row = await db
+    .prepare('SELECT sub_hash, status, created_at FROM accounts WHERE sub_hash = ?')
+    .bind(hash)
+    .first<AccountRow>();
+  if (!row) throw new MetaError('account row unavailable');
+  return row;
+}
+
+/**
+ * 在 D1 记录账号已删除：写 deleted_subs 墓碑（410 的唯一来源）并把 accounts 置为 deleted。
+ * 同一个 D1 batch 提交；不创建 pending_deletions（清理任务由删除事件创建）。
+ */
+export async function markDeleted(db: MetaDb, sub: string, now = Date.now()): Promise<{ subHash: string }> {
+  const hash = await hashedSub(sub);
+  await db.batch([
+    db.prepare('INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)').bind(hash, now),
+    db
+      .prepare(
+        `INSERT INTO accounts (sub_hash, status, created_at) VALUES (?, 'deleted', ?)
+         ON CONFLICT(sub_hash) DO UPDATE SET status = 'deleted'`,
+      )
+      .bind(hash, now),
+  ]);
+  return { subHash: hash };
+}
+
+export interface DeviceInput {
+  deviceId: string;
+  platform: string;
+  pushToken?: string | null;
+  lastSeen?: number;
+}
+
+/** 设备登记（幂等）：同一 (sub, device_id) 更新平台、推送令牌与最后在线。 */
+export async function registerDevice(db: MetaDb, sub: string, device: DeviceInput): Promise<DeviceRow> {
+  const hash = await hashedSub(sub);
+  const deviceId = required(device.deviceId, 'deviceId');
+  const platform = required(device.platform, 'platform');
+  const lastSeen = device.lastSeen ?? Date.now();
+  await db
+    .prepare(
+      `INSERT INTO devices (sub_hash, device_id, platform, push_token, last_seen)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(sub_hash, device_id) DO UPDATE SET
+         platform = excluded.platform,
+         push_token = excluded.push_token,
+         last_seen = excluded.last_seen`,
+    )
+    .bind(hash, deviceId, platform, device.pushToken ?? null, lastSeen)
+    .run();
+  const row = await db
+    .prepare('SELECT sub_hash, device_id, platform, push_token, last_seen FROM devices WHERE sub_hash = ? AND device_id = ?')
+    .bind(hash, deviceId)
+    .first<DeviceRow>();
+  if (!row) throw new MetaError('device row unavailable');
+  return row;
+}
+
+export interface DueWindowInput {
+  itemId: string;
+  windowId: string;
+  startAt: number;
+  endAt: number;
+  state: string;
+}
+
+/** 到期窗口索引（幂等）：同一 (sub, window_id) 覆盖时间与状态，不存原因或正文。 */
+export async function putDueWindow(db: MetaDb, sub: string, window: DueWindowInput): Promise<DueWindowRow> {
+  const hash = await hashedSub(sub);
+  const itemId = required(window.itemId, 'itemId');
+  const windowId = required(window.windowId, 'windowId');
+  const state = required(window.state, 'state');
+  if (!Number.isFinite(window.startAt) || !Number.isFinite(window.endAt)) {
+    throw new MetaError('startAt and endAt must be finite numbers');
+  }
+  if (window.endAt < window.startAt) throw new MetaError('endAt must not be before startAt');
+  await db
+    .prepare(
+      `INSERT INTO due_windows (sub_hash, item_id, window_id, start_at, end_at, state)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(sub_hash, window_id) DO UPDATE SET
+         item_id = excluded.item_id,
+         start_at = excluded.start_at,
+         end_at = excluded.end_at,
+         state = excluded.state`,
+    )
+    .bind(hash, itemId, windowId, window.startAt, window.endAt, state)
+    .run();
+  const row = await db
+    .prepare(
+      'SELECT sub_hash, item_id, window_id, start_at, end_at, state FROM due_windows WHERE sub_hash = ? AND window_id = ?',
+    )
+    .bind(hash, windowId)
+    .first<DueWindowRow>();
+  if (!row) throw new MetaError('due window row unavailable');
+  return row;
+}
+
+/** 清掉一个到期窗口索引；返回是否确有该行。 */
+export async function clearDueWindow(db: MetaDb, sub: string, windowId: string): Promise<boolean> {
+  const hash = await hashedSub(sub);
+  const result = await db
+    .prepare('DELETE FROM due_windows WHERE sub_hash = ? AND window_id = ?')
+    .bind(hash, required(windowId, 'windowId'))
+    .run();
+  return Number(result.meta.changes) > 0;
+}
+
+export interface ObjectInput {
+  objectKey: string;
+  kind: string;
+  bytes: number;
+  sha256: string;
+  createdAt?: number;
+}
+
+/**
+ * 写对象索引（幂等）：同一 (sub, object_key) 覆盖大小、指纹与类型；重新上传会清掉 deleted_at。
+ * 对象键由调用方按 u/<sub_hash>/<kind>/<id> 生成，这里拒绝含原始 sub 的键。
+ */
+export async function putObject(db: MetaDb, sub: string, object: ObjectInput): Promise<ObjectRow> {
+  const hash = await hashedSub(sub);
+  const objectKey = required(object.objectKey, 'objectKey');
+  const kind = required(object.kind, 'kind');
+  if (objectKey.includes(sub)) throw new MetaError('object key must not contain the raw sub');
+  if (!Number.isInteger(object.bytes) || object.bytes < 0) throw new MetaError('bytes must be a non-negative integer');
+  if (!SHA256_HEX.test(object.sha256)) throw new MetaError('sha256 must be 64 lowercase hex characters');
+  const createdAt = object.createdAt ?? Date.now();
+  await db
+    .prepare(
+      `INSERT INTO object_index (sub_hash, object_key, kind, bytes, sha256, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(sub_hash, object_key) DO UPDATE SET
+         kind = excluded.kind,
+         bytes = excluded.bytes,
+         sha256 = excluded.sha256,
+         deleted_at = NULL`,
+    )
+    .bind(hash, objectKey, kind, object.bytes, object.sha256, createdAt)
+    .run();
+  const row = await db
+    .prepare(
+      'SELECT sub_hash, object_key, kind, bytes, sha256, created_at, deleted_at FROM object_index WHERE sub_hash = ? AND object_key = ?',
+    )
+    .bind(hash, objectKey)
+    .first<ObjectRow>();
+  if (!row) throw new MetaError('object row unavailable');
+  return row;
+}
+
+/** 按 sub 枚举对象索引，默认只看未删除；可按 kind 过滤。 */
+export async function listObjects(
+  db: MetaDb,
+  sub: string,
+  options: { includeDeleted?: boolean; kind?: string } = {},
+): Promise<ObjectRow[]> {
+  const hash = await hashedSub(sub);
+  const params: unknown[] = [hash];
+  let sql =
+    'SELECT sub_hash, object_key, kind, bytes, sha256, created_at, deleted_at FROM object_index WHERE sub_hash = ?';
+  if (options.kind) {
+    sql += ' AND kind = ?';
+    params.push(options.kind);
+  }
+  if (!options.includeDeleted) sql += ' AND deleted_at IS NULL';
+  sql += ' ORDER BY created_at, object_key';
+  const rows = await db
+    .prepare(sql)
+    .bind(...params)
+    .all<ObjectRow>();
+  return rows.results;
+}
+
+/**
+ * 账号删除时的 D1 索引处理：软删对象索引并清掉设备、到期窗口。
+ * 返回该 sub 的全部对象键供 R2 删除；重放仍返回同一批键，所以删除流程可以安全重试。
+ */
+export async function deleteIndexes(
+  db: MetaDb,
+  sub: string,
+  now = Date.now(),
+): Promise<{ subHash: string; objectKeys: string[] }> {
+  const hash = await hashedSub(sub);
+  const listed = await db
+    .prepare('SELECT object_key FROM object_index WHERE sub_hash = ? ORDER BY object_key')
+    .bind(hash)
+    .all<{ object_key: string }>();
+  await db.batch([
+    db
+      .prepare('UPDATE object_index SET deleted_at = COALESCE(deleted_at, ?) WHERE sub_hash = ?')
+      .bind(now, hash),
+    db.prepare('DELETE FROM devices WHERE sub_hash = ?').bind(hash),
+    db.prepare('DELETE FROM due_windows WHERE sub_hash = ?').bind(hash),
+  ]);
+  return { subHash: hash, objectKeys: listed.results.map((row) => row.object_key) };
+}
+
+/** 管理面板用的 D1 汇总：只有计数与字节数，不含任何用户内容。 */
+export async function metaSummary(db: MetaDb, now = Date.now()): Promise<MetaSummary> {
+  const statuses = await db
+    .prepare('SELECT status, count(*) AS total FROM accounts GROUP BY status')
+    .all<{ status: string; total: number }>();
+  const active = Number(statuses.results.find((row) => row.status === 'active')?.total ?? 0);
+  const deleted = Number(statuses.results.find((row) => row.status === 'deleted')?.total ?? 0);
+  const devices = await db.prepare('SELECT count(*) AS total FROM devices').first<{ total: number }>();
+  const due = await db.prepare('SELECT count(*) AS total FROM due_windows').first<{ total: number }>();
+  const objects = await db
+    .prepare('SELECT count(*) AS total, COALESCE(SUM(bytes), 0) AS bytes FROM object_index WHERE deleted_at IS NULL')
+    .first<{ total: number; bytes: number }>();
+  const usage = await db
+    .prepare('SELECT COALESCE(SUM(quantity), 0) AS total FROM usage_log WHERE created_at >= ?')
+    .bind(now - 86_400_000)
+    .first<{ total: number }>();
+  return {
+    accounts: { active, deleted },
+    devices: Number(devices?.total ?? 0),
+    dueWindows: Number(due?.total ?? 0),
+    objects: { live: Number(objects?.total ?? 0), bytes: Number(objects?.bytes ?? 0) },
+    usage24h: Number(usage?.total ?? 0),
+  };
+}

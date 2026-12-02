@@ -8,6 +8,7 @@ import { DEFAULT_ALERT_CONFIG, sendGitHubIssue, sendSmtpMail, type AlertConfig }
 import { listAgentDocs, upsertAgentDoc, deleteAgentDoc, reorderAgentDocs, buildSystemPromptWithDocs } from '../services/agent-docs';
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
+import { metaSummary } from '../meta/d1';
 
 export const admin = new Hono<AppEnv>();
 
@@ -17,9 +18,18 @@ admin.use('/api/*', async (c, next) => {
   if (c.req.path.endsWith('/api/login') || c.req.path.endsWith('/api/logout')) return next();
   const okAdmin = await requireAdmin(c);
   if (!okAdmin) return c.json({ detail: 'unauthorized' }, 401);
-  // /admin 不在 /v1/* 的 db 注入中间件内，此处自行注入（admin 路由不触网 DB 时无需）
-  c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
+  // /admin 不在 /v1/* 的 db 注入中间件内，此处自行注入。历史管理路由仍走 jnify-data；
+  // 只读 D1 元数据的路由（/api/meta）在数据服务未配置时也要可用。
+  if (c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY) {
+    c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
+  }
   await next();
+});
+
+// ---- D1 管理元数据（账号/设备/到期窗口/对象索引/用量；只有计数，无正文） ----
+admin.get('/api/meta', async (c) => {
+  if (!c.env.DB) return c.json({ detail: 'd1 not bound' }, 503);
+  return c.json(await metaSummary(c.env.DB));
 });
 
 // ---- 会话 ----
