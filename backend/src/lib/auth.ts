@@ -32,8 +32,14 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: { userId
     if ((c.env.APP_ENV ?? 'development') === 'production') {
       return c.json({ detail: 'deletion state unavailable' }, 503);
     }
-  } else if (await isDeleted(c.env.DB, sub)) {
-    return c.json({ detail: 'account deleted' }, 410);
+  } else {
+    try {
+      if (await isDeleted(c.env.DB, sub)) return c.json({ detail: 'account deleted' }, 410);
+    } catch (err) {
+      // 绑定存在但表未建/查询失败：同样 fail closed，避免把已删除账号放行。
+      console.error('deleted_subs check failed', err);
+      return c.json({ detail: 'deletion state unavailable' }, 503);
+    }
   }
 
   c.set('userId', sub);

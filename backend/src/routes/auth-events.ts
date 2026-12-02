@@ -9,6 +9,40 @@ export const authEvents = new Hono<AppEnv>();
 /** 删除事件只是一个小型 secevent+jwt；超过 64 KiB 的请求体在验签前拒绝。 */
 export const MAX_EVENT_BYTES = 64 * 1024;
 
+/**
+ * 流式读取请求体，超过 [max] 字节立即取消流并返回 null。
+ * 不能先 `c.req.text()` 再量大小：chunked 请求没有 Content-Length，会把整个 body 缓冲完才拒绝。
+ */
+async function readCappedBody(req: Request, max: number): Promise<string | null> {
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 // CausallyID 账号删除推送（RISC）：body 是 secevent+jwt（typ、ES256、aud 都会校验）。
 // 生产登记的回调是 https://jellit.plutokeating.beer/api/auth/events（同域 Worker Route 接管 /api/*）。
 // 校验失败回 400 且不删除；只有 deleted_subs + pending_deletions 同一 batch 提交后才可能回 202。
@@ -26,8 +60,8 @@ authEvents.post('/api/auth/events', async (c) => {
   if (Number.isFinite(declared) && declared > MAX_EVENT_BYTES) {
     return c.json({ detail: 'event too large' }, 413);
   }
-  const raw = await c.req.text();
-  if (new TextEncoder().encode(raw).length > MAX_EVENT_BYTES) {
+  const raw = await readCappedBody(c.req.raw, MAX_EVENT_BYTES);
+  if (raw === null) {
     return c.json({ detail: 'event too large' }, 413);
   }
 

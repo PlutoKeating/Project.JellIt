@@ -331,6 +331,34 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(db.statements).toEqual([]);
   });
 
+  it('chunked 请求体超过 64 KiB：在缓冲满前取消流并 413', async () => {
+    const chunk = new Uint8Array(40 * 1024).fill(0x78);
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls <= 3) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const request = new Request('http://localhost/api/auth/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/secevent+jwt' },
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+
+    const res = await makeApp(env).fetch(request, env);
+    expect(res.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
+    expect(db.statements).toEqual([]);
+  });
+
   it('生产回调路径是 /api/auth/events，旧路径不挂载', async () => {
     const old = await makeApp(env).request('/auth/events', {
       method: 'POST',

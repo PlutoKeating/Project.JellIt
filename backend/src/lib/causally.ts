@@ -216,7 +216,8 @@ export async function isDeleted(db: DeletionDb, sub: string): Promise<boolean> {
 /**
  * 记录一次账号删除（幂等）：同一个 D1 batch 里写 deleted_subs 墓碑与 pending_deletions 任务。
  * 墓碑只存 sub_hash（重复推送不新增）；任务暂时保留原始 sub 与 jti，供 DO/R2 清理消费者
- * 定位数据，完成后再清掉原始 sub。调用方只有在 batch 提交后才回 202。
+ * 定位数据。Task 8 消费者完成清理后删除整行；重放会重建 pending 行，但 deleted_subs 继续阻断访问。
+ * 调用方只有在 batch 提交后才可能回 202。
  */
 export async function recordDeletion(
   db: DeletionDb,

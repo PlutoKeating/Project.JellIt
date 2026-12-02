@@ -139,5 +139,21 @@ describe('CausallyID 访问令牌', () => {
       const res = await app().request('/', { headers: auth(token) }, { ...env, APP_ENV: 'production' } as Env);
       expect(res.status).toBe(503);
     });
+
+    it('DB 已绑定但 deleted_subs 表缺失：503，不落到 500', async () => {
+      const token = await sign({ sub: 'user-1', client_id: 'jellit-app', scp: ['jellit.items.read'] });
+      const missingTable = {
+        prepare: () => {
+          throw new Error('D1_ERROR: no such table: deleted_subs: SQLITE_ERROR');
+        },
+      } as unknown as D1Database;
+      const res = await app().request(
+        '/',
+        { headers: auth(token) },
+        { ...env, APP_ENV: 'production', DB: missingTable } as Env,
+      );
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ detail: 'deletion state unavailable' });
+    });
   });
 });

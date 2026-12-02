@@ -18,6 +18,7 @@ npm run dev                     # http://127.0.0.1:8789，数据在 data/.dev/�
 cd backend
 npm ci                          # 安装依赖
 cp .dev.vars.example .dev.vars  # 默认已指向本地 jnify-data（JNIFY_DATA_URL=http://127.0.0.1:8789，JNIFY_DATA_KEY 与 data 的 dev 脚本相同）
+npx wrangler d1 migrations apply jellit --local  # 建本地 D1（deleted_subs 等，否则鉴权请求 503）
 npx wrangler dev                # 本地起 Worker（http://localhost:8787）
 ```
 
