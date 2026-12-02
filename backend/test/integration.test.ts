@@ -135,6 +135,72 @@ describe('integration e2e（Worker + 每用户 DO store）', () => {
     expect(((await res.json()) as { max_nudge_budget: number }).max_nudge_budget).toBe(5);
   });
 
+  it('rechecks the same delegation at both visible boundaries and shares a single window claim', async () => {
+    const hub = binding.hubFor('user-integration');
+    await hub.writeGuardrails({ quiet_hours_start: '00:00', quiet_hours_end: '00:00' });
+    const sourceItemId = 'b'.repeat(32);
+    const receipt = await hub.handoff({ sourceProduct: 'sayit', sourceItemId, sourceRevision: 1,
+      idempotencyKey: `sayit:${sourceItemId}:1`, derived: { title: 'CANARY', dueAt: new Date(Date.now() + 86400000).toISOString() } });
+    const req = { schema_version: 'jellit.window.claim.v1', item_id: receipt.item_id, reason_code: 'due_soon', updated_at: (await hub.getItem(receipt.item_id))!.updated_at };
+    const local = async () => (await call('/v1/now/claim', { method: 'POST', body: JSON.stringify(req) })).json() as Promise<{delivery: unknown}>;
+    expect(await (await call('/v1/now')).text()).not.toContain('CANARY');
+    expect((await local()).delivery).toBeNull();
+    let change: Record<string, unknown> = {};
+    let duringCheck: (() => Promise<unknown>) | undefined;
+    env.SAYIT_ACTION_VERIFY = { fetch: async (url, init) => {
+      expect(String(url)).toBe('https://sayit.internal/v1/action/verify');
+      const body = JSON.parse(String(init?.body));
+      expect(body).toEqual({ schema_version: 'sayit.action.verify.v1', sub: 'user-integration', source_item_id: sourceItemId, source_revision: 1 });
+      await duringCheck?.();
+      return Response.json({ ...body, authorized: true, actionable: true, ...change });
+    } };
+    for (change of [{ authorized: false }, { actionable: false }, { sub: 'other' }, { source_revision: 2 }, { schema_version: 'future' }]) {
+      expect((await local()).delivery).toBeNull();
+      expect(await (await call('/v1/now')).text()).not.toContain('CANARY');
+    }
+    change = {};
+    const claims = await Promise.all([local(), local()]);
+    expect(claims.filter(r => r.delivery)).toHaveLength(1);
+    expect(await (await call('/v1/now')).text()).not.toContain('CANARY');
+    expect(await hub.countNudgesForItem(req.item_id)).toBe(1);
+    duringCheck = () => hub.decide({ itemId: req.item_id, decision: 'now' });
+    req.updated_at = (await hub.getItem(req.item_id))!.updated_at;
+    expect((await local()).delivery).toBeNull();
+    expect((await hub.getItem(req.item_id))!.status).toBe('done');
+  });
+
+  it('an unavailable delegated candidate does not suppress a native opportunity', async () => {
+    const hub = binding.hubFor('user-integration');
+    await hub.writeGuardrails({ quiet_hours_start: '00:00', quiet_hours_end: '00:00' });
+    await hub.handoff({ sourceProduct: 'sayit', sourceItemId: 'a'.repeat(32), sourceRevision: 1,
+      idempotencyKey: 's:1', derived: { title: 'CANARY', dueAt: new Date(Date.now() + 86400000).toISOString() } });
+    const native = await hub.capture({ rawText: 'native' });
+    const output = (await (await call('/v1/now')).json()) as {item: { id: string }};
+    expect(output.item.id).toBe(native.item_id);
+    expect(await hub.countNudgesForItem(native.item_id)).toBe(1);
+  });
+
+  it('discards an in-flight positive when the source changes, then serves only the new revision', async () => {
+    const hub = binding.hubFor('user-integration');
+    await hub.writeGuardrails({ quiet_hours_start: '00:00', quiet_hours_end: '00:00' });
+    const sourceItemId = 'c'.repeat(32);
+    const put = (rev: number, title: string) => hub.handoff({ sourceProduct: 'sayit', sourceItemId,
+      sourceRevision: rev, idempotencyKey: `sayit:${sourceItemId}:${rev}`,
+      derived: { title, dueAt: new Date(Date.now() + 86400000).toISOString() } });
+    const receipt = await put(1, 'STALE_CANARY');
+    env.SAYIT_ACTION_VERIFY = { fetch: async (_url, init) => {
+      const check = JSON.parse(String(init?.body));
+      if (check.source_revision === 1) await put(2, 'new title');
+      return Response.json({ ...check, authorized: true, actionable: true });
+    } };
+    expect((await (await call('/v1/now')).json() as {item: unknown}).item).toBeNull();
+    expect(await hub.countNudgesForItem(receipt.item_id)).toBe(0);
+    const accepted = await (await call('/v1/now')).text();
+    expect(accepted).toContain('new title');
+    expect(accepted).not.toContain('STALE_CANARY');
+    expect(await hub.countNudgesForItem(receipt.item_id)).toBe(1);
+  });
+
   it('single item fully deferred: same item served but nudge suppressed', async () => {
     const existing = (await (await call('/v1/items')).json()) as { id: string }[];
     for (const item of existing) await call(`/v1/items/${item.id}`, { method: 'DELETE' });

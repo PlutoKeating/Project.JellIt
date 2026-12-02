@@ -519,6 +519,16 @@ function writeBinding(sql: SqlDb, binding: HandoffBinding, at: string): void {
   writeMeta(sql, itemKey(binding.item_id), key, at);
 }
 
+export function nudgeOrigin(sql: SqlDb, item: Pick<ItemRow, 'id' | 'source_type' | 'behavior_source'>) {
+  const binding = readBindingByItem(sql, item.id);
+  if (binding?.source_product === 'sayit' && binding.item_id === item.id && Number.isSafeInteger(binding.source_revision) && binding.source_revision > 0) {
+    return { kind: 'sayit' as const, id: binding.source_item_id, revision: binding.source_revision };
+  }
+  if (binding || item.source_type === 'handoff' || item.source_type === 'sayit' || item.id.startsWith('hd_') ||
+      parseJson<{type?: string} | null>(item.behavior_source)?.type === 'sayit') return { kind: 'blocked' as const };
+  return { kind: 'native' as const };
+}
+
 function getItemRow(sql: SqlDb, itemId: string): ItemRow | undefined {
   return sql.prepare('SELECT * FROM items WHERE id = ?').get<ItemRow>(itemId);
 }

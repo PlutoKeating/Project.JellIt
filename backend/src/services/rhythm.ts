@@ -33,9 +33,12 @@ function normalize(row: RhythmRecord): RhythmPolicy {
   };
 }
 
-export async function getRhythm(hub: UserData, category: string): Promise<RhythmPolicy> {
-  const row = await hub.readRhythm(category);
+export function rhythmForRow(category: string, row: RhythmRecord | null): RhythmPolicy {
   return row ? normalize(row) : (DEFAULT_RHYTHMS[category] ?? DEFAULT_RHYTHMS.life);
+}
+
+export async function getRhythm(hub: UserData, category: string): Promise<RhythmPolicy> {
+  return rhythmForRow(category, await hub.readRhythm(category));
 }
 
 export async function setRhythm(

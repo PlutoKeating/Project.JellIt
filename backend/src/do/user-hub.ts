@@ -20,6 +20,7 @@ import {
   type OpenWindowInput,
   type StepInput,
   type UpdateItemInput,
+  type WindowClaim,
 } from '../store/user-store';
 import { DomainError, durableStorage } from './tx';
 
@@ -52,6 +53,9 @@ export class UserHub extends DurableObject<Env> {
   createNudge(input: CreateNudgeInput) {
     return this.store.createNudge(input);
   }
+
+  getNudgeOrigin(itemId: string) { return this.store.getNudgeOrigin(itemId); }
+  claimWindow(input: WindowClaim) { return this.store.claimWindow(input); }
 
   decide(input: DecideInput) {
     return this.store.decide(input);

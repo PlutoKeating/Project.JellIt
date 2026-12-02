@@ -2,12 +2,17 @@
 // 先查 event_id 重放，再写领域状态，最后追加事件、推进修订与 outbox。
 // 路由和 Jennifer agent 只能经这些方法改事项，不直接写 DO 表。
 import { captureValues } from '../services/capture';
+import { computeWindow } from '../services/window-engine';
+import { draft } from '../services/brain';
+import { inQuietHours } from '../services/escalation';
+import { rhythmForRow } from '../services/rhythm';
 import { initSchema, SCHEMA_VERSION } from '../do/schema';
 import { exportDump as dumpUserStore, importDump as restoreUserStore, type UserDump } from '../do/dump';
 import {
   handoff as acceptHandoff,
   handoffRestoreBlocked,
   markHandoffUserEdited,
+  nudgeOrigin,
   privacyDeleteHandoff as deleteHandoffFromSource,
   purgeItemFreeText,
   recordItemDeletedTombstone,
@@ -209,6 +214,16 @@ export type CancelFromSourceResult =
 
 export interface ItemWithReason extends Item {
   reason_text: string | null;
+}
+
+export type NudgeOrigin = ReturnType<typeof nudgeOrigin>;
+export interface WindowClaim {
+  itemId: string;
+  updatedAt: string;
+  origin: NudgeOrigin;
+  reasonCode: string;
+  local: boolean;
+  expires: number;
 }
 
 export interface GuardrailValues {
@@ -1051,6 +1066,44 @@ export class UserStore {
         .prepare('SELECT * FROM windows WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
         .get<Window>(itemId) ?? null
     );
+  }
+
+  getNudgeOrigin(itemId: string): NudgeOrigin {
+    const item = this.getItem(itemId);
+    return item ? nudgeOrigin(this.storage.sql, item) : { kind: 'blocked' };
+  }
+
+  // One synchronous DO turn after the network check: competing app/API calls cannot both claim.
+  claimWindow(input: WindowClaim) {
+    const item = this.getItem(input.itemId);
+    const now = new Date();
+    if (!item || input.expires <= +now || item.updated_at !== input.updatedAt || item.muted_at || item.closed_at ||
+        !['parked', 'window_candidate', 'nudged'].includes(item.status)) return null;
+    const origin = nudgeOrigin(this.storage.sql, item);
+    if (origin.kind === 'blocked' || origin.kind !== input.origin.kind || (origin.kind === 'sayit' &&
+        (input.origin.kind !== 'sayit' || origin.id !== input.origin.id || origin.revision !== input.origin.revision))) return null;
+    const guards = this.readGuardrails();
+    if (inQuietHours(now, guards.quiet_hours_start, guards.quiet_hours_end, this.readProfile().timezone)) return null;
+    const rhythm = rhythmForRow(item.category, this.readRhythm(item.category));
+    if (this.recentLaterDecisions([item.id], new Date(+now - rhythm.cooldownHours * 3600_000).toISOString()).length) return null;
+    const result = computeWindow({ ...item, dueAt: item.due_at ? new Date(item.due_at) : null }, {
+      now, rhythm, contextFeatures: input.local ? { sunny: input.reasonCode === 'weather' } : this.latestContext() ?? {},
+    });
+    if (result.reasonCode !== input.reasonCode) return null;
+    // The Worker can prove deadlines. Weather/usage for a delegated item need a fresh device signal;
+    // neither an old context snapshot nor category alone is evidence of a current opportunity.
+    if (origin.kind === 'sayit' && !(['due_soon', 'overdue'].includes(result.reasonCode) ||
+        (input.local && ['weather', 'usage_state'].includes(result.reasonCode)))) return null;
+    let window = this.latestWindow(item.id);
+    if (!window || window.expired_at || !['candidate', 'served'].includes(window.status) || Date.parse(window.end_at) <= +now) {
+      window = this.openWindow({ itemId: item.id, windowStart: now, windowEnd: result.windowEnd, fitScore: result.fitScore,
+        reasonCode: result.reasonCode, reasonText: result.reasonText }).window;
+    }
+    if (!window || Date.parse(window.start_at) > +now || this.findNudgeByWindow(window.id)) return null;
+    const { title, body, options } = draft(item, result);
+    this.createNudge({ itemId: item.id, windowId: window.id, channel: input.local ? 'local' : 'push', title, body, options });
+    this.updateItem({ itemId: item.id, patch: { status: 'nudged' }, authority: 'system_fact' });
+    return { item_id: item.id, title, body };
   }
 
   countNudgesForItem(itemId: string): number {

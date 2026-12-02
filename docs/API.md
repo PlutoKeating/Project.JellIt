@@ -28,6 +28,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/handoffs/{source_product}/{source_item_id}` | 回执投影：`{ schema_version, source_product, source_item_id, source_revision, item_id, state, revision, updated_at, tombstone }`，不含标题；事项删除后仍按稳定来源 ID 返回 `state: "deleted", tombstone: true`。scope `jellit.handoff.read` |
 | POST | `/v1/handoffs/cancel` | 来源取消：`{ schema_version?, idempotency_key, source_product, source_item_id, source_revision? }`。停止未来窗口与已计划提醒；同一幂等键重放不重复写事件。终态不再改写 → 409，来源不存在 → 404。scope `jellit.handoff.write` |
 | POST | `/v1/handoffs/delete` | 来源隐私删除：同 cancel 请求体。清除派生事项正文（`items` 行）、决定理由/反馈评论与 live 来源绑定，保留只含稳定来源 ID/时间的回执墓碑；重复同键不重复写事件。账号级清理仍由 Task 8 删除消费者负责。scope `jellit.handoff.write` |
+| POST | `/v1/now/claim` | Flutter 本机通知发出前申请当次窗口；与 `GET /v1/now` 共用来源核验和去重。`jellit.items.write`。[请求、响应与对端条件](contracts/sayit-action-verify-v1.md) |
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |

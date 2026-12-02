@@ -1,4 +1,6 @@
 export interface Env {
+  /** Private, verify-only SayIt entrypoint. Never fall back to a public URL. */
+  SAYIT_ACTION_VERIFY?: Pick<Fetcher, 'fetch'>;
   /**
    * LEGACY：旧 Node 数据服务（data/）的地址，只用于退役前的一次性配置回填
    * （/admin/api/config/backfill 读 system_config）。请求路径不再使用；回填后删除。

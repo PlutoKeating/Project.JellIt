@@ -1,71 +1,30 @@
+import type { Env } from '../config';
 import type { UserData } from '../store/user-data';
-import { computeWindow, type WindowResult, type RhythmLike } from './window-engine';
-import { shouldNudge, type GuardrailsLike } from './escalation';
-import { draft } from './brain';
+import type { Item, NudgeOrigin } from '../store/user-store';
 
-export interface ItemRowLike {
-  id: string;
-  title: string;
-  category: string;
-  dueAt: Date | null;
+async function sourceAllows(env: Env, sub: string, origin: Extract<NudgeOrigin, {kind: 'sayit'}>) {
+  if (!env.SAYIT_ACTION_VERIFY || !sub) return false;
+  const request = { schema_version: 'sayit.action.verify.v1', sub, source_item_id: origin.id, source_revision: origin.revision };
+  try {
+    const response = await env.SAYIT_ACTION_VERIFY.fetch('https://sayit.internal/v1/action/verify', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      body: JSON.stringify(request), redirect: 'error', signal: AbortSignal.timeout(3000),
+    });
+    if (response.status !== 200) return false;
+    const r = await response.json<Partial<typeof request> & { authorized?: boolean; actionable?: boolean }>();
+    return r?.schema_version === request.schema_version && r.sub === sub && r.source_item_id === origin.id &&
+      r.source_revision === origin.revision && r.authorized === true && r.actionable === true;
+  } catch { return false; } // unavailable, timeout, malformed reply: no notification or cached permit
 }
 
-// 若既有 window 未过期则复用（不重复 Nudge）；否则新建并落库。
-export async function freshOrReuseWindow(
-  hub: UserData,
-  item: ItemRowLike,
-  opts: { contextFeatures?: Record<string, unknown>; now?: Date; rhythm?: RhythmLike } = {},
-): Promise<{ windowId: string; result: WindowResult }> {
-  const now = opts.now ?? new Date();
-  const existing = await hub.latestWindow(item.id);
-  if (existing && new Date(existing.end_at).getTime() > now.getTime()) {
-    return {
-      windowId: existing.id,
-      result: {
-        reasonCode: existing.reason_code,
-        reasonText: existing.reason_text,
-        fitScore: Number(existing.fit_score ?? 0),
-        windowStart: new Date(existing.start_at),
-        windowEnd: new Date(existing.end_at),
-      },
-    };
+export async function tryWindow(hub: UserData, env: Env, sub: string, item: Pick<Item, 'id' | 'updated_at'>,
+  reasonCode: string, local: boolean, deferred = false) {
+  const origin = await hub.getNudgeOrigin(item.id);
+  const native = origin.kind === 'native';
+  const expires = Date.now() + 4000;
+  if (deferred || origin.kind === 'blocked' || (origin.kind === 'sayit' && !await sourceAllows(env, sub, origin))) {
+    return { native, delivery: null };
   }
-  const result = computeWindow(item, { contextFeatures: opts.contextFeatures, now, rhythm: opts.rhythm });
-  const out = await hub.openWindow({
-    itemId: item.id,
-    windowStart: result.windowStart.toISOString(),
-    windowEnd: result.windowEnd.toISOString(),
-    fitScore: result.fitScore,
-    reasonCode: result.reasonCode,
-    reasonText: result.reasonText,
-    status: 'served',
-  });
-  return { windowId: out.window_id, result };
-}
-
-// 窗口级去重 + 安静时段硬护栏；nudge 落库在每用户 DO 的事务里完成。
-export async function buildNudge(
-  hub: UserData,
-  item: ItemRowLike,
-  guardrails: GuardrailsLike,
-  windowId: string,
-  result: WindowResult,
-  now: Date = new Date(),
-  tz = 'UTC',
-): Promise<string | null> {
-  if (!shouldNudge(guardrails, now, tz).allowed) return null;
-  if (!result.reasonText) return null; // 没有理由不通知
-  const existing = [await hub.findNudgeByWindow(windowId)].filter((row): row is { id: string } => row !== null);
-  if (existing[0]) return existing[0].id; // 同一窗口只 nudge 一次（B11）
-  const { title, body, options } = draft(item, result);
-  const out = await hub.createNudge({
-    itemId: item.id,
-    windowId: windowId,
-    intensity: shouldNudge(guardrails, now, tz).intensity,
-    channel: 'push',
-    title,
-    body,
-    options,
-  });
-  return out.nudgeId ?? null;
+  const delivery = await hub.claimWindow({ itemId: item.id, updatedAt: item.updated_at, origin, reasonCode, local, expires });
+  return { native, delivery };
 }

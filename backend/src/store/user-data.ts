@@ -31,6 +31,7 @@ import type {
   UpdateItemInput,
   UpdateItemResult,
   Window,
+  WindowClaim, NudgeOrigin,
 } from './user-store';
 import type { UserDump } from '../do/dump';
 import type {
@@ -63,6 +64,8 @@ export interface ActionInput {
 }
 
 export interface UserData {
+  getNudgeOrigin(itemId: string): Promise<NudgeOrigin>;
+  claimWindow(input: WindowClaim): Promise<{ item_id: string; title: string; body: string } | null>;
   capture(input: CaptureInput): Promise<CaptureResult>;
   updateItem(input: UpdateItemInput): Promise<UpdateItemResult>;
   deleteItem(input: DeleteItemInput): Promise<DeleteItemResult>;

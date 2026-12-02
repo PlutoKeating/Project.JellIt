@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
-import { buildNudge, freshOrReuseWindow, type ItemRowLike } from '../services/orchestrator';
+import { tryWindow } from '../services/orchestrator';
 import { draft } from '../services/brain';
 import { getRhythm, type RhythmPolicy } from '../services/rhythm';
-import type { WindowResult } from '../services/window-engine';
+import { computeWindow } from '../services/window-engine';
 
 export const now = new Hono<AppEnv>();
 
@@ -38,13 +38,16 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T,
 }
 
 now.get('/', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
   const hub = c.get('hub');
   const profile = await hub.readProfile();
   const tz = profile.timezone || 'UTC';
-  const candidates = (await hub.listItems())
+  const active = (await hub.listItems())
     .filter((item) => ACTIVE.has(item.status) && item.muted_at == null)
-    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
-    .slice(0, MAX_CANDIDATES);
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1));
+  const candidates = active.slice(0, MAX_CANDIDATES);
+  const nativeFallback = active.find(item => item.source_type !== 'handoff');
+  if (nativeFallback && !candidates.includes(nativeFallback)) candidates.push(nativeFallback);
   if (candidates.length === 0) {
     return c.json({
       greeting: dynamicGreeting(tz),
@@ -54,7 +57,6 @@ now.get('/', async (c) => {
     });
   }
   const ctx = await hub.latestContext();
-  const guardrails = await hub.readGuardrails();
 
   const rhythmCache = new Map<string, RhythmPolicy>();
   const rhythmFor = async (category: string): Promise<RhythmPolicy> => {
@@ -65,7 +67,7 @@ now.get('/', async (c) => {
     return r;
   };
 
-  const items: ItemRowLike[] = candidates.map((r) => ({
+  const items = candidates.map((r) => ({
     id: r.id,
     title: r.title,
     category: r.category,
@@ -73,8 +75,8 @@ now.get('/', async (c) => {
   }));
   const scored = await mapWithConcurrency(candidates, 6, async (row, i) => {
     const rhythm = await rhythmFor(row.category);
-    const { windowId, result } = await freshOrReuseWindow(hub, items[i], { contextFeatures: ctx ?? undefined, rhythm });
-    return { item: items[i], row, windowId, result, cooldownHours: rhythm.cooldownHours };
+    const result = computeWindow(items[i], { contextFeatures: ctx ?? undefined, rhythm });
+    return { item: items[i], row, result, cooldownHours: rhythm.cooldownHours };
   });
   scored.sort((a, b) => b.result.fitScore - a.result.fitScore);
 
@@ -98,49 +100,31 @@ now.get('/', async (c) => {
     : deferred.length > 0
       ? [...deferred].sort((a, b) => (latestByItem.get(a.item.id)?.decidedAt ?? 0) - (latestByItem.get(b.item.id)?.decidedAt ?? 0))
       : scored;
-  const best = ranked[0];
-
-  let nudgeId: string | null = null;
-  if (!deferredIds.has(best.item.id)) {
-    nudgeId = await buildNudge(
-      hub,
-      best.item,
-      {
-        quietHoursStart: guardrails.quiet_hours_start,
-        quietHoursEnd: guardrails.quiet_hours_end,
-        maxNudgeBudget: guardrails.max_nudge_budget,
-      },
-      best.windowId,
-      best.result,
-      new Date(),
-      tz,
-    );
-    if (nudgeId) {
-      // 已知遗留：状态推进是独立的 system_fact item.updated 事件，没有和 nudge.created 放在同一事务。
-      // Task 7 把“选窗口 + 建提醒 + 置 nudged”收进一个专用事务；在此之前保留这条显式注释，避免被误认为原子。
-      await hub.updateItem({ itemId: best.item.id, patch: { status: 'nudged' }, authority: 'system_fact' });
-    }
+  for (const best of ranked) {
+    const { delivery, native } = await tryWindow(hub, c.env, c.get('userId'), best.row, best.result.reasonCode, false, deferredIds.has(best.item.id));
+    if (!native && !delivery) continue;
+    const { options } = draft(best.item, best.result);
+    return c.json({
+      greeting: dynamicGreeting(tz), headline: '现在，只递一件顺手的',
+      item: {
+        id: best.item.id, title: delivery?.title ?? best.item.title,
+        raw_text: native ? best.row.raw_text : delivery!.title,
+        category: best.item.category, status: delivery ? 'nudged' : best.row.status,
+        due_at: best.row.due_at, est_minutes: best.row.est_minutes ?? 5,
+        created_at: best.row.created_at, updated_at: best.row.updated_at,
+        reason_code: best.result.reasonCode, reason_text: delivery?.body ?? best.result.reasonText,
+        fit_score: best.result.fitScore, options,
+      }, empty_message: null,
+    });
   }
+  return c.json({ greeting: dynamicGreeting(tz), headline: '现在，只递一件顺手的', item: null, empty_message: '没有必须此刻处理的事' });
+});
 
-  const { options } = draft(best.item, best.result);
-  return c.json({
-    greeting: dynamicGreeting(tz),
-    headline: '现在，只递一件顺手的',
-    item: {
-      id: best.item.id,
-      title: best.item.title,
-      raw_text: best.row.raw_text,
-      category: best.item.category,
-      status: nudgeId ? 'nudged' : best.row.status,
-      due_at: best.row.due_at,
-      est_minutes: best.row.est_minutes ?? 5,
-      created_at: best.row.created_at,
-      updated_at: best.row.updated_at,
-      reason_code: best.result.reasonCode,
-      reason_text: best.result.reasonText,
-      fit_score: best.result.fitScore,
-      options,
-    },
-    empty_message: null,
-  });
+now.post('/claim', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const req = await c.req.json();
+  if (req?.schema_version !== 'jellit.window.claim.v1' || typeof req.item_id !== 'string' || typeof req.updated_at !== 'string' ||
+      !['due_soon', 'overdue', 'weather', 'usage_state'].includes(req.reason_code)) return c.json({ detail: 'invalid window claim' }, 400);
+  const { delivery } = await tryWindow(c.get('hub'), c.env, c.get('userId'), { id: req.item_id, updated_at: req.updated_at }, req.reason_code, true);
+  return c.json({ schema_version: 'jellit.window.claim.v1', delivery });
 });

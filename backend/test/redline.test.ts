@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shouldNudge } from '../src/services/escalation';
+import { createLocalHubBinding } from './helpers/local-hub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8');
@@ -23,10 +24,21 @@ describe('nudge redline (Q1 定案)', () => {
     expect(src).not.toContain('shouldNudge(policy');
   });
 
-  it('窗口级去重（B11）：同 window 已有 nudge 则复用不新建', () => {
-    const src = read('src/services/orchestrator.ts');
-    expect(src).toMatch(/windowId: windowId/);
-    expect(src).toMatch(/existing\[0\]/);
+  it('窗口级去重（B11）：同窗口只发一次，即使两次使用的事项快照均是最新', async () => {
+    const binding = createLocalHubBinding();
+    try {
+      const hub = binding.hubFor('window-test');
+      await hub.writeGuardrails({ quiet_hours_start: '00:00', quiet_hours_end: '00:00' });
+      const { item_id: id } = await hub.capture({ rawText: '明天还书', dueAt: new Date(Date.now() + 86400000) });
+      const claim = async () => hub.claimWindow({ itemId: id, updatedAt: (await hub.getItem(id))!.updated_at,
+        origin: { kind: 'native' }, local: false, reasonCode: 'due_soon', expires: Date.now() + 4000 });
+      expect(await claim()).toMatchObject({ item_id: id });
+      const window = (await hub.latestWindow(id))!;
+      expect(await hub.findNudgeByWindow(window.id)).not.toBeNull();
+      expect(await claim()).toBeNull();
+      expect((await hub.latestWindow(id))!.id).toBe(window.id);
+      expect(await hub.countNudgesForItem(id)).toBe(1);
+    } finally { binding.close(); }
   });
 
   it('安静时段按用户时区计算（B9）', () => {

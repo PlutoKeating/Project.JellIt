@@ -1,3 +1,4 @@
+import '../auth/account.dart';
 import '../core/api/api_client.dart';
 import '../models/item_commitment.dart';
 import 'api_service.dart';
@@ -61,6 +62,12 @@ class JenniferLocalEngine {
   }
 
   Future<void> maybeNotify() async {
+    var accountChanged = false;
+    void invalidate() {
+      accountChanged = true;
+    }
+
+    Account.instance.addListener(invalidate);
     try {
       final api = ApiService(ApiClient.instance);
       final items = await api.listItems();
@@ -68,6 +75,7 @@ class JenniferLocalEngine {
       if (active.isEmpty) return;
 
       final muted = await LocalMuteStore.instance.mutedIds();
+      final signalAge = Stopwatch()..start();
       final usage =
           await SignalCollectors.instance.usageStats(sinceMinutes: 60);
       final usageMinutes =
@@ -78,8 +86,7 @@ class JenniferLocalEngine {
           : false;
       const engine = LocalWindowEngine();
 
-      LocalWindow? best;
-      ItemCommitment? bestItem;
+      final candidates = <({ItemCommitment item, LocalWindow window})>[];
       for (final item in active) {
         if (muted.contains(item.id)) continue;
         final w = engine.compute(
@@ -90,25 +97,41 @@ class JenniferLocalEngine {
           rhythm: await _rhythmFor(item.category),
         );
         // 只对"真实理由"窗口打扰（B8：无信号不得编造理由）
-        if (w.reasonCode != 'manual_window' &&
-            w.fitScore > (best?.fitScore ?? 0)) {
-          best = w;
-          bestItem = item;
+        if (w.reasonCode != 'manual_window') {
+          candidates.add((item: item, window: w));
         }
       }
-      if (best != null && bestItem != null) {
-        await NotificationsService.instance.showWindowNotification(
-          title: bestItem.title,
-          body: best.reasonText,
-          itemId: bestItem.id,
+      candidates.sort((a, b) => b.window.fitScore.compareTo(a.window.fitScore));
+      if (candidates.isEmpty) return;
+      // Permission dialogs must precede the short-lived claim.
+      await NotificationsService.instance.init();
+      for (final candidate in candidates) {
+        if (accountChanged || signalAge.elapsed >= const Duration(minutes: 1)) {
+          return;
+        }
+        final bestItem = candidate.item;
+        final sent = await notifyIfClaimed(
+          bestItem.id,
+          claim: () => api.claimWindow(bestItem, candidate.window.reasonCode),
+          muted: () async =>
+              (await LocalMuteStore.instance.mutedIds())
+                  .contains(bestItem.id) ||
+              accountChanged,
+          show: (title, body) => NotificationsService.instance
+              .showWindowNotification(
+                  title: title, body: body, itemId: bestItem.id),
         );
+        if (!sent) continue;
         await MetricsReporter.instance.report(
             eventType: 'nudge_sent',
             itemId: bestItem.id,
             category: bestItem.category);
+        break;
       }
     } catch (_) {
       // 本地评估失败不影响主流程
+    } finally {
+      Account.instance.removeListener(invalidate);
     }
   }
 
@@ -121,4 +144,27 @@ class JenniferLocalEngine {
       // 离线时静默失败，下次同步 muted 状态
     }
   }
+}
+
+/// No cached titles, replay queue or offline fallback at the OS notification boundary.
+Future<bool> notifyIfClaimed(
+  String id, {
+  required Future<Map<String, dynamic>> Function() claim,
+  required Future<bool> Function() muted,
+  required Future<void> Function(String, String) show,
+}) async {
+  final age = Stopwatch()..start();
+  final reply = await claim();
+  final d = reply['delivery'];
+  if (reply['schema_version'] != 'jellit.window.claim.v1' ||
+      d is! Map ||
+      d['item_id'] != id ||
+      d['title'] is! String ||
+      d['body'] is! String ||
+      await muted() ||
+      age.elapsed >= const Duration(seconds: 4)) {
+    return false;
+  }
+  await show(d['title'] as String, d['body'] as String);
+  return true;
 }

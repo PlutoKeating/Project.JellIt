@@ -46,6 +46,13 @@ class ApiService implements JenniferChatApi {
     return data as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> claimWindow(ItemCommitment item, String reasonCode) async {
+    return await _client.post('/v1/now/claim', body: {
+      'schema_version': 'jellit.window.claim.v1', 'item_id': item.id,
+      'updated_at': item.updatedAt?.toUtc().toIso8601String(), 'reason_code': reasonCode,
+    }) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> capture(
     String rawText, {
     String category = 'life',
