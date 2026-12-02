@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../auth/account.dart';
 import '../core/api/api_client.dart';
+import '../core/theme/app_theme.dart';
 import '../services/api_service.dart';
 
 /// 设置页：**账户资料（昵称）**、**CausallyID 账号**（邮箱、通行密钥、关联 GitHub 都在账号设置页里管理）、删除数据。
@@ -129,6 +130,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          const AppearanceSwitch(),
+          const Divider(),
           _sectionHeader('账户资料'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

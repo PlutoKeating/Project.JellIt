@@ -164,7 +164,7 @@ class _AllScreenState extends State<AllScreen> {
                   children: [
                     Text('全部', style: Theme.of(context).textTheme.headlineMedium),
                     const SizedBox(height: 4),
-                    const Text('All commitments · 状态可见，不刷屏', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    Text('All commitments · 状态可见，不刷屏', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   ],
                 ),
               ),
@@ -214,7 +214,7 @@ class _AllScreenState extends State<AllScreen> {
 
   Widget _sectionHeader(String text) => Padding(
         padding: const EdgeInsets.fromLTRB(0, 16, 0, 4),
-        child: Text(text, style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold)),
+        child: Text(text, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.bold)),
       );
 
   Widget _row(ItemCommitment item) {
@@ -231,7 +231,7 @@ class _AllScreenState extends State<AllScreen> {
       },
       onLongPress: () => setState(() => _selected.add(item.id)),
       child: Container(
-        color: selected ? const Color(0xFFFFF0EF) : null,
+        color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
         child: TaskRow(item: item, reasonText: item.reasonText, onToggle: () => _toggle(item)),
       ),
     );

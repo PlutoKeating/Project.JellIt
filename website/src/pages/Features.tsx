@@ -37,10 +37,10 @@ export default function Features() {
       <Section title={t('features.pillars.title', lang)}>
         <ul className="grid gap-4 sm:grid-cols-2">
           {PILLARS.map((p) => (
-            <li key={p.key} className="rounded-3xl border border-line bg-card p-6">
-              <h3 className="flex flex-wrap items-center gap-2 text-lg font-extrabold text-ink">
+            <li key={p.key} className="rounded-card border border-line bg-card p-6">
+              <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-ink">
                 {t(`features.pillar.${p.key}`, lang)}
-                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
+                <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
                   {t(p.status, lang)}
                 </span>
               </h3>
@@ -56,7 +56,7 @@ export default function Features() {
         <ol className="space-y-5">
           {STEPS.map((s) => (
             <li key={s} className="flex gap-4">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-strong">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent-soft text-sm font-bold text-accent-strong">
                 {s}
               </span>
               <div>
@@ -81,7 +81,7 @@ export default function Features() {
       <Section title={t('features.roadmap.title', lang)}>
         <ul className="space-y-3">
           {ROADMAP.map((r) => (
-            <li key={r.m} className="rounded-2xl border border-line bg-card px-5 py-4">
+            <li key={r.m} className="rounded-card border border-line bg-card px-5 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className={`h-2 w-2 rounded-full ${r.done ? 'bg-accent' : 'bg-line'}`} aria-hidden="true" />
@@ -99,7 +99,7 @@ export default function Features() {
       </Section>
 
       <div className="pb-24 text-center">
-        <Link to="/download" className="inline-flex min-h-12 items-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95">
+        <Link to="/download" className="inline-flex min-h-12 items-center rounded-md bg-accent-strong px-6 text-sm font-bold text-inverse transition-[background-color,border-color,color,filter] hover:brightness-95">
           {t('cta.button', lang)}
         </Link>
       </div>

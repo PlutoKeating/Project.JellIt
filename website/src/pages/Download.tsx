@@ -24,7 +24,7 @@ export default function Download() {
   if (!channels) return <Section title={title} titleAs="h1">
     {status === 'loading' ? <p role="status">{zh ? '正在读取发行渠道…' : 'Loading release channels…'}</p> :
       <div role="alert"><p>{t('download.error', lang)}</p>
-        <button type="button" onClick={refetch} className="mt-4 min-h-11 rounded-full border border-line px-5">{t('download.retry', lang)}</button></div>}
+        <button type="button" onClick={refetch} className="mt-4 min-h-11 rounded-md border border-line px-5">{t('download.retry', lang)}</button></div>}
   </Section>;
 
   const apk = select(channels, requested, 'install');
@@ -36,10 +36,10 @@ export default function Download() {
     const kind = install ? (zh ? '可安装的 APK' : 'installable APK') : (zh ? '商店 AAB' : 'store AAB');
     return <div>
       {fallback && <p role="status" className="mb-3 text-sm text-sub">{zh ? `稳定版暂无${kind}，本次提供预览版 ${release.version}。` : `Stable has no ${kind}; offering Preview ${release.version}.`}</p>}
-      <a href={`${releaseBase}/${fileKey(release, file)}`} download className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 rounded-3xl border border-line bg-card p-5 hover:border-accent">
-        <strong className="whitespace-nowrap">{file.name}</strong>
+      <a href={`${releaseBase}/${fileKey(release, file)}`} download className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 rounded-card border border-line bg-card p-5 hover:border-accent">
+        <strong className="min-w-0 break-all">{file.name}</strong>
         <span className="text-sm text-sub">{label(channel)} {release.version} · {(file.size / 1048576).toFixed(1)} MB</span>
-        <span className={install ? 'ml-auto rounded-full bg-accent-strong px-4 py-2 text-sm font-bold text-white' : 'ml-auto text-sm text-sub'}>
+        <span className={install ? 'ml-auto rounded-md bg-accent-strong px-4 py-2 text-sm font-bold text-inverse' : 'ml-auto text-sm text-sub'}>
           {install ? (zh ? '安装 APK' : 'Download APK') : t('download.play', lang)} ↓
         </span>
       </a>
@@ -48,9 +48,9 @@ export default function Download() {
   return <>
     <Section title={title} titleAs="h1">
       <p className="text-sub">{zh ? '推荐稳定版。要试用最新发行，请选择预览版。' : 'Stable is recommended. Choose Preview to try the newest release.'}</p>
-      <div role="group" aria-label={zh ? '发行渠道' : 'Release channel'} className="mt-4 flex gap-2">
+      <div role="group" aria-label={zh ? '发行渠道' : 'Release channel'} className="mt-4 flex flex-wrap gap-2">
         {(['stable', 'preview'] as const).map(c => <button type="button" key={c} aria-pressed={requested === c} onClick={() => choose(c)}
-          className="min-h-11 rounded-full border border-line px-5 aria-pressed:border-accent aria-pressed:bg-accent-soft">{label(c)}</button>)}
+          className="min-h-11 rounded-md border border-line px-5 aria-pressed:border-accent aria-pressed:bg-accent-soft">{label(c)}</button>)}
         <button type="button" onClick={refetch} className="min-h-11 px-2 text-sm text-sub underline">{zh ? '刷新渠道' : 'Refresh channels'}</button>
       </div>
     </Section>
@@ -60,7 +60,7 @@ export default function Download() {
     </Section>
     {store && <Section title={zh ? '商店分发' : 'Store distribution'}>{asset(store)}</Section>}
     {notes && <Section title={`${t('download.releaseNotes', lang)} · ${notes.version}`}>
-      <div className="space-y-2 text-sm text-sub" translate="no"><ReactMarkdown allowedElements={['p', 'ul', 'ol', 'li', 'strong', 'em', 'code', 'pre', 'h2', 'h3']} unwrapDisallowed>{notes.notes}</ReactMarkdown></div>
+      <div className="space-y-2 break-words text-sm text-sub [&_pre]:overflow-auto" translate="no"><ReactMarkdown allowedElements={['p', 'ul', 'ol', 'li', 'strong', 'em', 'code', 'pre', 'h2', 'h3']} unwrapDisallowed>{notes.notes}</ReactMarkdown></div>
     </Section>}
   </>;
 }

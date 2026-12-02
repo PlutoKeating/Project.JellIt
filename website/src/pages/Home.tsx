@@ -27,9 +27,9 @@ export default function Home() {
   return (
     <>
       {/* Hero */}
-      <section className="mx-auto max-w-3xl px-5 pt-16 text-center sm:pt-24">
+      <section className="qz-hero block mx-auto max-w-3xl px-5 pt-16 text-center sm:pt-24">
         <p className="text-xs font-bold uppercase tracking-[0.25em] text-accent-strong">{t('hero.eyebrow', lang)}</p>
-        <h1 className="display mt-5 text-[38px] leading-tight text-ink sm:text-5xl">
+        <h1 className="qz-display display mt-5 text-[38px] leading-tight text-ink sm:text-5xl">
           {titleBefore}
           <span className="whitespace-nowrap">{highlight}</span>
           {titleAfter}
@@ -38,13 +38,13 @@ export default function Home() {
         <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             to="/download"
-            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95"
+            className="inline-flex min-h-12 items-center justify-center rounded-md bg-accent-strong px-6 text-sm font-bold text-inverse transition-[background-color,border-color,color,filter] hover:brightness-95"
           >
             {t('hero.ctaPrimary', lang)}
           </Link>
           <Link
             to="/features"
-            className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-card px-6 text-sm font-semibold text-ink transition-[background-color,border-color,color,filter] hover:border-accent hover:text-accent-strong"
+            className="inline-flex min-h-12 items-center justify-center rounded-md border border-line bg-card px-6 text-sm font-semibold text-ink transition-[background-color,border-color,color,filter] hover:border-accent hover:text-accent-strong"
           >
             {t('hero.ctaSecondary', lang)}
           </Link>
@@ -63,7 +63,7 @@ export default function Home() {
         <ol className="flex flex-wrap items-center justify-center gap-2">
           {LOOP.map((s, i) => (
             <li key={s}>
-              <span className="inline-flex items-center rounded-full border border-line bg-card px-4 py-2 text-sm font-semibold text-ink">
+              <span className="inline-flex items-center rounded-md border border-line bg-card px-4 py-2 text-sm font-semibold text-ink">
                 {t(`loop.${s}`, lang)}
               </span>
               {i < LOOP.length - 1 && (
@@ -115,11 +115,11 @@ export default function Home() {
 
       {/* 最终 CTA */}
       <section className="mx-auto max-w-3xl px-5 pb-24 pt-8 text-center">
-        <h2 className="text-3xl font-extrabold text-ink">{t('cta.title', lang)}</h2>
+        <h2 className="text-3xl font-semibold text-ink">{t('cta.title', lang)}</h2>
         <p className="mt-3 text-sm text-sub">{t('cta.sub', lang)}</p>
         <Link
           to="/download"
-          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-full bg-accent-strong px-7 text-sm font-bold text-white transition-[background-color,border-color,color,filter] hover:brightness-95"
+          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-md bg-accent-strong px-7 text-sm font-bold text-inverse transition-[background-color,border-color,color,filter] hover:brightness-95"
         >
           {t('cta.button', lang)}
         </Link>

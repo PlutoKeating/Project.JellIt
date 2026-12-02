@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+const tokens = (file: string) => readFileSync(resolve(process.cwd(), `public/design/bee7e7b/tokens/${file}.css`), 'utf8');
 
-function token(name: string) {
-  const match = css.match(new RegExp(`--color-${name}:\\s*(#[0-9A-Fa-f]{6})`));
-  if (!match) throw new Error(`missing --color-${name}`);
-  return match[1];
+function familyValue(sheet: string, role: string): string {
+  const value = sheet.match(new RegExp(`--qz-${role}:\\s*([^;]+);`))?.[1];
+  if (!value) throw new Error(`missing --qz-${role}`);
+  return value.startsWith('var(') ? familyValue(sheet, value.slice(9, -1)) : value;
 }
 
 function luminance(hex: string) {
@@ -26,17 +27,26 @@ function contrast(a: string, b: string) {
 }
 
 describe('theme contrast', () => {
-  it('keeps normal text and focus rings above WCAG AA', () => {
-    expect(contrast('#FFFFFF', token('accent-strong'))).toBeGreaterThanOrEqual(4.5);
+  it.each(['colors', 'morning'])('keeps normal text and focus rings above WCAG AA in %s', (file) => {
+    const sheet = tokens(file);
+    const token = (name: string) => {
+      const role = css.match(new RegExp(`--color-${name}: var\\(--qz-([\\w-]+)\\)`))?.[1];
+      if (!role) throw new Error(`missing --color-${name}`);
+      return familyValue(sheet, role);
+    };
+    expect(contrast(token('inverse'), token('accent-strong'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token('accent-strong'), token('accent-soft'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token('mute'), token('paper'))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(token('accent-strong'), token('paper'))).toBeGreaterThanOrEqual(3);
-    expect(contrast(token('accent-strong'), token('card'))).toBeGreaterThanOrEqual(3);
+    for (const bg of ['paper', 'card']) {
+      expect(contrast(token('sub'), token(bg))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(familyValue(sheet, 'focus'), token(bg))).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('uses a Latin font before CJK fallbacks for smart quotes', () => {
-    const stack = css.match(/--font-sans:\s*([^;]+);/)?.[1] ?? '';
-    const latin = stack.indexOf('"Noto Sans"');
+    expect(css).toContain('--font-sans: var(--qz-font-sans)');
+    const stack = familyValue(tokens('typography'), 'font-sans');
+    const latin = stack.indexOf('"Sora"');
     const cjk = stack.indexOf('"Microsoft YaHei"');
     expect(latin).toBeGreaterThan(-1);
     expect(cjk).toBeGreaterThan(-1);

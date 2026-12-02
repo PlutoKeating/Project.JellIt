@@ -10,7 +10,7 @@ const ROWS = [
 export default function CompareTable() {
   const { lang } = useLang();
   return (
-    <div className="overflow-hidden rounded-3xl border border-line">
+    <div className="overflow-hidden rounded-card border border-line">
       <div className="grid grid-cols-2 bg-paper text-xs font-bold uppercase tracking-wide">
         <div className="px-5 py-3 text-sub">{t('notAlarm.before', lang)}</div>
         <div className="px-5 py-3 text-accent-strong">{t('notAlarm.after', lang)}</div>

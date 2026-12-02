@@ -20,7 +20,7 @@ export default function Section({
       {eyebrow && (
         <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-accent-strong">{eyebrow}</p>
       )}
-      <Heading className="text-[26px] font-extrabold leading-tight text-ink sm:text-3xl">{title}</Heading>
+      <Heading className="text-[26px] font-semibold leading-tight text-ink sm:text-3xl">{title}</Heading>
       {sub && <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-sub">{sub}</p>}
       {children && <div className="mt-10">{children}</div>}
     </section>
