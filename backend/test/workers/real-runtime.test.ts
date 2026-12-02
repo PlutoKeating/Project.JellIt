@@ -12,7 +12,7 @@ import type { Env } from '../../src/config';
 import { subHash } from '../../src/lib/causally';
 import { createSessionToken } from '../../src/lib/admin-auth';
 import { getConfig, invalidateConfig, putConfig } from '../../src/lib/config-store';
-import { objectKeyFor } from '../../src/storage/r2';
+import { objectKeyFor, type R2BucketLike } from '../../src/storage/r2';
 
 const ORIGIN = 'https://jellit.plutokeating.beer';
 const HOST = 'jellit.plutokeating.beer';
@@ -59,8 +59,14 @@ async function tokenFor(sub: string): Promise<string> {
     .sign(privateKey);
 }
 
-const call = (token: string, path: string, init: RequestInit = {}) =>
-  app.request(
+function callWith(
+  application: ReturnType<typeof makeApp>,
+  environment: Env,
+  token: string,
+  path: string,
+  init: RequestInit = {},
+) {
+  return application.request(
     `${ORIGIN}${path}`,
     {
       ...init,
@@ -70,11 +76,49 @@ const call = (token: string, path: string, init: RequestInit = {}) =>
         ...init.headers,
       },
     },
-    testEnv,
+    environment,
   );
+}
+
+const call = (token: string, path: string, init: RequestInit = {}) => callWith(app, testEnv, token, path, init);
 
 let counter = 0;
 const uniqueSub = (label: string) => `${label}-${testEnv.APP_ENV}-${Date.now()}-${counter++}`;
+
+/** 只在 delete 上设置闸门，用来把“删除进行中”的窗口放大到可断言。 */
+class GatedR2 implements R2BucketLike {
+  private releaseDelete!: () => void;
+  private markStarted!: () => void;
+  readonly deleteStarted: Promise<void>;
+  readonly deleteGate: Promise<void>;
+
+  constructor(private readonly inner: R2Bucket) {
+    this.deleteStarted = new Promise((resolve) => {
+      this.markStarted = resolve;
+    });
+    this.deleteGate = new Promise((resolve) => {
+      this.releaseDelete = resolve;
+    });
+  }
+
+  async put(key: string, value: Uint8Array | ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }) {
+    return this.inner.put(key, value, options);
+  }
+
+  async get(key: string) {
+    return this.inner.get(key);
+  }
+
+  async delete(key: string | string[]): Promise<void> {
+    this.markStarted();
+    await this.deleteGate;
+    await this.inner.delete(key);
+  }
+
+  release(): void {
+    this.releaseDelete();
+  }
+}
 
 beforeAll(async () => {
   const pair = await generateKeyPair('RS256');
@@ -126,6 +170,7 @@ describe('真实 D1（migrations 0000+0001+0002）', () => {
         'object_index',
         'usage_log',
         'admin_config',
+        'account_deletion_barriers',
       ]),
     );
     const applied = await bindings.DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>();
@@ -133,6 +178,7 @@ describe('真实 D1（migrations 0000+0001+0002）', () => {
       '0000_account_deletion.sql',
       '0001_meta.sql',
       '0002_usage_log_scoped_event.sql',
+      '0003_account_deletion_barriers.sql',
     ]);
   });
 
@@ -365,9 +411,19 @@ describe('真实 R2 + 真实 D1 索引', () => {
     const deleted = await call(tokenA, '/v1/me/data', { method: 'DELETE' });
     expect(deleted.status).toBe(200);
     const deletedBody = (await deleted.json()) as Record<string, unknown>;
-    expect(deletedBody.deleted_attachments).toBe(1);
+    expect(deletedBody.deleted_object_keys).toBe(1);
     expect(deletedBody.deleted_object_index_rows).toBe(1);
     expect(String(deletedBody.message)).toContain('含附件');
+
+    const afterDelete = await runInDurableObject(
+      bindings.USER_HUB.get(bindings.USER_HUB.idFromName(a)),
+      (_instance, state) => ({
+        cursors: state.storage.sql.exec('SELECT count(*) AS n FROM behavior_cursors').toArray(),
+        events: state.storage.sql.exec('SELECT count(*) AS n FROM behavior_events').toArray(),
+      }),
+    );
+    expect(Number((afterDelete.cursors[0] as { n: number }).n)).toBe(0);
+    expect(Number((afterDelete.events[0] as { n: number }).n)).toBe(0);
 
     expect(await bindings.JELLIT_OBJECTS.get(keyA)).toBeNull();
     const indexA = await bindings.DB.prepare('SELECT count(*) AS n FROM object_index WHERE sub_hash = ?')
@@ -384,6 +440,55 @@ describe('真实 R2 + 真实 D1 索引', () => {
     // B 的对象不受影响。
     const stillB = await call(tokenB, `/v1/attachments/${idB}`);
     expect(stillB.status).toBe(200);
+  });
+
+  it('删除屏障：删除进行中上传 409，完成后恢复且没有孤儿 R2 对象', async () => {
+    const sub = uniqueSub('race');
+    const token = await tokenFor(sub);
+    const gated = new GatedR2(bindings.JELLIT_OBJECTS);
+    const raceEnv = bindingEnv({ JELLIT_OBJECTS: gated as unknown as R2Bucket });
+    const raceApp = makeApp(raceEnv);
+
+    const first = await callWith(raceApp, raceEnv, token, '/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(first.status).toBe(201);
+    const firstId = ((await first.json()) as { id: string }).id;
+    const firstKey = await objectKeyFor(sub, 'attachments', firstId);
+    expect(await bindings.JELLIT_OBJECTS.get(firstKey)).not.toBeNull();
+
+    const deleting = callWith(raceApp, raceEnv, token, '/v1/me/data', { method: 'DELETE' });
+    await gated.deleteStarted;
+
+    const during = await callWith(raceApp, raceEnv, token, '/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([2]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(during.status).toBe(409);
+    expect(await during.json()).toEqual({ detail: 'account deletion in progress' });
+    const indexDuring = await bindings.DB.prepare('SELECT count(*) AS n FROM object_index WHERE sub_hash = ?')
+      .bind(await subHash(sub))
+      .first<{ n: number }>();
+    expect(Number(indexDuring?.n)).toBe(1);
+
+    gated.release();
+    const deleted = await deleting;
+    expect(deleted.status).toBe(200);
+    expect(await bindings.JELLIT_OBJECTS.get(firstKey)).toBeNull();
+    const indexAfter = await bindings.DB.prepare('SELECT count(*) AS n FROM object_index WHERE sub_hash = ?')
+      .bind(await subHash(sub))
+      .first<{ n: number }>();
+    expect(Number(indexAfter?.n)).toBe(0);
+
+    const after = await callWith(raceApp, raceEnv, token, '/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([3]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(after.status).toBe(201);
   });
 });
 

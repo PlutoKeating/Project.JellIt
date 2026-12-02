@@ -1,41 +1,135 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../app';
 import { subHash } from '../lib/causally';
-import { purgeObjectIndexes } from '../meta/d1';
+import {
+  beginAccountDeletion,
+  countObjectIndexes,
+  finishAccountDeletion,
+  markAccountDeletionFailed,
+  purgeObjectIndexes,
+} from '../meta/d1';
 import { deleteAccountObjects, StorageError } from '../storage/r2';
 
 export const me = new Hono<AppEnv>();
 
 const MAX_NICK = 64;
+const MAX_DELETE_ROUNDS = 6;
 
-// 删除全部用户数据：先清每用户 DO（事项、信号、资料、记忆、事件），再删 R2 对象并硬删 D1 索引。
-// R2/D1 不可用时返回 503 与“事项已删、附件未删”的准确说明；不能声称全部删除。
+type DeleteStage = 'object_storage' | 'd1' | 'domain_store';
+
+/** D1 运营错误统一带上可区分的 StorageError，路由才能返回 failure_stage: 'd1'。 */
+async function asD1<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (err) {
+    throw new StorageError('d1_operation_failed', (err as Error).message);
+  }
+}
+
+function partialDeletion(
+  counts: { commitments: number; signals: number; keys: number; indexRows: number },
+  stage: DeleteStage,
+  message: string,
+): Record<string, unknown> {
+  return {
+    deleted_commitments: counts.commitments,
+    deleted_signals: counts.signals,
+    deleted_object_keys: counts.keys,
+    deleted_object_index_rows: counts.indexRows,
+    failure_stage: stage,
+    message,
+  };
+}
+
+// 删除全部用户数据：
+// 1) 先写 D1 删除屏障，附件上传在清理完成前一律 409；
+// 2) 清每用户 DO（事项、信号、资料、记忆、事件、behavior_cursors）；
+// 3) 循环删除 R2 对象直到索引键集稳定，再只硬删这些键的 object_index 行；
+// 4) 成功才解除屏障；任一步失败保留屏障并返回 503 的部分状态。
 me.delete('/data', async (c) => {
   const userId = c.get('userId');
-  const out = await c.get('hub').deleteAllData();
+  const db = c.env.DB;
+  if (!db) {
+    return c.json(
+      partialDeletion({ commitments: 0, signals: 0, keys: 0, indexRows: 0 }, 'd1', '无法开始删除（D1 未绑定），未删除任何数据'),
+      503,
+    );
+  }
+  if (!c.env.JELLIT_OBJECTS) {
+    return c.json(
+      partialDeletion(
+        { commitments: 0, signals: 0, keys: 0, indexRows: 0 },
+        'object_storage',
+        '无法开始删除（R2 未绑定），未删除任何数据',
+      ),
+      503,
+    );
+  }
+
   try {
-    const objects = await deleteAccountObjects(c.env, userId);
-    const indexed = await purgeObjectIndexes(c.env.DB!, userId);
-    return c.json({
-      deleted_commitments: out.deleted_commitments,
-      deleted_signals: out.deleted_signals,
-      deleted_attachments: objects.deleted,
-      deleted_object_index_rows: indexed,
-      message: '已删除你在 JellIt 的全部数据（含附件）',
-    });
+    await beginAccountDeletion(db, userId);
   } catch (err) {
-    if (err instanceof StorageError && (err.code === 'r2_not_bound' || err.code === 'd1_not_bound')) {
-      return c.json(
-        {
+    return c.json(
+      partialDeletion(
+        { commitments: 0, signals: 0, keys: 0, indexRows: 0 },
+        'd1',
+        `无法开始删除（D1 不可用），未删除任何数据：${(err as Error).message}`,
+      ),
+      503,
+    );
+  }
+
+  let out: { deleted_commitments: number; deleted_signals: number };
+  try {
+    out = await c.get('hub').deleteAllData();
+  } catch (err) {
+    const message = `事项数据删除未完成，附件尚未清理：${(err as Error).message}`;
+    await markAccountDeletionFailed(db, userId, message).catch(() => {});
+    return c.json(partialDeletion({ commitments: 0, signals: 0, keys: 0, indexRows: 0 }, 'domain_store', message), 503);
+  }
+
+  const keys = new Set<string>();
+  let indexRows = 0;
+  try {
+    let previous: string | null = null;
+    for (let round = 0; round < MAX_DELETE_ROUNDS; round += 1) {
+      const result = await deleteAccountObjects(c.env, userId);
+      for (const key of result.keys) keys.add(key);
+      const signature = result.keys.join('\u0000');
+      if (signature !== previous) {
+        previous = signature;
+        continue;
+      }
+      indexRows += await asD1(() => purgeObjectIndexes(db, userId, result.keys));
+      if ((await asD1(() => countObjectIndexes(db, userId))) === 0) {
+        await asD1(() => finishAccountDeletion(db, userId));
+        return c.json({
           deleted_commitments: out.deleted_commitments,
           deleted_signals: out.deleted_signals,
-          deleted_attachments: false,
-          message: '已删除你在 JellIt 的事项与信号；附件和导出对象未删除（对象存储不可用），请稍后重试。',
-        },
-        503,
-      );
+          deleted_object_keys: keys.size,
+          deleted_object_index_rows: indexRows,
+          message: '已删除你在 JellIt 的全部数据（含附件和对象索引）',
+        });
+      }
+      previous = null;
     }
-    throw err;
+    throw new StorageError('r2_operation_failed', 'object deletion did not stabilize');
+  } catch (err) {
+    const stage: DeleteStage =
+      err instanceof StorageError && err.code === 'd1_operation_failed' ? 'd1' : 'object_storage';
+    const message =
+      stage === 'd1'
+        ? '已删除事项与信号；D1 对象索引清理未完成，R2 对象可能未全部删除，请稍后重试。'
+        : '已删除事项与信号；R2 对象删除未完成（对象存储不可用），请稍后重试。';
+    await markAccountDeletionFailed(db, userId, message).catch(() => {});
+    return c.json(
+      partialDeletion(
+        { commitments: out.deleted_commitments, signals: out.deleted_signals, keys: keys.size, indexRows },
+        stage,
+        message,
+      ),
+      503,
+    );
   }
 });
 

@@ -13,18 +13,24 @@ import { ACCOUNT_PURGED, subHash } from '../src/lib/causally';
 import { createSessionToken } from '../src/lib/admin-auth';
 import { invalidateConfig } from '../src/lib/config-store';
 import {
+  accountDeletionBlocked,
+  beginAccountDeletion,
   clearDueWindow,
   deleteIndexes,
   DELETION_ALERT_LAST_KEY,
   ensureAccount,
+  finishAccountDeletion,
   isDeleted,
   listObjects,
+  markAccountDeletionFailed,
   markDeleted,
   pendingDeletionBacklog,
   putDueWindow,
   putObject,
   registerDevice,
+  reserveObject,
 } from '../src/meta/d1';
+import { invalidateAgentDocs, listAgentDocs } from '../src/services/agent-docs';
 
 const smtpMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => false));
 vi.mock('../src/lib/alerts', async (importOriginal) => {
@@ -32,7 +38,12 @@ vi.mock('../src/lib/alerts', async (importOriginal) => {
   return { ...actual, sendSmtpMail: smtpMock };
 });
 
-const MIGRATIONS = ['0000_account_deletion.sql', '0001_meta.sql', '0002_usage_log_scoped_event.sql'].map((name) =>
+const MIGRATIONS = [
+  '0000_account_deletion.sql',
+  '0001_meta.sql',
+  '0002_usage_log_scoped_event.sql',
+  '0003_account_deletion_barriers.sql',
+].map((name) =>
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
 );
 
@@ -105,6 +116,7 @@ afterEach(() => {
   invalidateConfig('alerts');
   invalidateConfig('llm');
   invalidateConfig('agent_docs');
+  invalidateAgentDocs();
   smtpMock.mockReset();
   smtpMock.mockResolvedValue(false);
 });
@@ -184,6 +196,13 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
     ]);
     expect(columns(sqlite, 'usage_log')).toEqual(['id', 'sub_hash', 'event_id', 'kind', 'quantity', 'created_at']);
     expect(columns(sqlite, 'admin_config')).toEqual(['key', 'value', 'version', 'updated_at']);
+    expect(columns(sqlite, 'account_deletion_barriers')).toEqual([
+      'sub_hash',
+      'state',
+      'started_at',
+      'updated_at',
+      'last_error',
+    ]);
 
     // Task 1 的表仍在，由 0001 消费而不是重定义。
     expect(columns(sqlite, 'deleted_subs')).toEqual(['sub_hash', 'deleted_at']);
@@ -490,6 +509,55 @@ describe('账号删除索引', () => {
 
     expect(count(sqlite, 'devices')).toBe(1);
     expect(count(sqlite, 'due_windows')).toBe(0);
+  });
+});
+
+describe('账号删除屏障', () => {
+  it('barrier 存在时 reserveObject 拒绝；成功结束后恢复', async () => {
+    const { sqlite, db } = fresh();
+    const sub = 'barrier-user';
+    const object = {
+      objectKey: `u/${await subHash(sub)}/attachments/a`,
+      kind: 'attachments',
+      bytes: 1,
+      sha256: SHA,
+    };
+
+    await beginAccountDeletion(db, sub, 1_000);
+    expect(await accountDeletionBlocked(db, sub)).toBe(true);
+    expect(await reserveObject(db, sub, object)).toBe(false);
+    expect(count(sqlite, 'object_index')).toBe(0);
+
+    await finishAccountDeletion(db, sub);
+    expect(await accountDeletionBlocked(db, sub)).toBe(false);
+    expect(await reserveObject(db, sub, object)).toBe(true);
+    expect(count(sqlite, 'object_index')).toBe(1);
+    // 同一键再次预留是 upsert，不新增行；屏障不存在时允许。
+    expect(await reserveObject(db, sub, { ...object, bytes: 2 })).toBe(true);
+    expect(count(sqlite, 'object_index')).toBe(1);
+    const row = sqlite
+      .prepare('SELECT bytes FROM object_index WHERE sub_hash = ? AND object_key = ?')
+      .get(await subHash(sub), object.objectKey);
+    expect(row).toEqual({ bytes: 2 });
+  });
+
+  it('失败态保留屏障，重试 begin 会清掉 last_error 但仍保持阻塞', async () => {
+    const { sqlite, db } = fresh();
+    const sub = 'barrier-failed';
+    await beginAccountDeletion(db, sub, 1_000);
+    await markAccountDeletionFailed(db, sub, 'r2 down', 2_000);
+    expect(await accountDeletionBlocked(db, sub)).toBe(true);
+    const failed = sqlite
+      .prepare('SELECT state, last_error FROM account_deletion_barriers WHERE sub_hash = ?')
+      .get(await subHash(sub));
+    expect(failed).toEqual({ state: 'failed', last_error: 'r2 down' });
+
+    await beginAccountDeletion(db, sub, 3_000);
+    const retried = sqlite
+      .prepare('SELECT state, last_error, started_at FROM account_deletion_barriers WHERE sub_hash = ?')
+      .get(await subHash(sub));
+    expect(retried).toEqual({ state: 'deleting', last_error: null, started_at: 3_000 });
+    expect(await accountDeletionBlocked(db, sub)).toBe(true);
   });
 });
 
@@ -968,6 +1036,30 @@ describe('配置迁移与 schema 失败关闭', () => {
     expect(againBody.imported).toEqual([]);
     expect(againBody.skipped.map((row) => row.key).sort()).toEqual(['agent_docs', 'alerts', 'llm']);
     expect(adminConfigRow(sqlite, 'llm')?.version).toBe(1);
+  });
+
+  it('backfill 后 agent-docs 缓存失效，立即读到导入的文档', async () => {
+    const { db } = fresh();
+    const env = legacyEnv(db);
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(legacyRows), {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    invalidateAgentDocs();
+    invalidateConfig('agent_docs');
+    expect(await listAgentDocs(db)).toEqual([]);
+
+    const res = await makeApp(env).request(
+      '/admin/api/config/backfill',
+      {
+        method: 'POST',
+        headers: { Cookie: await adminCookie(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: ['agent_docs'] }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const docs = await listAgentDocs(db);
+    expect(docs.map((doc) => doc.name)).toEqual(['identity']);
   });
 
   it('admin_config 为空但配置了 JNIFY_DATA_*：/api/meta 标记 needs_backfill 并告警', async () => {

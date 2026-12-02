@@ -27,7 +27,8 @@ metrics.post('/events', async (c) => {
     return c.json({ detail: 'event_id must be a UUID or hex hash' }, 422);
   }
   const quantity = Number.isFinite(Number(body.duration_minutes)) ? Number(body.duration_minutes) : 1;
-  const eventId = body.event_id ?? null;
+  // 唯一索引是大小写敏感的：UUID/hash 统一小写，避免同一 id 的大小写变体重复计数。
+  const eventId = body.event_id?.toLowerCase() ?? null;
   const createdAt = body.occurred_at ? new Date(body.occurred_at).getTime() : Date.now();
   const hash = await subHash(c.get('userId'));
   await db

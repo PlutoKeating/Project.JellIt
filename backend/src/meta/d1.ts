@@ -102,6 +102,68 @@ export async function markDeleted(db: MetaDb, sub: string, now = Date.now()): Pr
   return { subHash: hash };
 }
 
+export interface AccountDeletionBarrier {
+  sub_hash: string;
+  state: 'deleting' | 'failed';
+  started_at: number;
+  updated_at: number;
+  last_error: string | null;
+}
+
+/**
+ * 开始用户主动删除：先写 D1 屏障，附件上传在此后一律拒绝。
+ * 重试会覆盖上一次的 failed 状态与错误，但不会清除屏障直到清理成功。
+ */
+export async function beginAccountDeletion(db: MetaDb, sub: string, now = Date.now()): Promise<void> {
+  const hash = await hashedSub(sub);
+  await db
+    .prepare(
+      `INSERT INTO account_deletion_barriers (sub_hash, state, started_at, updated_at, last_error)
+       VALUES (?, 'deleting', ?, ?, NULL)
+       ON CONFLICT(sub_hash) DO UPDATE SET
+         state = 'deleting',
+         started_at = excluded.started_at,
+         updated_at = excluded.updated_at,
+         last_error = NULL`,
+    )
+    .bind(hash, now, now)
+    .run();
+}
+
+/** 只要屏障行存在（deleting 或 failed），上传就必须被拒绝。 */
+export async function accountDeletionBlocked(db: MetaDb, sub: string): Promise<boolean> {
+  const hash = await hashedSub(sub);
+  const row = await db
+    .prepare('SELECT 1 AS blocked FROM account_deletion_barriers WHERE sub_hash = ?')
+    .bind(hash)
+    .first<{ blocked: number }>();
+  return row !== null;
+}
+
+/** 清理失败：保留屏障并记录原因，下一次删除会重新开始。 */
+export async function markAccountDeletionFailed(
+  db: MetaDb,
+  sub: string,
+  error: string,
+  now = Date.now(),
+): Promise<void> {
+  const hash = await hashedSub(sub);
+  await db
+    .prepare(
+      `UPDATE account_deletion_barriers
+       SET state = 'failed', updated_at = ?, last_error = ?
+       WHERE sub_hash = ?`,
+    )
+    .bind(now, error.slice(0, 500), hash)
+    .run();
+}
+
+/** 只有 DO/R2/D1 都清理成功后才解除屏障，恢复上传。 */
+export async function finishAccountDeletion(db: MetaDb, sub: string): Promise<void> {
+  const hash = await hashedSub(sub);
+  await db.prepare('DELETE FROM account_deletion_barriers WHERE sub_hash = ?').bind(hash).run();
+}
+
 export interface DeviceInput {
   deviceId: string;
   platform: string;
@@ -227,6 +289,38 @@ export async function putObject(db: MetaDb, sub: string, object: ObjectInput): P
   return row;
 }
 
+/**
+ * 为附件上传预留索引行：只有屏障不存在时才写入。
+ * 返回 false 表示账号正在删除，调用方必须拒绝上传且不得写 R2。
+ * 预留成功后调用方仍需在 R2 写入后复查屏障与索引行，避免删除窗口内留下孤儿对象。
+ */
+export async function reserveObject(db: MetaDb, sub: string, object: ObjectInput): Promise<boolean> {
+  const hash = await hashedSub(sub);
+  const objectKey = required(object.objectKey, 'objectKey');
+  const kind = required(object.kind, 'kind');
+  if (!objectKey.startsWith(`u/${hash}/`)) throw new MetaError(`object key must be under u/${hash}/`);
+  if (!Number.isInteger(object.bytes) || object.bytes < 0) throw new MetaError('bytes must be a non-negative integer');
+  if (!SHA256_HEX.test(object.sha256)) throw new MetaError('sha256 must be 64 lowercase hex characters');
+  const createdAt = object.createdAt ?? Date.now();
+  const result = await db
+    .prepare(
+      `INSERT INTO object_index (sub_hash, object_key, kind, bytes, sha256, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM account_deletion_barriers WHERE sub_hash = ?)
+       ON CONFLICT(sub_hash, object_key) DO UPDATE SET
+         kind = excluded.kind,
+         bytes = excluded.bytes,
+         sha256 = excluded.sha256,
+         deleted_at = NULL
+       WHERE NOT EXISTS (
+         SELECT 1 FROM account_deletion_barriers WHERE sub_hash = excluded.sub_hash
+       )`,
+    )
+    .bind(hash, objectKey, kind, object.bytes, object.sha256, createdAt, hash)
+    .run();
+  return Number(result.meta.changes) > 0;
+}
+
 /** 按 sub 枚举对象索引，默认只看未删除；可按 kind 过滤。 */
 export async function listObjects(
   db: MetaDb,
@@ -283,10 +377,29 @@ export async function deleteIndexes(
  * 只应在 deleteAccountObjects 已成功删除 R2 对象后调用；失败时保留索引，
  * 让调用方返回“附件未删完”，而不是谎报全部删除。
  */
-export async function purgeObjectIndexes(db: MetaDb, sub: string): Promise<number> {
+export async function purgeObjectIndexes(db: MetaDb, sub: string, keys?: string[]): Promise<number> {
   const hash = await hashedSub(sub);
-  const result = await db.prepare('DELETE FROM object_index WHERE sub_hash = ?').bind(hash).run();
+  if (keys !== undefined && keys.length === 0) return 0;
+  const result =
+    keys === undefined
+      ? await db.prepare('DELETE FROM object_index WHERE sub_hash = ?').bind(hash).run()
+      : await db
+          .prepare(
+            `DELETE FROM object_index WHERE sub_hash = ? AND object_key IN (${keys.map(() => '?').join(', ')})`,
+          )
+          .bind(hash, ...keys)
+          .run();
   return Number(result.meta.changes);
+}
+
+/** 删除循环用：确认该账号是否还剩索引行（包括软删行）。 */
+export async function countObjectIndexes(db: MetaDb, sub: string): Promise<number> {
+  const hash = await hashedSub(sub);
+  const row = await db
+    .prepare('SELECT count(*) AS n FROM object_index WHERE sub_hash = ?')
+    .bind(hash)
+    .first<{ n: number }>();
+  return Number(row?.n ?? 0);
 }
 
 /** 删除任务超过这个年龄仍未完成就告警。 */

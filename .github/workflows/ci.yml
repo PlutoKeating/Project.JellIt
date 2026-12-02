@@ -63,6 +63,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Run Workers runtime tests (real DO/D1/R2)
+        run: npm run test:workers
+
       - name: Typecheck
         run: npm run typecheck
 

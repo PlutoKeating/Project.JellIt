@@ -2,7 +2,7 @@
 
 JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。生产 Base URL：**`https://jellit.plutokeating.beer`**（主域名；过渡期 `https://jnify.plutokeating.beer` 仍作为别名可用，切流后移除。与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`）。
 
-业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）= `users.id`。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |
-| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据：每用户 DO 全部表（含 `meta` 资料、记忆、事件）、R2 附件/导出对象、D1 `object_index` 行；返回 `{ deleted_commitments, deleted_signals, deleted_attachments, deleted_object_index_rows, message }`。R2/D1 不可用时返回 503 且明确说明“事项已删、附件未删”，不谎报全部删除。**不删账号**：CausallyID 账号在账号设置里管理；账号级删除由 `/api/auth/events` 接收 RISC 事件 |
+| DELETE | `/v1/me/data` | 删除当前用户在 JellIt 的全部数据：每用户 DO 全部表（含 `meta` 资料、记忆、事件、`behavior_cursors`）、R2 附件/导出对象、D1 `object_index` 行。删除开始先写 D1 `account_deletion_barriers`，期间 `POST /v1/attachments` 返回 409；清理循环直到对象键集稳定，成功才解除屏障。返回 `{ deleted_commitments, deleted_signals, deleted_object_keys, deleted_object_index_rows, message }`；R2/D1 运营失败返回 503 且带 `failure_stage: object_storage | d1` 与准确的部分状态。**不删账号**：CausallyID 账号在账号设置里管理；账号级删除由 `/api/auth/events` 接收 RISC 事件 |
 | POST | `/v1/llm/draft` | 旧版兼容草稿端点（模板降级）；Jennifer 对话内的草稿使用 `/v1/jennifer/chat` 工具链 |
 | GET | `/v1/me/profile` | 当前用户资料（`{ account_id, nickname }`；`account_id` 是 sub 的 sha256，不返回原始 sub；昵称来自每用户 DO 的 `meta`，可空） |
 | PUT | `/v1/me/profile` | 更新昵称（用户名，**非唯一**）：`{ nickname }`，空/超 64 字符 → 400 |

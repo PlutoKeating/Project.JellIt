@@ -7,9 +7,10 @@
 // 删除先查索引再删 R2，最后软删索引；重放安全。
 import { subHash } from '../lib/causally';
 import {
+  accountDeletionBlocked,
   deleteIndexes,
   listObjects,
-  putObject,
+  reserveObject,
   type MetaDb,
   type ObjectRow,
 } from '../meta/d1';
@@ -26,6 +27,9 @@ const MAX_CONTENT_TYPE = 255;
 export type StorageErrorCode =
   | 'r2_not_bound'
   | 'd1_not_bound'
+  | 'r2_operation_failed'
+  | 'd1_operation_failed'
+  | 'account_deleting'
   | 'too_large'
   | 'invalid_id'
   | 'invalid_kind'
@@ -142,16 +146,33 @@ export async function putAttachment(
   const id = assertContentId(input.id ?? crypto.randomUUID());
   const contentType = contentTypeOf(input.contentType);
   const key = await objectKeyFor(sub, ATTACHMENT_KIND, id);
+  const hash = await subHash(sub);
   const sha256 = await sha256Hex(body);
 
-  await bucket.put(key, body, { httpMetadata: { contentType } });
+  // 先原子地占索引行（屏障存在则不写），再写 R2，最后复查屏障/索引行。
+  // 删除循环每轮都会重新枚举索引，因此“占位后 R2 写入前/后进入删除窗口”的对象
+  // 要么被删除循环看到，要么在这里复查失败并回滚 R2，不会留下孤儿。
+  let reserved = false;
+  let objectWritten = false;
   try {
-    const row = await putObject(db, sub, {
+    reserved = await reserveObject(db, sub, {
       objectKey: key,
       kind: ATTACHMENT_KIND,
       bytes: body.byteLength,
       sha256,
     });
+    if (!reserved) throw new StorageError('account_deleting', 'account deletion in progress');
+
+    await bucket.put(key, body, { httpMetadata: { contentType } });
+    objectWritten = true;
+
+    const row = await findIndexedObject(db, hash, key);
+    if ((await accountDeletionBlocked(db, sub)) || !row) {
+      await bucket.delete(key);
+      objectWritten = false;
+      throw new StorageError('account_deleting', 'account deletion in progress');
+    }
+
     return {
       id,
       key,
@@ -162,13 +183,28 @@ export async function putAttachment(
       contentType,
     };
   } catch (err) {
-    try {
-      await bucket.delete(key);
-    } catch (cleanupErr) {
-      console.error('attachment object compensation delete failed', {
-        objectKey: key,
-        error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
-      });
+    if (objectWritten) {
+      try {
+        await bucket.delete(key);
+      } catch (cleanupErr) {
+        console.error('attachment object compensation delete failed', {
+          objectKey: key,
+          error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        });
+      }
+    }
+    if (reserved) {
+      try {
+        await db
+          .prepare('DELETE FROM object_index WHERE sub_hash = ? AND object_key = ?')
+          .bind(hash, key)
+          .run();
+      } catch (cleanupErr) {
+        console.error('attachment index compensation delete failed', {
+          objectKey: key,
+          error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        });
+      }
     }
     throw err;
   }
@@ -320,10 +356,26 @@ export async function deleteAccountObjects(
   const db = requireDb(env);
   const bucket = requireBucket(env);
 
-  const rows = await listObjects(db, sub, { includeDeleted: true });
+  let rows: ObjectRow[];
+  try {
+    rows = await listObjects(db, sub, { includeDeleted: true });
+  } catch (err) {
+    throw new StorageError('d1_operation_failed', `object index read failed: ${(err as Error).message}`);
+  }
   const keys = rows.map((row) => row.object_key);
-  for (const key of keys) await bucket.delete(key);
-  const indexes = await deleteIndexes(db, sub, now);
+  for (const key of keys) {
+    try {
+      await bucket.delete(key);
+    } catch (err) {
+      throw new StorageError('r2_operation_failed', `object delete failed: ${(err as Error).message}`);
+    }
+  }
+  let indexes: Awaited<ReturnType<typeof deleteIndexes>>;
+  try {
+    indexes = await deleteIndexes(db, sub, now);
+  } catch (err) {
+    throw new StorageError('d1_operation_failed', `object index delete failed: ${(err as Error).message}`);
+  }
   const allKeys = [...new Set([...keys, ...indexes.objectKeys])].sort();
   return { subHash: indexes.subHash, keys: allKeys, deleted: keys.length };
 }

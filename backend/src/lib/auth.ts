@@ -7,7 +7,7 @@ export { verifyJwt } from './causally';
 
 // 登录：统一用 CausallyID（三产品同一个 issuer/sub）。Worker 用运行时配置的 issuer 读发现文档，
 // 再用 JWKS 自己验签，不回头问账号服务。
-//   - sub：CausallyID 账号编号，即 users.id；
+//   - sub：CausallyID 账号编号；每用户 DO = idFromName(sub)，D1 只存 sub_hash，没有 users 表；
 //   - 权限按 scope：读接口要 jellit.items.read，改动要 jellit.items.write；
 //   - 受众/客户端只认 CAUSALLY_CLIENT_IDS（jellit-app、jellit-web）。
 // 账号删除后 deleted_subs 有该 sub 的墓碑，后续请求返回 410。

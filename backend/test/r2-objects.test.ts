@@ -24,9 +24,12 @@ import {
   type R2BucketLike,
 } from '../src/storage/r2';
 
-const MIGRATIONS = ['0000_account_deletion.sql', '0001_meta.sql'].map((name) =>
-  readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
-);
+const MIGRATIONS = [
+  '0000_account_deletion.sql',
+  '0001_meta.sql',
+  '0002_usage_log_scoped_event.sql',
+  '0003_account_deletion_barriers.sql',
+].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 type MetaD1 = Pick<D1Database, 'prepare' | 'batch'>;
 
@@ -418,12 +421,20 @@ describe('删除枚举', () => {
 });
 
 describe('补偿删除日志', () => {
-  it('索引写入失败且对象回收失败时记录日志，不吞掉原始错误', async () => {
-    const sqlite = new DatabaseSync(':memory:');
-    openDbs.push(sqlite);
-    const db = new SqliteD1(sqlite) as unknown as MetaD1;
+  it('R2 写入后复查失败且对象回收失败时记录日志，不吞掉原始错误', async () => {
+    const { db } = fresh();
     const bucket = new FakeBucket();
     const env = envFor(db, bucket);
+    const failingDb = {
+      prepare(sql: string) {
+        // 让“写入后复查屏障”失败；预留索引行仍成功，制造 R2 已写入的路径。
+        if (/SELECT 1 AS blocked FROM account_deletion_barriers/.test(sql)) {
+          throw new Error('simulated d1 read failure');
+        }
+        return db.prepare(sql);
+      },
+      batch: db.batch.bind(db),
+    };
     bucket.delete = async () => {
       throw new Error('simulated r2 delete failure');
     };
@@ -432,9 +443,11 @@ describe('补偿删除日志', () => {
       errors.push(args);
     });
 
-    await expect(putAttachment(env, 'zz-orphan', { content: new TextEncoder().encode('COMP-BODY') })).rejects.toThrow(
-      /no such table/,
-    );
+    await expect(
+      putAttachment({ DB: failingDb as never, JELLIT_OBJECTS: bucket }, 'zz-orphan', {
+        content: new TextEncoder().encode('COMP-BODY'),
+      }),
+    ).rejects.toThrow(/simulated d1 read failure/);
 
     expect(errors).toHaveLength(1);
     const logged = JSON.stringify(errors);

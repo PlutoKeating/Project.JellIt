@@ -72,6 +72,7 @@ const MIGRATION_NAMES = [
   '0000_account_deletion.sql',
   '0001_meta.sql',
   '0002_usage_log_scoped_event.sql',
+  '0003_account_deletion_barriers.sql',
 ];
 
 /** 打开内存库并应用 migrations/ 下的全部脚本。 */

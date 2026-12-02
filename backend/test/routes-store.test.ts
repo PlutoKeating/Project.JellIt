@@ -11,7 +11,7 @@ import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
 import { subHash } from '../src/lib/causally';
 import { createLocalHubBinding } from './helpers/local-hub';
-import { MemoryBucket } from './helpers/memory-r2';
+import { FailingDeleteBucket, GatedBucket, MemoryBucket } from './helpers/memory-r2';
 import { openMigratedD1 } from './helpers/sqlite-d1';
 
 const CLIENT_IDS = ['jellit-app', 'jellit-web'];
@@ -268,6 +268,19 @@ describe('Worker 路由与每用户 store', () => {
     }
     const rows = sqlite.prepare('SELECT count(*) AS n FROM usage_log').get() as { n: number };
     expect(Number(rows.n)).toBe(1);
+
+    // UUID 大小写必须归一到同一条，否则唯一索引（大小写敏感）会放行第二条。
+    const mixed = crypto.randomUUID();
+    for (const value of [mixed.toUpperCase(), mixed.toLowerCase()]) {
+      const ok = await call('/v1/metrics/events', {
+        method: 'POST',
+        body: JSON.stringify({ event_type: 'capture', event_id: value }),
+      });
+      expect(ok.status).toBe(200);
+    }
+    const mixedRows = sqlite.prepare('SELECT count(*) AS n FROM usage_log WHERE event_id = ?')
+      .get(mixed.toLowerCase()) as { n: number };
+    expect(Number(mixedRows.n)).toBe(1);
     sqlite.close();
   });
 
@@ -299,7 +312,7 @@ describe('Worker 路由与每用户 store', () => {
     const deleted = await call('/v1/me/data', { method: 'DELETE' });
     expect(deleted.status).toBe(200);
     const body = (await deleted.json()) as Record<string, unknown>;
-    expect(body.deleted_attachments).toBe(1);
+    expect(body.deleted_object_keys).toBe(1);
     expect(body.deleted_object_index_rows).toBe(1);
     expect(String(body.message)).toContain('含附件');
 
@@ -316,7 +329,7 @@ describe('Worker 路由与每用户 store', () => {
     sqlite.close();
   });
 
-  it('R2 不可用时 DELETE /v1/me/data 503，并说明附件未删除', async () => {
+  it('R2 未绑定时 DELETE /v1/me/data 503 且不删除任何数据', async () => {
     const { sqlite, d1 } = openMigratedD1();
     env = { ...env, DB: d1 as unknown as D1Database } as Env;
     app = makeApp(env);
@@ -325,12 +338,122 @@ describe('Worker 路由与每用户 store', () => {
     const deleted = await call('/v1/me/data', { method: 'DELETE' });
     expect(deleted.status).toBe(503);
     const body = (await deleted.json()) as Record<string, unknown>;
-    expect(body.deleted_attachments).toBe(false);
-    expect(String(body.message)).toContain('附件和导出对象未删除');
+    expect(body.deleted_object_keys).toBe(0);
+    expect(body.failure_stage).toBe('object_storage');
+    expect(String(body.message)).toContain('R2 未绑定');
+    expect(String(body.message)).toContain('未删除任何数据');
     expect(String(body.message)).not.toContain('全部数据已删除');
-    // DO 侧已清空，资料读回空。
+    // 屏障/DO 都未动，资料仍在。
     const profile = await call('/v1/me/profile');
-    expect(((await profile.json()) as { nickname: string | null }).nickname).toBeNull();
+    expect(((await profile.json()) as { nickname: string | null }).nickname).toBe('小P');
+    sqlite.close();
+  });
+
+  it('删除进行中拒绝上传，完成后上传恢复，且不留孤儿 R2 对象', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const bucket = new GatedBucket();
+    env = { ...env, DB: d1 as unknown as D1Database, JELLIT_OBJECTS: bucket as unknown as R2Bucket } as Env;
+    app = makeApp(env);
+
+    const first = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(first.status).toBe(201);
+    expect(bucket.inner.objects.size).toBe(1);
+
+    const deleting = call('/v1/me/data', { method: 'DELETE' });
+    await bucket.deleteStarted;
+
+    const during = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([2]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(during.status).toBe(409);
+    expect(await during.json()).toEqual({ detail: 'account deletion in progress' });
+    expect(bucket.inner.objects.size).toBe(1);
+
+    bucket.release();
+    const deleted = await deleting;
+    expect(deleted.status).toBe(200);
+    expect(bucket.inner.objects.size).toBe(0);
+    const index = sqlite.prepare('SELECT count(*) AS n FROM object_index').get() as { n: number };
+    expect(Number(index.n)).toBe(0);
+
+    const after = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([3]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(after.status).toBe(201);
+    expect(bucket.inner.objects.size).toBe(1);
+    sqlite.close();
+  });
+
+  it('R2 运营失败返回 503 object_storage，并保留删除屏障', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const bucket = new FailingDeleteBucket();
+    env = { ...env, DB: d1 as unknown as D1Database, JELLIT_OBJECTS: bucket as unknown as R2Bucket } as Env;
+    app = makeApp(env);
+
+    await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    const deleted = await call('/v1/me/data', { method: 'DELETE' });
+    expect(deleted.status).toBe(503);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body.failure_stage).toBe('object_storage');
+    expect(String(body.message)).toContain('R2');
+
+    // 屏障未清：后续上传仍被拒绝，不能产生新对象。
+    const blocked = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([2]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(blocked.status).toBe(409);
+    expect(bucket.inner.objects.size).toBe(1);
+    sqlite.close();
+  });
+
+  it('D1 运营失败返回 503 d1，并保留删除屏障', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const failingD1 = {
+      prepare(sql: string) {
+        if (/DELETE FROM object_index/i.test(sql)) throw new Error('d1 purge failed');
+        return d1.prepare(sql);
+      },
+      batch: d1.batch.bind(d1),
+    };
+    const bucket = new MemoryBucket();
+    env = {
+      ...env,
+      DB: failingD1 as unknown as D1Database,
+      JELLIT_OBJECTS: bucket as unknown as R2Bucket,
+    } as Env;
+    app = makeApp(env);
+
+    await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    const deleted = await call('/v1/me/data', { method: 'DELETE' });
+    expect(deleted.status).toBe(503);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body.failure_stage).toBe('d1');
+    expect(String(body.message)).toContain('D1');
+
+    const blocked = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([2]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(blocked.status).toBe(409);
     sqlite.close();
   });
 });

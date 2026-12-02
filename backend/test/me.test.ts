@@ -29,10 +29,13 @@ describe('DELETE /v1/me/data', () => {
   it('deletes DO rows, then R2 objects and D1 index; partial failure is not reported as full deletion', () => {
     const src = read('src/routes/me.ts');
     expect(src).toContain('deleteAllData()');
+    expect(src).toContain('beginAccountDeletion');
     expect(src).toContain('deleteAccountObjects');
     expect(src).toContain('purgeObjectIndexes');
-    expect(src).toContain("message: '已删除你在 JellIt 的全部数据（含附件）'");
-    expect(src).toContain('附件和导出对象未删除');
+    expect(src).toContain('finishAccountDeletion');
+    expect(src).toContain("message: '已删除你在 JellIt 的全部数据（含附件和对象索引）'");
+    expect(src).toContain('failure_stage');
+    expect(src).toContain('R2 对象删除未完成');
   });
 
   it('profile never returns the raw CausallyID sub', () => {

@@ -91,3 +91,64 @@ git diff --check
 - 本机嵌套 workerd 二进制下载未完成（见上），因此 `npm run test:workers` 的成功依赖顶层 workerd 临时软链；干净环境需确认 `npm ci` 能拿到 `@cloudflare/workerd-linux-64@1.20260815.1`。
 - `task-5-report.md` 之前不存在，本文件是新建而非追加。
 - `src/index.ts` 仍以 `process.env` 构造 app；本次 SELF 入口测试已证明该运行时能拿到绑定，因此未改生产入口。
+
+---
+
+# Task 5 复审第二轮（删除竞态与部分失败）
+
+## RED（修复前实测）
+
+```bash
+cd backend
+npx vitest run test/routes-store.test.ts test/integration.test.ts
+# Tests 4 failed | 15 passed
+```
+
+失败点：
+
+- 删除进行中上传返回 `201`，期望 `409`；删除结束后 R2 里留下并发上传的对象。
+- R2 运营删除失败返回 `500`，期望 `503` + `failure_stage: 'object_storage'`。
+- D1 运营失败返回 `500`，期望 `503` + `failure_stage: 'd1'`。
+- 删除响应仍是 `deleted_attachments`，没有准确的 `deleted_object_keys`。
+
+真实运行时 suite 在加入 0003 断言后也无法启动（`0003_account_deletion_barriers.sql` 尚不存在）。
+
+## GREEN（修复后实测）
+
+```bash
+cd backend
+npm run test:workers
+# Test Files 1 passed (1), Tests 13 passed (13)
+
+npx vitest run test/routes-store.test.ts test/integration.test.ts test/legacy-boundary.test.ts
+# Test Files 3 passed (3), Tests 42 passed (42)
+
+npm test
+# Test Files 29 passed (29), Tests 244 passed (244)
+
+npm run typecheck
+# tsc --noEmit，无输出，退出 0
+
+cd ..
+git diff --check
+# 无输出
+```
+
+新增/调整的保证：
+
+1. `0003_account_deletion_barriers.sql` 落 `account_deletion_barriers`；`DELETE /v1/me/data` 先写屏障，再清 DO。
+2. `putAttachment` 改为“条件预留索引行 → 写 R2 → 复查屏障与索引行”；屏障存在时返回 409，不再产生 R2 对象或索引行。
+3. 删除侧循环 `deleteAccountObjects` 直到键集稳定，再用实际键集 `purgeObjectIndexes`，最后 `countObjectIndexes` 为 0 才解除屏障；最多 6 轮，避免无限循环。
+4. 真实运行时竞态测试用 `GatedR2` 把 R2 delete 卡住：删除中上传 409，释放后删除 200，R2 对象与索引均为 0，完成后上传恢复 201。
+5. R2/D1 运营失败分别返回 503 + `failure_stage`；屏障保留，后续上传继续 409。
+6. `deleteAllData` 加入 `behavior_cursors`；真实运行时删除后断言 `behavior_cursors` 与 `behavior_events` 计数为 0。
+7. `post /admin/api/config/backfill` 在写入后调用 `invalidateAgentDocs`，单测验证缓存立即失效。
+8. `event_id` 统一 `toLowerCase()`；大小写 UUID 变体只记一次。
+9. `.github/workflows/ci.yml` 的 backend job 增加 `npm run test:workers`。
+10. 更新 `docs/API.md`、`docs/ARCHITECTURE.md`、`backend/src/lib/auth.ts` 中 `users.id` / `ensureUser` 的旧描述。
+
+## 仍未验证 / 剩余风险
+
+- GitHub Actions 的 `npm run test:workers` 尚未实际运行；本机 `npm ci --dry-run --ignore-scripts` 能解析锁文件（`workerd 1.20260815.1`），但完整二进制下载仍未在本机完成。CI/干净环境需要能访问 npm registry 的 `@cloudflare/workerd-linux-64` tarball。本机验证仍使用顶层 workerd 的临时软链（不入库）。
+- 没有对真实 Cloudflare 生产 D1/R2/DO 执行迁移或删除；证据来自本地 workerd/Miniflare。
+- 删除循环最多 6 轮；若屏障写入/删除持续竞争会返回 503 并保留屏障，需要人工重试，不会静默放过孤儿对象。

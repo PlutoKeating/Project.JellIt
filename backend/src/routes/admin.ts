@@ -8,7 +8,14 @@ import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie,
 import { listModelProviders } from '../lib/llm';
 import { backfillAdminConfig, BACKFILL_CONFIG_KEYS } from '../lib/legacy-config';
 import { DEFAULT_ALERT_CONFIG, sendGitHubIssue, sendSmtpMail, type AlertConfig } from '../lib/alerts';
-import { listAgentDocs, upsertAgentDoc, deleteAgentDoc, reorderAgentDocs, buildSystemPromptWithDocs } from '../services/agent-docs';
+import {
+  listAgentDocs,
+  upsertAgentDoc,
+  deleteAgentDoc,
+  reorderAgentDocs,
+  buildSystemPromptWithDocs,
+  invalidateAgentDocs,
+} from '../services/agent-docs';
 import { listMemories } from '../services/memory';
 import { runAgent } from '../services/agent';
 import {
@@ -310,6 +317,7 @@ admin.post(LEGACY_BACKFILL_ROUTE, async (c) => {
       dryRun: body.dry_run === true,
       keys: Array.isArray(body.keys) ? body.keys : undefined,
     });
+    if (!report.dry_run && report.imported.length > 0) invalidateAgentDocs();
     return c.json(report);
   } catch (err) {
     return c.json({ detail: 'legacy config backfill failed', error: (err as Error).message }, 502);

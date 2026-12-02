@@ -55,6 +55,12 @@ export function storageErrorResponse(c: Context<AppEnv>, err: unknown): Response
       return c.json({ detail: 'r2 not bound' }, 503);
     case 'd1_not_bound':
       return c.json({ detail: 'd1 not bound' }, 503);
+    case 'r2_operation_failed':
+      return c.json({ detail: 'object storage unavailable' }, 503);
+    case 'd1_operation_failed':
+      return c.json({ detail: 'd1 unavailable' }, 503);
+    case 'account_deleting':
+      return c.json({ detail: 'account deletion in progress' }, 409);
     case 'too_large':
       return c.json({ detail: 'attachment too large' }, 413);
     case 'invalid_id':

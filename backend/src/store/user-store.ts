@@ -1414,6 +1414,7 @@ export class UserStore {
         'agent_call_logs',
         'behavior_events',
         'behavior_aggregates',
+        'behavior_cursors',
         'outbox',
         'guardrails',
         'rhythm',
