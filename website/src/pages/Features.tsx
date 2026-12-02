@@ -29,7 +29,7 @@ export default function Features() {
   const { lang } = useLang();
   return (
     <>
-      <Section eyebrow={t('features.hero.eyebrow', lang)} title={t('features.hero.title', lang)}>
+      <Section eyebrow={t('features.hero.eyebrow', lang)} title={t('features.hero.title', lang)} titleAs="h1">
         <p className="max-w-xl text-[15px] leading-relaxed text-sub">{t('features.hero.sub', lang)}</p>
       </Section>
 
@@ -40,7 +40,7 @@ export default function Features() {
             <li key={p.key} className="rounded-3xl border border-line bg-card p-6">
               <h3 className="flex flex-wrap items-center gap-2 text-lg font-extrabold text-ink">
                 {t(`features.pillar.${p.key}`, lang)}
-                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
                   {t(p.status, lang)}
                 </span>
               </h3>
@@ -56,7 +56,7 @@ export default function Features() {
         <ol className="space-y-5">
           {STEPS.map((s) => (
             <li key={s} className="flex gap-4">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-strong">
                 {s}
               </span>
               <div>
@@ -87,7 +87,7 @@ export default function Features() {
                   <span className={`h-2 w-2 rounded-full ${r.done ? 'bg-accent' : 'bg-line'}`} aria-hidden="true" />
                   <span className="font-bold text-ink">{t(r.m, lang)}</span>
                 </div>
-                {r.done && <span className="text-xs font-semibold text-accent">{t('features.status.now', lang)}</span>}
+                {r.done && <span className="text-xs font-semibold text-accent-strong">{t('features.status.now', lang)}</span>}
               </div>
               <p className="mt-1 pl-5 text-sm text-sub">{t(r.d, lang)}</p>
             </li>
@@ -99,7 +99,7 @@ export default function Features() {
       </Section>
 
       <div className="pb-24 text-center">
-        <Link to="/download" className="inline-flex min-h-12 items-center rounded-full bg-accent px-6 text-sm font-bold text-white transition-colors hover:bg-accent/90">
+        <Link to="/download" className="inline-flex min-h-12 items-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-colors hover:brightness-95">
           {t('cta.button', lang)}
         </Link>
       </div>

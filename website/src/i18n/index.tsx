@@ -41,6 +41,14 @@ export function LangProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('meta.title', lang);
+    let description = document.head.querySelector('meta[name="description"]');
+    if (!description) {
+      description = document.createElement('meta');
+      description.setAttribute('name', 'description');
+      document.head.appendChild(description);
+    }
+    description.setAttribute('content', t('meta.description', lang));
   }, [lang]);
 
   const value = useMemo(() => ({ lang, setLang, toggle }), [lang, setLang, toggle]);

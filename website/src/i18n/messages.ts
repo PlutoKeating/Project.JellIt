@@ -9,15 +9,32 @@ export const messages: Messages = {
   'brand.tag': { zh: '懂 P 人的 J 人助理', en: 'a J-person assistant who understands P people' },
   'brand.slogan': { zh: '不急，但我帮您盯着。', en: 'Not urgent — but I’ll keep an eye on it.' },
 
+  // 页面元数据
+  'meta.title': {
+    zh: 'JellIt · Jennifer — 让事情慢慢成形，多一点 J。',
+    en: 'JellIt · Jennifer — Let things jell. A little more J.',
+  },
+  'meta.description': {
+    zh: 'JellIt（旧名 J-nify）· Jennifer：你的低打扰行动秘书。把「不急但会忘」的小事交给 Jennifer，她会在真正顺手的那一刻带着理由出现。',
+    en: 'JellIt (formerly J-nify) · Jennifer: your low-interruption action secretary. Hand her the small things that are not urgent but easy to forget, and she will gently remind you at the moment that truly fits.',
+  },
+
   // 导航
   'nav.home': { zh: '首页', en: 'Home' },
   'nav.features': { zh: '功能详解', en: 'Features' },
   'nav.download': { zh: '下载', en: 'Download' },
   'nav.lang': { zh: 'EN', en: '中' },
+  'nav.langLabel': {
+    zh: '当前语言：中文。切换为 English',
+    en: 'Current language: English. Switch to 中文',
+  },
+  'nav.primary': { zh: '主导航', en: 'Primary navigation' },
+  'nav.mobile': { zh: '移动端导航', en: 'Mobile navigation' },
 
   // Hero
   'hero.eyebrow': { zh: 'JellIt', en: 'JellIt' },
   'hero.title': { zh: 'Jennifer 说：「不急，但我帮您盯着。」', en: 'Jennifer says: “Not urgent — but I’ll keep an eye on it.”' },
+  'hero.titleHighlight': { zh: '不急', en: 'Not urgent' },
   'hero.sub': {
     zh: '把「不急、但会忘」的小事交给她，她会在真正顺手的那一刻，轻轻提醒你。',
     en: 'Hand the small things that aren’t urgent but easy to forget to her — she’ll gently remind you at the moment that truly fits.',
@@ -90,6 +107,7 @@ export const messages: Messages = {
 
   // Nudge 焦点卡（签名元素）
   'nudge.eyebrow': { zh: '此刻最顺手', en: 'Best window right now' },
+  'nudge.illustrative': { zh: '示意', en: 'Illustrative' },
   'nudge.title': { zh: '回一下小明', en: 'Reply to Xiaoming' },
   'nudge.reason': {
     zh: '你刚刷手机 23 分钟，社交阻力最低。草稿已备好，30 秒能收尾。',

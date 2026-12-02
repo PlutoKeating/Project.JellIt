@@ -21,17 +21,17 @@ function ScrollToTop() {
 export default function Layout() {
   const { lang } = useLang();
   return (
-    <div className="min-h-screen bg-paper text-ink">
+    <div className="flex min-h-dvh flex-col bg-paper text-ink">
       <ScrollToTop />
       <Header />
-      <main className="min-h-[70vh]">
+      <main className="flex-1">
         <Outlet />
       </main>
       <Footer />
 
       {/* 移动端底部 Tab */}
       <nav
-        aria-label="primary"
+        aria-label={t('nav.mobile', lang)}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/95 backdrop-blur sm:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
@@ -43,7 +43,7 @@ export default function Layout() {
               end={tab.to === '/'}
               className={({ isActive }) =>
                 `flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                  isActive ? 'text-accent' : 'text-sub'
+                  isActive ? 'text-accent-strong' : 'text-sub'
                 }`
               }
             >
@@ -60,9 +60,6 @@ export default function Layout() {
           ))}
         </div>
       </nav>
-
-      {/* 底部安全区留白，避免内容被 Tab 遮挡 */}
-      <div className="h-20 sm:hidden" aria-hidden="true" />
     </div>
   );
 }

@@ -24,7 +24,7 @@ export default function Download() {
 
   if (status === 'loading') {
     return (
-      <Section title={t('download.hero.title', lang)}>
+      <Section title={t('download.hero.title', lang)} titleAs="h1">
         <p className="flex items-center gap-2 text-sm text-sub" role="status">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
           {t('download.loading', lang)}
@@ -35,13 +35,13 @@ export default function Download() {
 
   if (status === 'error' || !release) {
     return (
-      <Section title={t('download.hero.title', lang)}>
+      <Section title={t('download.hero.title', lang)} titleAs="h1">
         <div className="rounded-3xl border border-line bg-card p-6 text-center" role="alert">
           <p className="text-sm text-sub">{t('download.error', lang)}</p>
           <button
             type="button"
             onClick={refetch}
-            className="mt-4 inline-flex min-h-11 items-center rounded-full border border-line bg-paper px-5 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+            className="mt-4 inline-flex min-h-11 items-center rounded-full border border-line bg-paper px-5 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
           >
             {t('download.retry', lang)}
           </button>
@@ -55,7 +55,7 @@ export default function Download() {
 
   return (
     <>
-      <Section eyebrow={t('download.live', lang)} title={t('download.hero.title', lang)}>
+      <Section eyebrow={t('download.live', lang)} title={t('download.hero.title', lang)} titleAs="h1">
         <p className="max-w-xl text-[15px] leading-relaxed text-sub">{t('download.hero.sub', lang)}</p>
         <p className="mt-3 inline-flex items-center gap-2 text-xs text-mute">
           <span className="h-1.5 w-1.5 rounded-full bg-green" aria-hidden="true" />
@@ -94,7 +94,7 @@ export default function Download() {
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-accent px-4 py-2 text-xs font-bold text-white">{t('download.recommended', lang)} ↓</span>
+            <span className="rounded-full bg-accent-strong px-4 py-2 text-xs font-bold text-white">{t('download.recommended', lang)} ↓</span>
           </a>
         ) : (
           <p className="text-sm text-sub">{t('download.error', lang)}</p>

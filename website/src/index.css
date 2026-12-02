@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
 
   --color-paper: #F7F7F4;
   --color-card: #FFFFFF;
@@ -9,9 +9,10 @@
   --color-sub: #6E6E75;
   --color-line: #E8E8E3;
   --color-accent: #FF5A4E;
+  --color-accent-strong: #C9342B;
   --color-accent-soft: #FFF0EF;
   --color-green: #35C759;
-  --color-mute: #A7A7AD;
+  --color-mute: #707077;
 
   --radius-card: 20px;
   --radius-focus: 30px;
@@ -50,7 +51,7 @@
     cursor: default;
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-accent-strong);
     outline-offset: 2px;
   }
 }

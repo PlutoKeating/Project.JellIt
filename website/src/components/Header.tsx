@@ -13,7 +13,7 @@ export default function Header() {
   const { lang } = useLang();
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-paper/90 backdrop-blur">
-      <nav className="mx-auto flex max-w-3xl items-center justify-between px-5 py-3">
+      <nav aria-label={t('nav.primary', lang)} className="mx-auto flex max-w-3xl items-center justify-between px-5 py-3">
         <Wordmark />
         <div className="hidden items-center gap-1 sm:flex">
           {items.map((it) => (
@@ -23,7 +23,7 @@ export default function Header() {
               end={it.to === '/'}
               className={({ isActive }) =>
                 `rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
-                  isActive ? 'bg-accent-soft text-accent' : 'text-sub hover:text-ink'
+                  isActive ? 'bg-accent-soft text-accent-strong' : 'text-sub hover:text-ink'
                 }`
               }
             >

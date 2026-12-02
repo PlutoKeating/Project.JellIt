@@ -8,24 +8,24 @@ export default function Footer() {
   const year = new Date().getFullYear();
   return (
     <footer className="border-t border-line bg-paper">
-      <div className="mx-auto max-w-3xl px-5 py-10">
+      <div className="mx-auto max-w-3xl px-5 pt-10 pb-28 sm:pb-10">
         <p className="text-sm font-semibold text-ink">{t('footer.slogan', lang)}</p>
         <p className="mt-1 text-xs text-sub">{t('footer.rights', lang)}</p>
         <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-xs text-sub">
-          <Link to="/" className="hover:text-accent">
+          <Link to="/" className="hover:text-accent-strong">
             {t('nav.home', lang)}
           </Link>
-          <Link to="/features" className="hover:text-accent">
+          <Link to="/features" className="hover:text-accent-strong">
             {t('nav.features', lang)}
           </Link>
-          <Link to="/download" className="hover:text-accent">
+          <Link to="/download" className="hover:text-accent-strong">
             {t('nav.download', lang)}
           </Link>
-          <Link to="/privacy" className="hover:text-accent">
+          <Link to="/privacy" className="hover:text-accent-strong">
             {t('footer.privacy', lang)}
           </Link>
-          <a href={PROD_DOMAIN} className="hover:text-accent" translate="no">
-            {PROD_DOMAIN}
+          <a href={PROD_DOMAIN} className="hover:text-accent-strong">
+            {t('footer.domain', lang)}
           </a>
         </div>
         <p className="mt-3 text-[11px] text-mute" translate="no">

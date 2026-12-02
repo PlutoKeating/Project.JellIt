@@ -18,24 +18,33 @@ const SCENARIO_KEY: Record<(typeof SCENARIOS)[number], { t: string; b: string }>
 
 export default function Home() {
   const { lang } = useLang();
+  const title = t('hero.title', lang);
+  const highlight = t('hero.titleHighlight', lang);
+  const highlightAt = title.indexOf(highlight);
+  const titleBefore = highlightAt >= 0 ? title.slice(0, highlightAt) : title;
+  const titleAfter = highlightAt >= 0 ? title.slice(highlightAt + highlight.length) : '';
 
   return (
     <>
       {/* Hero */}
       <section className="mx-auto max-w-3xl px-5 pt-16 text-center sm:pt-24">
-        <p className="text-xs font-bold uppercase tracking-[0.25em] text-accent">{t('hero.eyebrow', lang)}</p>
-        <h1 className="display mt-5 text-[38px] leading-tight text-ink sm:text-5xl">{t('hero.title', lang)}</h1>
+        <p className="text-xs font-bold uppercase tracking-[0.25em] text-accent-strong">{t('hero.eyebrow', lang)}</p>
+        <h1 className="display mt-5 text-[38px] leading-tight text-ink sm:text-5xl">
+          {titleBefore}
+          <span className="whitespace-nowrap">{highlight}</span>
+          {titleAfter}
+        </h1>
         <p className="mx-auto mt-5 max-w-xl text-[15px] leading-relaxed text-sub">{t('hero.sub', lang)}</p>
         <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             to="/download"
-            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-sm font-bold text-white transition-colors hover:bg-accent/90"
+            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent-strong px-6 text-sm font-bold text-white transition-colors hover:brightness-95"
           >
             {t('hero.ctaPrimary', lang)}
           </Link>
           <Link
             to="/features"
-            className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-card px-6 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+            className="inline-flex min-h-12 items-center justify-center rounded-full border border-line bg-card px-6 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent-strong"
           >
             {t('hero.ctaSecondary', lang)}
           </Link>
@@ -110,11 +119,11 @@ export default function Home() {
         <p className="mt-3 text-sm text-sub">{t('cta.sub', lang)}</p>
         <Link
           to="/download"
-          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-full bg-accent px-7 text-sm font-bold text-white transition-colors hover:bg-accent/90"
+          className="mt-7 inline-flex min-h-13 items-center gap-2 rounded-full bg-accent-strong px-7 text-sm font-bold text-white transition-colors hover:brightness-95"
         >
           {t('cta.button', lang)}
         </Link>
-        <Link to="/features" className="mt-4 block text-sm font-semibold text-sub hover:text-accent">
+        <Link to="/features" className="mt-4 block text-sm font-semibold text-sub hover:text-accent-strong">
           {t('cta.secondary', lang)}
         </Link>
       </section>

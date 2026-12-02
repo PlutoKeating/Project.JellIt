@@ -6,7 +6,9 @@ export default function LanguageToggle() {
     <button
       type="button"
       onClick={toggle}
-      className="h-9 rounded-full border border-line px-3 text-xs font-semibold text-sub transition-colors hover:border-accent hover:text-accent"
+      aria-label={t('nav.langLabel', lang)}
+      aria-pressed={lang === 'en'}
+      className="h-9 rounded-full border border-line px-3 text-xs font-semibold text-sub transition-colors hover:border-accent hover:text-accent-strong"
     >
       {t('nav.lang', lang)}
     </button>
