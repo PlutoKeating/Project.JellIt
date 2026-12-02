@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
-import type { Env } from '../config';
-import { csv, isDeleted, verifyJwt, type Need } from './causally';
+import type { AppEnv } from '../app';
+import { csv, isDeleted, verifyAccessToken, verifyJwt, type Need } from './causally';
 
 export type { Need } from './causally';
 export { verifyJwt } from './causally';
@@ -11,7 +11,16 @@ export { verifyJwt } from './causally';
 //   - 权限按 scope：读接口要 jellit.items.read，改动要 jellit.items.write；
 //   - 受众/客户端只认 CAUSALLY_CLIENT_IDS（jellit-app、jellit-web）。
 // 账号删除后 deleted_subs 有该 sub 的墓碑，后续请求返回 410。
-export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: { userId: string } }> = async (c, next) => {
+type ScopedPrefix = '/v1/behavior' | '/v1/feedback' | '/v1/handoffs';
+const SELF_SCOPED: ScopedPrefix[] = ['/v1/behavior', '/v1/feedback', '/v1/handoffs'];
+
+function selfScoped(path: string): boolean {
+  return SELF_SCOPED.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  // 行为流与行动链用各自的最小 scope，由路由前的 requireScope 处理，不要求 items.*。
+  if (selfScoped(c.req.path)) return next();
   const header = c.req.header('Authorization');
   if (!header?.startsWith('Bearer ')) return c.json({ detail: 'unauthorized' }, 401);
   const issuer = c.env?.CAUSALLY_ISSUER;
@@ -43,3 +52,44 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: { userId
   c.set('userId', sub);
   await next(); // 下游错误交给 app.onError/500，不得吞成 401
 };
+
+/**
+ * 行为流与行动链使用各自的最小 scope，不沿用 items.read/write。
+ * 与 requireAuth 共用同一 CausallyID 验签、受众检查与 deleted_subs 失败关闭规则。
+ * scope 可传入固定字符串，或按请求方法选择（GET/HEAD 读，其余写）。
+ */
+export function requireScope(
+  scope: string | ((method: string) => string),
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const header = c.req.header('Authorization');
+    if (!header?.startsWith('Bearer ')) return c.json({ detail: 'unauthorized' }, 401);
+    const issuer = c.env?.CAUSALLY_ISSUER;
+    const clientIds = csv(c.env?.CAUSALLY_CLIENT_IDS);
+    if (!issuer || clientIds.length === 0) return c.json({ detail: 'server misconfigured' }, 500);
+    const needed = typeof scope === 'function' ? scope(c.req.method) : scope;
+
+    let sub: string;
+    try {
+      const payload = await verifyAccessToken(header.slice(7), { issuer, clientIds, scope: needed });
+      sub = String(payload.sub);
+    } catch {
+      return c.json({ detail: 'unauthorized' }, 401);
+    }
+    if (!c.env.DB) {
+      if ((c.env.APP_ENV ?? 'development') === 'production') {
+        return c.json({ detail: 'deletion state unavailable' }, 503);
+      }
+    } else {
+      try {
+        if (await isDeleted(c.env.DB, sub)) return c.json({ detail: 'account deleted' }, 410);
+      } catch (err) {
+        console.error('deleted_subs check failed', err);
+        return c.json({ detail: 'deletion state unavailable' }, 503);
+      }
+    }
+
+    c.set('userId', sub);
+    await next();
+  };
+}

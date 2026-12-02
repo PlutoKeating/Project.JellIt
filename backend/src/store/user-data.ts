@@ -32,6 +32,13 @@ import type {
   UpdateItemResult,
   Window,
 } from './user-store';
+import type {
+  BehaviorEventPage,
+  BehaviorSnapshot,
+  DeletionReceipt,
+  HandoffInput,
+  HandoffReceipt,
+} from '../do/behavior';
 
 export interface AgentCallInput {
   sessionId?: string;
@@ -109,5 +116,11 @@ export interface UserData {
 
   readProfile(): Promise<ProfileRecord>;
   writeProfile(patch: { nickname?: string; timezone?: string }): Promise<ProfileRecord>;
+  behaviorSnapshot(): Promise<BehaviorSnapshot>;
+  listBehaviorEvents(input: { after: number; limit?: number }): Promise<BehaviorEventPage>;
+  handoff(input: HandoffInput): Promise<HandoffReceipt>;
+  handoffReceipt(sourceProduct: string, sourceItemId: string): Promise<HandoffReceipt | null>;
+  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }): Promise<DeletionReceipt>;
+  readDeletionReceipt(receipt: string): Promise<DeletionReceipt | null>;
   deleteAllData(): Promise<{ deleted_commitments: number; deleted_signals: number }>;
 }

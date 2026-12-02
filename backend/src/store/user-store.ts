@@ -4,6 +4,20 @@
 import { captureValues } from '../services/capture';
 import { initSchema, SCHEMA_VERSION } from '../do/schema';
 import {
+  handoff as acceptHandoff,
+  markHandoffUserEdited,
+  readBehaviorEvents,
+  readBehaviorSnapshot,
+  readDeletionReceipt,
+  readHandoffReceipt,
+  recordDeletionReceipt as writeDeletionReceipt,
+  type BehaviorEventPage,
+  type BehaviorSnapshot,
+  type DeletionReceipt,
+  type HandoffInput,
+  type HandoffReceipt,
+} from '../do/behavior';
+import {
   BadRequestError,
   ConflictError,
   NotFoundError,
@@ -506,6 +520,8 @@ export class UserStore {
           `UPDATE items SET ${keys.map((key) => `"${key}" = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
         )
         .run(...keys.map((key) => patch[key] as string | number | null), at, input.itemId);
+      // 用户改过的 title/due_at 归 JellIt 所有，来源修订不得覆盖。
+      markHandoffUserEdited(sql, input.itemId, keys);
       const item = getItem(sql, input.itemId);
       if (!item) throw new Error('update did not persist item');
 
@@ -1392,6 +1408,32 @@ export class UserStore {
       if (patch.timezone !== undefined) upsert.run('profile.timezone', patch.timezone, at);
       return this.readProfile();
     });
+  }
+
+  // ---- 行为结果流与行动合同（Task 7） ----
+
+  behaviorSnapshot(): BehaviorSnapshot {
+    return readBehaviorSnapshot(this.storage);
+  }
+
+  listBehaviorEvents(input: { after: number; limit?: number }): BehaviorEventPage {
+    return readBehaviorEvents(this.storage, input);
+  }
+
+  handoff(input: HandoffInput): HandoffReceipt {
+    return acceptHandoff(this.storage, input);
+  }
+
+  handoffReceipt(sourceProduct: string, sourceItemId: string): HandoffReceipt | null {
+    return readHandoffReceipt(this.storage, sourceProduct, sourceItemId);
+  }
+
+  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }): DeletionReceipt {
+    return writeDeletionReceipt(this.storage, input);
+  }
+
+  readDeletionReceipt(receipt: string): DeletionReceipt | null {
+    return readDeletionReceipt(this.storage, receipt);
   }
 
   deleteAllData(): { deleted_commitments: number; deleted_signals: number } {

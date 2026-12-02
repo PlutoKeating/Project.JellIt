@@ -2,7 +2,9 @@
 
 JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。当前线上 Base URL：**`https://jnify.plutokeating.beer`**；切流目标是 `https://jellit.plutokeating.beer`，DNS/Worker Route 就绪后切换（见 `docs/devops/cutover.md`）。与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`。
 
-业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。读接口（`GET`）要求 scope `jellit.items.read`，其余（改动）要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。`jellit.behavior.read`、`jellit.handoff.read/write` 已声明，行为流与行动合同实现前不授予。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。事项接口读（`GET`）要求 scope `jellit.items.read`，改动要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。行为流接口（`/v1/behavior/*`、`/v1/feedback`）要求 `jellit.behavior.read`；行动合同（`/v1/handoffs*`）`GET` 要求 `jellit.handoff.read`，`POST` 要求 `jellit.handoff.write`。三组 scope 互不继承，行为/行动接口不要求也不接受 `items.*` 代替。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。
+
+行为流与行动合同的公开字段冻结在 `docs/contracts/jellit.behavior.v1.json` 与 `docs/contracts/jellit.action.v1.json`；生产者与消费者用同一份夹具测试。行为事件默认不含标题、正文、聊天文本、评论或 Jennifer 私有记忆，墓碑只含 ID/类型/时间。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -12,6 +14,14 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/v1/now` | 返回当前唯一 best window（含 reason/fit/options）或空态 |
 | POST | `/v1/items/{id}/decision` | `now / later / drop / rescue`（响应含中文 message） |
 | GET | `/v1/items?status=` | 全部事项列表（可选按状态过滤） |
+| GET | `/v1/behavior/snapshot` | 行为流对账快照：只返回当前事项的 `item_id/status/revision/updated_at/due_at/muted/source`，不含标题/正文；`generation` 为快照时的 `head_cursor`，读取无副作用。scope `jellit.behavior.read` |
+| GET | `/v1/behavior/events?after=&limit=` | append-only 行为事件，按 `cursor` 升序。缺 `after` 或非法 → 400；`after` 超过 `head_cursor` → 409；早于 `oldest_cursor` 保留窗口 → 410（先做 `after=0` 全量对账）。`limit` 默认 100、上限 500。返回 `{ schema_version, after, limit, head_cursor, oldest_cursor, next_after, has_more, events }`；读取不推进服务端游标，消费方本地持久化后才用自己的 `after` 再拉。墓碑事件只含 `event_id/cursor/aggregate_*/kind/revision/occurred_at/recorded_at/schema_version/tombstone`。scope `jellit.behavior.read` |
+| POST | `/v1/behavior/delivery` | 权威投递回执：`{ event_id?, nudge_id, status: delivered/failed/opened, channel?, receipt_id?, occurred_at? }`。同一 `event_id` 重放返回同一 cursor/revision，不增加证据；返回含 `authority: "delivery_receipt"` 与 `completion: false`，**不代表完成**，不写决定、不把事项标为 done。scope `jellit.behavior.read` |
+| POST | `/v1/feedback` | 行为反馈：`{ event_id?, feedback_id?, decision_id?, feedback_type?, rating?, comment? }`。同一 `event_id` 幂等，同一 `event_id` 不带 `feedback_id` 时服务端用确定性聚合 ID 重放。`comment` 只落 JellIt 领域表，不进入 `behavior_events`。scope `jellit.behavior.read` |
+| GET | `/v1/behavior/deletion/{receipt}` | 账号删除回执：只返回 `{ schema_version, receipt, deleted_at, revision, tombstone: true }`，不含正文、账号名或事项内容；未知回执 404。scope `jellit.behavior.read` |
+| POST | `/v1/handoffs` | SayIt 托付：`{ schema_version: "jellit.action.v1", idempotency_key, source_product, source_item_id, source_revision, derived: { title, due_at?, category? } }`。首次接受为 `parked`；同一幂等键重试返回同一事项与回执，不建重复事项；来源新修订更新未被用户改过的 `title/due_at`，`done/abandoned/muted` 不复活。来源只提供稳定 `(source_product, source_item_id)`，不接收 issuer 映射。scope `jellit.handoff.write` |
+| GET | `/v1/handoffs/{source_product}/{source_item_id}` | 回执投影：`{ schema_version, source_product, source_item_id, source_revision, item_id, state, revision, updated_at, tombstone }`，不含标题；事项删除后仍按稳定来源 ID 返回 `state: "deleted", tombstone: true`。scope `jellit.handoff.read` |
+| POST | `/v1/handoffs/cancel` | 来源取消/删除：`{ schema_version?, idempotency_key, source_product, source_item_id, source_revision? }`。停止未来窗口与已计划提醒；同一幂等键重放不重复写事件。终态不再改写 → 409，来源不存在 → 404。scope `jellit.handoff.write` |
 | POST | `/v1/signals` | 端侧信号上报，受 privacy scope 限制（403） |
 | GET | `/v1/guardrails` | 安静时段 / 授权 / 兼容字段 `max_nudge_budget`（不作提醒次数硬门） |
 | PUT | `/v1/guardrails` | 更新护栏（持久化到 user_preferences） |

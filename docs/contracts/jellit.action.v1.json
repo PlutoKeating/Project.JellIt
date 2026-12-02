@@ -1,0 +1,71 @@
+{
+  "schema_version": "jellit.action.v1",
+  "description": "SayIt → JellIt 行动托付与回执投影。来源只提供稳定 ID、修订与派生输入；行动状态由 JellIt 唯一写入。",
+  "request_fields": [
+    "schema_version",
+    "idempotency_key",
+    "source_product",
+    "source_item_id",
+    "source_revision",
+    "derived"
+  ],
+  "derived_fields": [
+    "title",
+    "due_at",
+    "category"
+  ],
+  "cancel_request_fields": [
+    "schema_version",
+    "idempotency_key",
+    "source_product",
+    "source_item_id",
+    "source_revision"
+  ],
+  "receipt_fields": [
+    "schema_version",
+    "source_product",
+    "source_item_id",
+    "source_revision",
+    "item_id",
+    "state",
+    "revision",
+    "updated_at",
+    "tombstone"
+  ],
+  "source_identity": [
+    "source_product",
+    "source_item_id"
+  ],
+  "states": [
+    "parked",
+    "window_candidate",
+    "nudged",
+    "done",
+    "abandoned",
+    "rescued",
+    "cancelled",
+    "muted",
+    "deleted"
+  ],
+  "terminal_states": [
+    "done",
+    "abandoned",
+    "cancelled",
+    "deleted"
+  ],
+  "endpoints": {
+    "handoff": { "method": "POST", "path": "/v1/handoffs", "scope": "jellit.handoff.write" },
+    "receipt": { "method": "GET", "path": "/v1/handoffs/{source_product}/{source_item_id}", "scope": "jellit.handoff.read" },
+    "cancel": { "method": "POST", "path": "/v1/handoffs/cancel", "scope": "jellit.handoff.write" }
+  },
+  "rules": {
+    "accepted_state": "parked",
+    "same_idempotency_key_replays": true,
+    "same_source_creates_one_item": true,
+    "source_revision_updates_derived_unless_user_edited": ["title", "due_at"],
+    "never_revives": ["done", "abandoned", "muted"],
+    "source_cancel_stops_future_windows": true,
+    "issuer_mapping": false,
+    "single_writer": "JellIt UserHub Durable Object"
+  }
+}

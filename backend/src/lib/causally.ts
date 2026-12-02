@@ -14,7 +14,7 @@ export const DELETION_EVENT_TYP = 'secevent+jwt';
 
 export type Need = 'read' | 'write';
 
-/** JellIt 的 scope。behavior/handoff 先声明，行为流与行动链实现前不授予。 */
+/** JellIt 的 scope。behavior/handoff 使用各自的最小权限，不继承 items.*。 */
 export const NEED_SCOPES: Record<Need, string> = {
   read: 'jellit.items.read',
   write: 'jellit.items.write',

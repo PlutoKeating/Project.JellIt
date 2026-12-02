@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import type { Env } from './config';
 import { DEFAULTS, num } from './config';
-import { requireAuth } from './lib/auth';
+import { requireAuth, requireScope } from './lib/auth';
 import { slidingWindow } from './lib/rate-limit';
 import { DomainError } from './do/tx';
 import type { UserData } from './store/user-data';
@@ -22,6 +22,9 @@ import { rhythm } from './routes/rhythm';
 import { authEvents } from './routes/auth-events';
 import { attachments } from './routes/attachments';
 import { accountExport } from './routes/export';
+import { behavior } from './routes/behavior';
+import { feedback } from './routes/feedback';
+import { handoffs } from './routes/handoffs';
 
 export type AppEnv = { Bindings: Env; Variables: { userId: string; hub: UserData } };
 
@@ -76,6 +79,8 @@ function domainStatus(err: unknown): number | null {
         return 404;
       case 'ConflictError':
         return 409;
+      case 'CursorGoneError':
+        return 410;
     }
   }
   return null;
@@ -96,7 +101,15 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.use('*', cors({ origin: (env.CORS_ORIGINS ?? DEFAULTS.CORS_ORIGINS).split(',').map((s) => s.trim()) }));
 
   // 业务接口：先鉴权拿到 CausallyID sub，再取该用户的 DO；不再经过旧 Node 数据服务。
+  // behavior / feedback / handoffs 由 requireAuth 内部放行，改由下面的 requireScope 检查最小 scope。
   app.use('/v1/*', requireAuth);
+  app.use('/v1/behavior/*', requireScope('jellit.behavior.read'));
+  app.use('/v1/feedback', requireScope('jellit.behavior.read'));
+  app.use('/v1/feedback/*', requireScope('jellit.behavior.read'));
+  const handoffScope = (method: string) =>
+    method === 'GET' || method === 'HEAD' ? 'jellit.handoff.read' : 'jellit.handoff.write';
+  app.use('/v1/handoffs', requireScope(handoffScope));
+  app.use('/v1/handoffs/*', requireScope(handoffScope));
   app.use('/v1/*', async (c, next) => {
     const hub = userHub(c.env, c.get('userId'));
     if (!hub) return c.json({ detail: 'user hub not bound' }, 503);
@@ -134,5 +147,8 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.route('/v1/metrics', metrics);
   app.route('/v1/geo', geo);
   app.route('/v1/attachments', attachments);
+  app.route('/v1/behavior', behavior);
+  app.route('/v1/feedback', feedback);
+  app.route('/v1/handoffs', handoffs);
   return app;
 }

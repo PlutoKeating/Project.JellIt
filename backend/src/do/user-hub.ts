@@ -180,6 +180,30 @@ export class UserHub extends DurableObject<Env> {
     return this.store.writeProfile(patch);
   }
 
+  behaviorSnapshot() {
+    return this.store.behaviorSnapshot();
+  }
+
+  listBehaviorEvents(input: { after: number; limit?: number }) {
+    return this.store.listBehaviorEvents(input);
+  }
+
+  handoff(input: Parameters<UserStore['handoff']>[0]) {
+    return this.store.handoff(input);
+  }
+
+  handoffReceipt(sourceProduct: string, sourceItemId: string) {
+    return this.store.handoffReceipt(sourceProduct, sourceItemId);
+  }
+
+  recordDeletionReceipt(input: { receipt: string; deletedAt?: string | Date; revision?: number }) {
+    return this.store.recordDeletionReceipt(input);
+  }
+
+  readDeletionReceipt(receipt: string) {
+    return this.store.readDeletionReceipt(receipt);
+  }
+
   deleteAllData() {
     return this.store.deleteAllData();
   }
