@@ -444,20 +444,38 @@ describe('UserHub domain transactions', () => {
       });
     }
 
-    const first = store.recordDelivery({ eventId: 'evt-delivery', nudgeId: 'nudge-a', channel: 'push', status: 'delivered' });
+    const firstAt = '2026-12-02T10:00:00.000Z';
+    const first = store.recordDelivery({
+      eventId: 'evt-delivery',
+      nudgeId: 'nudge-a',
+      channel: 'push',
+      status: 'delivered',
+      occurredAt: firstAt,
+    });
     expect(first.status).toBe('delivered');
     const eventsBefore = count(sql, 'behavior_events');
     const outboxBefore = count(sql, 'outbox');
 
-    const replay = store.recordDelivery({ eventId: 'evt-delivery', nudgeId: 'nudge-a', channel: 'push', status: 'delivered' });
+    // occurredAt 属于事件时间，不是幂等内容：重试时钟变化仍应重放。
+    const replay = store.recordDelivery({
+      eventId: 'evt-delivery',
+      nudgeId: 'nudge-a',
+      channel: 'push',
+      status: 'delivered',
+      occurredAt: '2026-12-02T10:05:00.000Z',
+    });
     expect(replay.status).toBe('delivered');
     expect(count(sql, 'behavior_events')).toBe(eventsBefore);
+    expect(sql.prepare('SELECT sent_at FROM nudges WHERE id = ?').get<{ sent_at: string | null }>('nudge-a')?.sent_at).toBe(firstAt);
 
     expect(() =>
       store.recordDelivery({ eventId: 'evt-delivery', nudgeId: 'nudge-b', channel: 'push', status: 'delivered' }),
     ).toThrow(ConflictError);
     expect(() =>
       store.recordDelivery({ eventId: 'evt-delivery', nudgeId: 'nudge-a', channel: 'email', status: 'delivered' }),
+    ).toThrow(ConflictError);
+    expect(() =>
+      store.recordDelivery({ eventId: 'evt-delivery', nudgeId: 'nudge-a', channel: 'push', status: 'failed' }),
     ).toThrow(ConflictError);
     // 不存在的 nudge 也必须是 409，而不是先查库返回 404。
     expect(() =>

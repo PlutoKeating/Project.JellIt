@@ -748,7 +748,6 @@ export class UserStore {
         nudgeId: input.nudgeId,
         status,
         channel: input.channel ?? null,
-        deliveredAt,
         receiptId: input.receiptId ?? null,
       },
     };
