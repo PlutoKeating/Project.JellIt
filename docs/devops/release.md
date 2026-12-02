@@ -9,6 +9,19 @@
 - 流水线第一步校验 tag 与 pubspec version 一致，**不一致即失败**。
 - **About us 版本显示**：前端用 `package_info_plus` 从已安装包运行时读取 `version+buildNumber`，升版**只需改 pubspec**，无需手动同步显示；`AppConfig.appVersion` 仅作读取失败时的回退默认。
 
+## 原生登录回跳：打 tag 前的人工发布门
+
+在专用测试设备上安装同一候选提交的 Android 签名 APK 和 iOS 可安装签名包，使用获准的测试账号。保留已发布客户端及其数据。`jellit-app` 的授权回调为 `xyz.causally.jellit://auth`；以下两端均须从 App 发起真实授权：
+
+| 平台 | 操作与通过条件 |
+| --- | --- |
+| Android（API 31 或以上） | 冷启动 → 点「登录」→ 在 Custom Tab 完成授权。无需手动切回，原 JellIt 任务应自动回前台并显示「现在」页；从最近任务返回仍是已登录首页，无第二个登录任务。 |
+| iOS | 冷启动 → 点「登录」→ 在系统认证窗口完成授权。窗口应自动关闭，原 App 显示「现在」页；切至后台再回来仍是已登录首页。无签名的 xcarchive 不能代替这一步。 |
+
+两端都要用「我的」页确认已加载该测试账号的后端资料，再退出，确认回到 App 登录页；本机登出不会结束浏览器会话。重新点登录并取消，确认未登录、可以重试。记录候选提交、构建号、设备/系统版本及各步结果，不保存完整回调 URL、授权码或令牌。任一端失败或未测，不打发布 tag；单测、清单解析、手动打开 scheme 或 CI 安装启动均不能证明浏览器回跳成功。
+
+**Android 排障**：`MainActivity` 的 `android:taskAffinity=""` 从 Flutter 脚手架提交 `20cb2cc` 起就存在；当前主清单只有启动入口，未声明 `SEND`/`SEND_MULTIPLE` 分享接收，OAuth 回调由 AppAuth 的 `RedirectUriReceiverActivity` 接收。空值使主 Activity 没有任务亲和性；删除后会继承应用默认值，可能改变外部启动时任务栈的归属与隔离。`flutter_appauth` 12.1.0 的 README 将此列为「接收器被调用但 App 未回前台」的可能原因。保留现值；若真机复现，先区分 URI 未匹配、接收器已启动但未返回原任务、换令牌失败，再单独评估任务栈与安全影响。
+
 ## 触发
 
 ```bash
@@ -38,7 +51,7 @@ git tag v0.1.0 && git push origin v0.1.0
 5. **tag 重切**：工作流修改后需 `git tag -d` + 删远端 tag + 重新打 tag 指向新提交（tag 内嵌工作流快照）。
 6. **不要打断构建**：勿在 `flutter build`/gradle 运行中 kill 守护进程（会 assembleRelease 失败）；`/tmp FileAlreadyExistsException` 为良性告警；首次 release 构建较慢（R8）。
 7. **发布前确认 GH Secrets**：签名四项（见坑 10）与 `OPENWEATHER_API_KEY`。（2026-10-07 前还需 `SUPABASE_URL` / `SUPABASE_ANON_KEY`，缺失会让 release 包登录必坏；换成 CausallyID 账号后已不再需要。）
-8. **App Link 验证资产（2026-10-07 起已不用：App 不再声明 App Link，登录回调是 `com.plutokeating.jnify://callback`）**：当时邮件确认/重置回调用 `https://j-nify.arr2018.dpdns.org` App Link 唤起 App。由于 release 包用**固定签名**（见坑 10），`website/public/.well-known/assetlinks.json` 里的 `sha256_cert_fingerprints` 必须是**该 release 签名证书**的 SHA-256（`keytool -list -v -keystore <release.keystore> -alias <alias>`），否则 Android 不会静默唤起 App（走浏览器回退）。拿到指纹后替换进文件并部署 CF Pages；忘记替换 = 回调落到网站首页（功能不完整）。详见 `docs/devops/email-callback.md`。
+8. **历史：邮件 App Link**。旧版邮件确认/重置链接依赖官网 `assetlinks.json` 与 release 签名证书指纹匹配。当前原生授权回调不依赖网站验证资产，无需为此次变更修改或部署官网。见[邮件回调说明](email-callback.md)。
 9. **`.env` 缺失导致启动黑屏（v0.1.1 修复）**：`main()` 里 `AppConfig.load()` → `dotenv.load('.env')` 默认 `isOptional: false`，而 release APK 无 `.env` 资产（pubspec 未声明 assets、`.env` 在 .gitignore）→ `load()` 抛 `FileNotFoundError` → `runApp` 未执行 → **完全黑屏**。修复：`dotenv.load(fileName: '.env', isOptional: true)` 静默回退到编译期默认值（`String.fromEnvironment` + 内置 prod Base URL）。回归测试：`frontend/test/app_config_test.dart`。
 9. **release 缺 `INTERNET` 权限致注册 DNS 失败（v0.1.2 修复）**：Flutter 默认模板只在 debug/profile manifest 声明 `INTERNET`，release 只合入 `src/main/AndroidManifest.xml` → release APK 无网络权限，任何网络请求（含 DNS 解析）立即失败（`Failed host lookup, errno=7`），与 WiFi/流量卡/代理无关、瞬间报错。修复=主清单声明 `<uses-permission android:name="android.permission.INTERNET"/>`；验证 `aapt dump permissions <apk>`。
 10. **release 必须固定签名 keystore（v0.1.2 修复）**：release 用 `signingConfigs.getByName("debug")` 时，CI 每次全新 runner 生成**不同** debug keystore → 相邻版本签名不一致 → Android 拒绝覆盖安装（提示"版本有问题无法更新"）。修复=固定 release keystore（secrets `ANDROID_KEYSTORE_BASE64/PASSWORD/ALIAS/KEY_PASSWORD`；`build.gradle.kts` 读环境变量，未配置回退 debug 保本地构建）。⚠️ 首次换签名版本需用户**卸载重装一次**，之后签名固定可覆盖更新。

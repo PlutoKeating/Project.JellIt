@@ -4,7 +4,7 @@
 
 ## 现在的做法
 
-- **登录**：App 用 flutter_appauth 走 OIDC 授权码 + PKCE，打开 `https://id.causally.xyz` 的登录页（邮箱验证码、通行密钥或 GitHub；第一次用自动建账号，没有密码）。回调是自定义 scheme `com.plutokeating.jnify://callback`（安卓 `manifestPlaceholders` 的 `appAuthRedirectScheme`），不经网页。
+- **登录**：`jellit-app` 用 flutter_appauth 走 OIDC 授权码 + PKCE，打开 `https://id.causally.xyz` 的登录页。Luwu 登记的授权回调和登出回调均为 `xyz.causally.jellit://auth`（host 为 `auth`，路径为空，无尾斜杠）。Android `appAuthRedirectScheme`、iOS `CFBundleURLSchemes` 只填 `xyz.causally.jellit`。App 退出登录只清本机状态，不发送远端登出请求。设备验收见[发布流程](release.md)。
 - **会话**：访问令牌 1 小时，刷新令牌 30 天（滑动）；访问令牌快过期时 App 用刷新令牌静默换新，令牌存在 flutter_secure_storage。刷新失败或后端返回 401 时清掉本机登录状态，回到登录页。
 - **改邮箱、通行密钥、关联 GitHub**：在 App 设置页「CausallyID 账号」点开账号设置页里做。
 

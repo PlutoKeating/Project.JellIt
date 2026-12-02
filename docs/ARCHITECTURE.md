@@ -36,7 +36,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 ## 前端（Flutter）
 
 - `core/config/` — `AppConfig`（dotenv 读 `.env`；`prodBackendBaseUrl` 为生产默认值）+ `Env` 常量。
-- `auth/` — `Account`（CausallyID 账号：flutter_appauth 授权码 + PKCE，client `jellit-app`、scope `jellit.items.read/write`，回调 `com.plutokeating.jnify://callback`；令牌存 flutter_secure_storage，访问令牌快过期时用刷新令牌静默换新）+ `AuthGate`（跟着登录状态切 Login/HomeShell）。登录页只有一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，第一次用自动建账号，没有密码）。
+- `auth/` — `Account` 用 flutter_appauth 打开 CausallyID 登录页。原生公共客户端 `jellit-app` 走授权码 + PKCE，回调 `xyz.causally.jellit://auth`，请求 `openid profile email offline_access jellit.items.read jellit.items.write`。令牌存 flutter_secure_storage，访问令牌快过期时静默刷新。`AuthGate` 随本机登录状态切换 Login/HomeShell；退出登录不结束 CausallyID 浏览器会话。
 - `core/api/` — `ApiClient`：注入 `Authorization: Bearer <访问令牌>`；401 → 清掉本机登录状态（回登录页），410（账号已删除）→ 清掉本机登录状态并提示「账号已删除/已注销」。
 - `services/` — `ApiService` 封装 `/v1/...`（capture/now/items/decision/guardrails/signals）。
 - `models/` — `ItemCommitment`（含 const 构造器与 `options` 字段）。
