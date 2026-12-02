@@ -1,6 +1,8 @@
 # jnify-data
 
-JellIt 的数据服务（旧名 J-nify；工程标识保持 `jnify`）：用户数据存在 SQLite 里，给 Workers 后端（`backend/`）提供数据接口。Node 24 + Hono + `node:sqlite`（内置），打成一个 Docker 容器。
+> **冻结只读**：自 JellIt Edge 重基线起，本服务不再接收新写入，部署流水线也不再启动或部署它。生产数据与卷保留；唯一剩余用途是退役前的一次性配置回填。状态、退役顺序与数据保留规则见 [`LEGACY.md`](LEGACY.md)。下文是它作为历史服务时的说明。
+
+JellIt 的旧数据服务（旧名 J-nify；工程标识保持 `jnify`）：用户数据存在 SQLite 里，曾给 Workers 后端（`backend/`）提供数据接口。Node 24 + Hono + `node:sqlite`（内置），打成一个 Docker 容器。
 
 部署在作者的服务器上（中国深圳），与 Quetzal 同步服务的容器并存、互不共用；容器只发布到本机 `127.0.0.1:8789`，经 Cloudflare Tunnel 以 `https://data.jnify.plutokeating.beer` 对外，调用方只有 Workers 后端。
 
@@ -23,7 +25,7 @@ Supabase 数据接口（PostgREST）写法的一个子集，挂在 `/rest/v1` �
 
 ## 鉴权
 
-只认服务密钥：`Authorization: Bearer <JNIFY_DATA_KEY>`（或 `apikey` 头）。密钥只有 Workers 后端持有（Worker secret `JNIFY_DATA_KEY`，与服务器上 `data/.env` 里的相同）；App 不直接连这里。按用户区分数据由后端负责：后端核对 PlutoKeating 账号的访问令牌后，只读写该用户（`users.id` = 账号的 `sub`）的数据。
+只认服务密钥：`Authorization: Bearer <JNIFY_DATA_KEY>`（或 `apikey` 头）。密钥只在退役前的一次性配置回填期间以 Worker secret 提供（与服务器上 `data/.env` 里的相同）；App 不直接连这里。按用户区分数据由后端负责：历史上后端核对 CausallyID 访问令牌后，只读写该用户（`users.id` = 账号的 `sub`）的数据；新请求路径已不再经过本服务。
 
 ## 表结构
 

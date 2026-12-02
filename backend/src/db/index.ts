@@ -1,7 +1,6 @@
-// DB 访问层：jnify-data 数据服务（../data，深圳服务器上的容器，SQLite）over 标准 HTTPS。
-// jnify-data 提供 PostgREST 写法的一个子集（/rest/v1/<表>、/rest/v1/rpc/<函数>），所以这里的写法与原来的 Supabase 相同；
-// 需要原子性的写操作经 RPC（fn_decide / fn_create_nudge / fn_ingest_signal，在 jnify-data 里用事务实现）。
-// 只有 Worker 持有服务密钥；App 不直接连数据服务。
+// LEGACY：旧 Node 数据服务（../data）的客户端，只在退役前的一次性配置回填
+// （src/lib/legacy-config.ts 读 system_config）中使用。请求路径的数据面是每用户 DO + D1 + R2，
+// 不再经过这里；回填完成、旧服务退役后可删除本文件与 legacy-config.ts。
 import { DEFAULTS } from '../config';
 import type { GuardrailsLike } from '../services/escalation';
 

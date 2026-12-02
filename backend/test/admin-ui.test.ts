@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
 import { makeApp } from '../src/app';
 
-const env = { JNIFY_DATA_URL: 'https://data.example', JNIFY_DATA_KEY: 'k' } as never;
+const env = { APP_ENV: 'development' } as never;
 
 const CATALOG = {
   providers: [
@@ -48,7 +48,7 @@ async function bootAdmin() {
 
   const dom = new JSDOM(html, {
     runScripts: 'dangerously',
-    url: 'https://jnify.plutokeating.beer/admin',
+    url: 'https://jellit.plutokeating.beer/admin',
     beforeParse(window) {
       window.fetch = (async (url: unknown, opt: RequestInit = {}) => {
         const u = String(url);
@@ -78,7 +78,6 @@ async function bootAdmin() {
         }
         if (u.includes('/api/models/providers')) return j(CATALOG.providers);
         if (u.includes('/api/config/alerts')) return j({ enabled: true });
-        if (u.includes('/api/metrics/closure')) return j([]);
         return j({});
       }) as typeof window.fetch;
     },

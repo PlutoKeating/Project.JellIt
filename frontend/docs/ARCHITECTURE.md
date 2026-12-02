@@ -1,11 +1,11 @@
 # Frontend 架构
 
-纯客户端（Flutter），登录用 **PlutoKeating 账号**（flutter_appauth，OIDC 授权码 + PKCE），业务数据经 Cloudflare Worker 后端（REST）获取 —— 客户端**不直接访问数据服务**（只有 Worker 持有 jnify-data 的服务密钥，见根 `docs/ARCHITECTURE.md`）。
+纯客户端（Flutter），登录用 **CausallyID 账号**（flutter_appauth，OIDC 授权码 + PKCE），业务数据经 Cloudflare Worker 后端（REST）获取 —— 客户端**不直接访问数据面**（每用户 Durable Object、D1、R2 只由 Worker 访问，见根 `docs/ARCHITECTURE.md`）。
 
 ## 分层
 
-- **认证层** `auth/`：`Account`（单例，`ChangeNotifier`）：`signIn()` 打开 `https://id.plutokeating.beer` 的登录页（邮箱验证码、通行密钥或 GitHub；第一次用自动建账号，没有密码），client `jnify-app`，回调 `com.plutokeating.jnify://callback`，scope 含 `jnify.items.read`/`jnify.items.write`；令牌存 flutter_secure_storage；`accessToken()` 在访问令牌快过期时用刷新令牌静默换新（并发只刷新一次），刷新被拒时清掉本机登录状态；邮箱与名字从 ID 令牌读，只用于显示。`AuthGate` 跟着 `Account` 切 LoginScreen / HomeShell；登录页只有一个「登录」按钮；登出在「我的」页。
-- **配置层** `core/config/`：`AppConfig`（`flutter_dotenv` 读 `.env`）：`backendBaseUrl`（**生产默认 `https://jnify.plutokeating.beer`**）、`openWeatherApiKey`；账号服务地址与 client 固定在 `Account` 里，不走配置；`Env` 常量（`String.fromEnvironment` 支持 dart-define）。
+- **认证层** `auth/`：`Account`（单例，`ChangeNotifier`）：`signIn()` 打开 `https://id.causally.xyz` 的登录页（邮箱验证码、通行密钥或 GitHub；第一次用自动建账号，没有密码），client `jellit-app`，回调 `com.plutokeating.jnify://callback`，scope 含 `jellit.items.read`/`jellit.items.write`；令牌存 flutter_secure_storage；`accessToken()` 在访问令牌快过期时用刷新令牌静默换新（并发只刷新一次），刷新被拒时清掉本机登录状态；邮箱与名字从 ID 令牌读，只用于显示。`AuthGate` 跟着 `Account` 切 LoginScreen / HomeShell；登录页只有一个「登录」按钮；登出在「我的」页。账号服务地址来自 `AppConfig.causallyIssuer`（生产默认 `https://id.causally.xyz`）。
+- **配置层** `core/config/`：`AppConfig`（`flutter_dotenv` 读 `.env`）：`backendBaseUrl`（**生产默认 `https://jellit.plutokeating.beer`**）、`causallyIssuer`（可覆盖）、`openWeatherApiKey`；client 固定在 `Account` 里；`Env` 常量（`String.fromEnvironment` 支持 dart-define）。
 - **会话**：访问令牌 1 小时，刷新令牌 30 天（滑动）；`main.dart` 启动时 `Account.load()` 只读本机存储、不触网。不再有邮件链接与 App Link。
 - **网络层** `core/api/`：`ApiClient` 自动附 `Authorization: Bearer <访问令牌>`（取令牌时按需静默刷新；401 → 清掉本机登录状态回登录页；安全存储不可用的测试环境下不带令牌）。
 - **服务层** `services/`：`ApiService` 封装 `/v1/...`（含可独立测试的 SSE 解码）；`ConversationStore` 恢复最近会话并仅持久化 user/assistant 文本；`NotificationsService`（本地通知 + 别再提 action）；`SignalCollectors`（usage/日历/天气/位置，仅本地）；`LocalWindowEngine`（Dart 窗口规则）；`OfflineQueue`（sqflite 离线暂存）；`TourRegistry`（通用引导框架）；`TimezoneService`（时区检测/提示）；`JenniferLocalEngine`（本地评估 + 通知 + 静默）。
@@ -17,14 +17,14 @@
 - 「现在」页：首屏只给一件最顺手的事（§2 / §4.3）：headline + 录入 + 焦点卡/空态。
 - 焦点卡：四选项闭环 现在做/晚点/算了/帮我兜底（§4.2 / §4.4；rescue 后端按 category 提供）。
 - 「全部」页：任务列表 + 状态徽章 + 勾选（§4.3）。
-- 「我的」页：资料卡（昵称+邮箱）+ 设置入口 → `SettingsScreen`（改昵称；「PlutoKeating 账号」点开账号设置页管理邮箱、通行密钥、关联 GitHub；「删除我的数据」只删 JellIt 的数据）；安静时段与隐私授权真实读写 + 退出登录（§9.4）。`max_nudge_budget` 仅为后端兼容字段，不是提醒次数硬门。
+- 「我的」页：资料卡（昵称+邮箱）+ 设置入口 → `SettingsScreen`（改昵称；「CausallyID 账号」点开账号设置页管理邮箱、通行密钥、关联 GitHub；「删除我的数据」只删 JellIt 的数据）；安静时段与隐私授权真实读写 + 退出登录（§9.4）。`max_nudge_budget` 仅为后端兼容字段，不是提醒次数硬门。
 
 ## 配置
 
 `.env`（不入库，模板见 `.env.example`）：
 
 ```
-BACKEND_BASE_URL=https://jnify.plutokeating.beer   # 生产默认（代码内置）；本地开发改为 http://localhost:8787
+BACKEND_BASE_URL=https://jellit.plutokeating.beer   # 生产默认（代码内置）；本地开发改为 http://localhost:8787
 APP_ENV=development
 API_TIMEOUT=15
 OPENWEATHER_API_KEY=      # 本地开发用；release 由 CI 以 dart-define 注入

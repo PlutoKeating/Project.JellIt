@@ -1,7 +1,6 @@
-// 切流（Cloudflare Route/DNS 切到 jellit 并停用 jnify 别名）后，把默认值改为 https://jellit.plutokeating.beer。
-// 过渡期 ALLOWED_HOSTS 同时接受两个域名；当前生产仍以 jnify 为默认，保持今日冒烟可用。
-const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? 'https://jnify.plutokeating.beer').replace(/\/$/, '');
-const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? 'https://jnify.plutokeating.beer').replace(/\/$/, '');
+// 官方地址是 jellit 主域名；过渡期 ALLOWED_HOSTS 仍接受 jnify 别名，需要时用环境变量覆盖。
+const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? 'https://jellit.plutokeating.beer').replace(/\/$/, '');
+const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? 'https://jellit.plutokeating.beer').replace(/\/$/, '');
 const requireAdmin = process.env.SMOKE_REQUIRE_ADMIN === '1';
 
 async function expectOk(url: string, init?: RequestInit): Promise<Response> {
@@ -48,7 +47,7 @@ async function smokeAdmin(): Promise<void> {
   if (sessionBody.authenticated !== true) throw new Error('admin session is not authenticated');
 
   await expectOk(`${backendBaseUrl}/admin/api/docs`, { headers });
-  await expectOk(`${backendBaseUrl}/admin/api/costs?days=1`, { headers });
+  await expectOk(`${backendBaseUrl}/admin/api/meta`, { headers });
   console.log('read-only admin production smoke passed');
 }
 

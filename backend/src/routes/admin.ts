@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../app';
 import type { Env } from '../config';
 import type { UserData } from '../store/user-data';
-import { restGet, makeDb, type Db } from '../db';
+import { makeDb, type Db } from '../db';
 import { getConfig, putConfig, invalidateConfig } from '../lib/config-store';
 import { constantTimeEq, createSessionToken, verifySessionToken, setAdminCookie, clearAdminCookie, requireAdmin } from '../lib/admin-auth';
 import { listModelProviders } from '../lib/llm';
@@ -31,17 +31,10 @@ type AdminEnv = { Bindings: Env; Variables: AppEnv['Variables'] & { db?: Db } };
 
 export const admin = new Hono<AdminEnv>();
 
-/** 只读 D1 或会话本身的路由不依赖 jnify-data。 */
-const WITHOUT_LEGACY_DB = [
-  '/api/meta',
-  '/api/session',
-  '/api/config',
-  '/api/alerts/test',
-  '/api/docs',
-  '/api/memories',
-  '/api/playground',
-  '/api/models',
-];
+// LEGACY：旧 Node 数据服务（data/）只保留一个显式例外——退役前的一次性配置回填。
+// 它必须在旧服务关停前读取 system_config，因此保留 JNIFY_DATA_*（Worker secrets）；
+// 回填完成、admin_config 核对后即可删除该端点与 secrets。除此之外 admin 不读旧库。
+export const LEGACY_BACKFILL_ROUTE = '/api/config/backfill' as const;
 
 // ---- 鉴权中间件（/admin/api/*） ----
 admin.use('/api/*', async (c, next) => {
@@ -49,13 +42,6 @@ admin.use('/api/*', async (c, next) => {
   if (c.req.path.endsWith('/api/login') || c.req.path.endsWith('/api/logout')) return next();
   const okAdmin = await requireAdmin(c);
   if (!okAdmin) return c.json({ detail: 'unauthorized' }, 401);
-  // /admin 不在 /v1/* 的 db 注入中间件内，此处自行注入。历史管理路由仍走 jnify-data；
-  // 只读 D1 元数据的路由（/api/meta）在数据服务未配置时也要可用。
-  if (c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY) {
-    c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
-  } else if (!WITHOUT_LEGACY_DB.some((prefix) => c.req.path.includes(prefix))) {
-    return c.json({ detail: 'data service not configured' }, 503);
-  }
   await next();
 });
 
@@ -82,11 +68,13 @@ admin.use('/api/docs/*', requireMetaSchema);
 admin.use('/api/alerts/*', requireMetaSchema);
 admin.use('/api/playground', requireMetaSchema);
 
-// Task 6 会删除的旧只读看板：仍从 jnify-data 的 PostgREST 视图读取。
-// 这些是 admin.ts 里仅剩的旧数据服务依赖，边界测试按名字钉住它们。
-export const LEGACY_ADMIN_ROUTES = ['/api/metrics/closure', '/api/costs'] as const;
-// 一次性迁移端点也依赖旧数据服务；Task 6 退役 system_config 后与上面两个一起删除。
-export const LEGACY_BACKFILL_ROUTE = '/api/config/backfill' as const;
+// 唯一例外：只有回填端点注入旧库客户端。未配置 JNIFY_DATA_* 时不注入，端点自身返回 503。
+admin.use(LEGACY_BACKFILL_ROUTE, async (c, next) => {
+  if (c.env.JNIFY_DATA_URL && c.env.JNIFY_DATA_KEY) {
+    c.set('db', makeDb(c.env.JNIFY_DATA_URL, c.env.JNIFY_DATA_KEY));
+  }
+  await next();
+});
 
 const ALERT_SEND_TIMEOUT_MS = 10_000;
 
@@ -301,8 +289,9 @@ admin.put('/api/config/alerts', async (c) => {
   return c.json({ ok: true, version });
 });
 
-// ---- 一次性配置迁移：jnify-data system_config → D1 admin_config（Task 6 前执行） ----
-// dry_run 只报告；重复执行时值未变的 key 跳过，不递增 version。
+// ---- LEGACY（唯一例外，退役后可删）：jnify-data system_config → D1 admin_config ----
+// 必须在旧 Node 服务关停前执行：先 dry_run，再写入，核对 admin_config 后才退役服务。
+// dry_run 只报告；重复执行时值未变的 key 跳过，不递增 version。未配置 JNIFY_DATA_* 时 503。
 admin.post(LEGACY_BACKFILL_ROUTE, async (c) => {
   const db = c.env.DB;
   if (!db) return c.json({ detail: 'd1 not bound' }, 503);
@@ -337,21 +326,6 @@ admin.post('/api/alerts/test', async (c) => {
     results.email = await sendSmtpMail(env, (value as AlertConfig).toEmail || 'j_nify@yeah.net', title, `<p>${content}</p>`);
   }
   return c.json({ ok: true, results });
-});
-
-// ---- LEGACY（Task 6 删除）：指标看板仍读 jnify-data 的 v_closure_rate 视图 ----
-admin.get('/api/metrics/closure', async (c) => {
-  if (!c.env.JNIFY_DATA_URL || !c.env.JNIFY_DATA_KEY) {
-    return c.json({ detail: 'legacy data service not configured' }, 503);
-  }
-  const days = Number(c.req.query('days') ?? 14);
-  const since = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
-  const rows = await restGet(c.get('db')!, 'v_closure_rate', {
-    params: { day: `gte.${since}` },
-    order: 'day.desc',
-    limit: 90,
-  });
-  return c.json(rows);
 });
 
 // ---- Jennifer 官方文档集（保存即热重载） ----
@@ -446,58 +420,6 @@ admin.post('/api/playground', async (c) => {
   });
 });
 
-// ---- LEGACY（Task 6 删除）：成本/降级看板仍读 jnify-data 的 agent_call_logs ----
-admin.get('/api/costs', async (c) => {
-  if (!c.env.JNIFY_DATA_URL || !c.env.JNIFY_DATA_KEY) {
-    return c.json({ detail: 'legacy data service not configured' }, 503);
-  }
-  const days = Number(c.req.query('days') ?? 7);
-  const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const rows = await restGet<{
-    created_at: string;
-    provider: string | null;
-    model: string | null;
-    ok: boolean;
-    degraded: boolean;
-    latency_ms: number | null;
-    total_tokens: number | null;
-  }>(c.get('db')!, 'agent_call_logs', {
-    select: 'created_at,provider,model,ok,degraded,latency_ms,total_tokens',
-    params: { created_at: `gt.${since}` },
-    order: 'created_at.desc',
-    limit: 5000,
-  });
-  const byKey = new Map<string, {
-    day: string; provider: string; model: string; calls: number; ok: number; degraded: number;
-    latencySum: number; tokensSum: number;
-  }>();
-  for (const r of rows) {
-    const day = (r.created_at ?? '').slice(0, 10);
-    const provider = r.provider ?? 'unknown';
-    const model = r.model ?? 'unknown';
-    const key = `${day}|${provider}|${model}`;
-    const cur = byKey.get(key) ?? { day, provider, model, calls: 0, ok: 0, degraded: 0, latencySum: 0, tokensSum: 0 };
-    cur.calls += 1;
-    if (r.ok) cur.ok += 1;
-    if (r.degraded) cur.degraded += 1;
-    cur.latencySum += r.latency_ms ?? 0;
-    cur.tokensSum += r.total_tokens ?? 0;
-    byKey.set(key, cur);
-  }
-  return c.json([...byKey.values()]
-    .sort((a, b) => (a.day < b.day ? 1 : -1))
-    .map((x) => ({
-      day: x.day,
-      provider: x.provider,
-      model: x.model,
-      calls: x.calls,
-      ok_rate: x.calls ? Number((x.ok / x.calls).toFixed(3)) : 0,
-      degraded_rate: x.calls ? Number((x.degraded / x.calls).toFixed(3)) : 0,
-      avg_latency_ms: x.calls ? Math.round(x.latencySum / x.calls) : 0,
-      total_tokens: x.tokensSum,
-    })));
-});
-
 // ---- 管理页 SPA ----
 const SPA = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -550,11 +472,6 @@ pre{background:#17171A;color:#cfc;padding:12px;border-radius:8px;overflow:auto;f
     <br><button onclick="saveAlerts()">保存告警配置</button>
     <button class="ghost" onclick="testAlerts()">发送测试告警</button><span id="alertMsg" class="muted"></span>
   </div>
-  <div class="card"><h2>指标看板 · 闭环率（72h 内）</h2>
-    <label>最近天数</label><input id="days" type="number" value="14" style="width:120px">
-    <button class="ghost" onclick="loadMetrics()">刷新</button>
-    <div id="metrics"></div>
-  </div>
   <div class="card"><h2>Jennifer 文档集（identity / workflow / tools · 保存即热重载）</h2>
     <div id="docs"></div>
     <h3>新建文档（可粘贴任何 skill / md 内容）</h3>
@@ -574,10 +491,6 @@ pre{background:#17171A;color:#cfc;padding:12px;border-radius:8px;overflow:auto;f
     <label><input type="checkbox" id="pgNew"> 新会话（注入用户记忆文档）</label>
     <br><button class="ghost" onclick="runPlayground()">运行</button><span id="pgMsg2" class="muted"></span>
     <div id="pgOut"></div>
-  </div>
-  <div class="card"><h2>成本 / 降级看板</h2>
-    <div class="row"><input id="costDays" type="number" value="7" style="width:120px"><button class="ghost" onclick="loadCosts()">刷新</button></div>
-    <div id="costs"></div>
   </div>
 </div>
 <script>
@@ -706,7 +619,6 @@ async function saveLlm(){
 async function loadAlerts(){try{const a=await j('/admin/api/config/alerts');$('alertsEnabled').checked=!!a.enabled;$('complaintRate').value=a.complaintRateThreshold;$('degradationRate').value=a.degradationRateThreshold;$('toEmail').value=a.toEmail||''}catch(e){}}
 async function saveAlerts(){try{await j('/admin/api/config/alerts',{method:'PUT',body:JSON.stringify({enabled:$('alertsEnabled').checked,complaintRateThreshold:+$('complaintRate').value,degradationRateThreshold:+$('degradationRate').value,toEmail:$('toEmail').value})});$('alertMsg').textContent='已保存'}catch(e){$('alertMsg').textContent=e.message}}
 async function testAlerts(){try{const r=await j('/admin/api/alerts/test',{method:'POST',body:JSON.stringify({channel:'both'})});$('alertMsg').textContent='github='+r.results.github+' email='+r.results.email}catch(e){$('alertMsg').textContent=e.message}}
-async function loadMetrics(){try{const rows=await j('/admin/api/metrics/closure?days='+$('days').value);$('metrics').innerHTML='<table><tr><th>日期</th><th>72h内闭环</th><th>完成</th><th>延期</th><th>放弃</th><th>兜底</th><th>总数</th><th>闭环率</th></tr>'+rows.map(r=>\`<tr><td>\${r.day}</td><td>\${r.closed_within_72h}</td><td>\${r.done}</td><td>\${r.deferred}</td><td>\${r.abandoned}</td><td>\${r.rescued}</td><td>\${r.total}</td><td>\${r.total?((r.closed_within_72h/r.total)*100).toFixed(1)+'%':'-'}</td></tr>\`).join('')+'</table>'}catch(e){$('metrics').innerHTML='<span class="muted">'+e.message+'</span>'}}
 let docs=[];let memories=[];
 async function loadDocs(){try{docs=await j('/admin/api/docs');renderDocs()}catch(e){$('docMsg').textContent=e.message}}
 function renderDocs(){
@@ -720,12 +632,13 @@ async function moveDoc(i,dir){try{const ids=docs.map(d=>d.id);const jj=i+dir;if(
 async function loadMemories(){try{memories=await j('/admin/api/memories?user_id='+encodeURIComponent($('memUserId').value.trim()));$('memories').innerHTML='<table><tr><th>类型</th><th>内容</th><th>scope</th><th>更新时间</th><th></th></tr>'+memories.map((m,i)=>'<tr><td>'+esc(m.memory_type)+'</td><td>'+esc(m.content)+'</td><td>'+esc(m.scope)+'</td><td>'+esc((m.updated_at||'').slice(0,16))+'</td><td><button class="mini ghost" onclick="delMemoryIdx('+i+')">删除</button></td></tr>').join('')+'</table>'}catch(e){$('memories').innerHTML='<span class="muted">'+e.message+'</span>'}}
 async function delMemoryIdx(i){try{await j('/admin/api/memories/'+memories[i].id+'?user_id='+encodeURIComponent($('memUserId').value.trim()),{method:'DELETE'});loadMemories()}catch(e){}}
 async function runPlayground(){try{let ctx;const c=$('pgCtx').value.trim();ctx=c?JSON.parse(c):undefined;const started=Date.now();const r=await j('/admin/api/playground',{method:'POST',body:JSON.stringify({message:$('pgMsg').value,context:ctx,new_session:$('pgNew').checked})});$('pgOut').innerHTML='<p class="muted">耗时 '+(Date.now()-started)+' ms · 降级='+r.degraded+' · prompt≈'+r.promptTokens+' tokens</p><p><b>回复：</b>'+esc(r.reply)+'</p><h3>装配后的 system prompt</h3><pre>'+esc(r.systemPrompt)+'</pre><h3>工具结果</h3><pre>'+esc(JSON.stringify(r.toolResults,null,2))+'</pre>'}catch(e){$('pgOut').innerHTML='<span class="muted">'+e.message+'</span>'}}
-async function loadCosts(){try{const rows=await j('/admin/api/costs?days='+$('costDays').value);$('costs').innerHTML='<table><tr><th>日期</th><th>provider</th><th>model</th><th>调用</th><th>成功率</th><th>降级率</th><th>均耗时</th><th>tokens</th></tr>'+rows.map(r=>'<tr><td>'+r.day+'</td><td>'+esc(r.provider)+'</td><td>'+esc(r.model)+'</td><td>'+r.calls+'</td><td>'+(r.ok_rate*100).toFixed(1)+'%</td><td>'+(r.degraded_rate*100).toFixed(1)+'%</td><td>'+r.avg_latency_ms+'ms</td><td>'+r.total_tokens+'</td></tr>').join('')+'</table>'}catch(e){$('costs').innerHTML='<span class="muted">'+e.message+'</span>'}}
 async function init(){try{const s=await j('/admin/api/session');if(!s.authenticated){$('login').style.display='block';return}$('login').style.display='none';$('app').style.display='block';
-const cfg=await j('/admin/api/config/llm');providers=(cfg.providers||[]).map(p=>({id:p.id||'',name:p.name||'',type:p.type||'openai-compatible',baseUrl:p.baseUrl||'',apiKeys:dedupe(p.apiKeys),models:dedupe(p.models),enabled:p.enabled!==false}));order=normalizeOrder(cfg.order||[],providers);window.llmCfg=cfg;await loadCatalog();renderProviders();loadAlerts();loadMetrics();loadDocs();}catch(e){$('login').style.display='block'}}
+const cfg=await j('/admin/api/config/llm');providers=(cfg.providers||[]).map(p=>({id:p.id||'',name:p.name||'',type:p.type||'openai-compatible',baseUrl:p.baseUrl||'',apiKeys:dedupe(p.apiKeys),models:dedupe(p.models),enabled:p.enabled!==false}));order=normalizeOrder(cfg.order||[],providers);window.llmCfg=cfg;await loadCatalog();renderProviders();loadAlerts();loadDocs();}catch(e){$('login').style.display='block'}}
 init();
 </script></body></html>`;
 
 admin.get('/', (c) => c.html(SPA));
 admin.get('/index.html', (c) => c.html(SPA));
+// 已删除的旧接口不能落到 SPA 的 HTML 回退上。
+admin.all('/api/*', (c) => c.json({ detail: 'not found' }, 404));
 admin.all('*', (c) => c.html(SPA));

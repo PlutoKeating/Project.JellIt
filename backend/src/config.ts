@@ -1,8 +1,11 @@
 export interface Env {
-  /** jnify-data 数据服务的地址（深圳服务器，经 Cloudflare Tunnel：https://data.jnify.plutokeating.beer） */
-  JNIFY_DATA_URL: string;
-  /** jnify-data 的服务密钥（Worker secret；与服务器上 data/.env 的 JNIFY_DATA_KEY 相同） */
-  JNIFY_DATA_KEY: string;
+  /**
+   * LEGACY：旧 Node 数据服务（data/）的地址，只用于退役前的一次性配置回填
+   * （/admin/api/config/backfill 读 system_config）。请求路径不再使用；回填后删除。
+   */
+  JNIFY_DATA_URL?: string;
+  /** LEGACY：旧数据服务的服务密钥，与 JNIFY_DATA_URL 一起只服务回填；回填后删除。 */
+  JNIFY_DATA_KEY?: string;
   /** CausallyID（三产品统一账号服务）的 OIDC issuer，例如 https://id.causally.xyz */
   CAUSALLY_ISSUER?: string;
   /** 在 CausallyID 登记了 JellIt 的客户端 ID，逗号分隔（jellit-app,jellit-web） */

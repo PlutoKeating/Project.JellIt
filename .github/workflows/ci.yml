@@ -39,7 +39,7 @@ jobs:
         run: npm run typecheck
 
   backend:
-    name: Backend · test (incl. integration with jnify-data) + typecheck
+    name: Backend · test (real DO/D1/R2) + typecheck
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,12 +53,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            backend/package-lock.json
-            data/package-lock.json
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci && npm ci --prefix ../data
+        run: npm ci
 
       - name: Run tests
         run: npm test

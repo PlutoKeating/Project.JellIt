@@ -70,11 +70,11 @@ class _MeScreenState extends State<MeScreen> {
     }
   }
 
-  /// 当前登录邮箱（来自 PlutoKeating 账号的 ID 令牌）。
+  /// 当前登录邮箱（来自 CausallyID 账号的 ID 令牌）。
   static String? _currentEmail() => Account.instance.email;
 
   Future<void> _loadProfile() async {
-    // 邮箱来自 PlutoKeating 账号；昵称来自后端 users 表。
+    // 邮箱来自 CausallyID 账号；昵称来自每用户 DO 的 meta 表。
     final email = _currentEmail();
     try {
       final profile = await _api.getProfile();
@@ -191,7 +191,7 @@ class _MeScreenState extends State<MeScreen> {
                   children: [
                     Padding(
                       padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Text('原始信号（屏幕使用/日历/位置/天气上下文）只在本机处理、不上传；位置坐标先模糊化再使用。\n\n事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文：只有 JellIt 后端持有访问密钥，每个请求都核对是您本人的账号。服务器能看到内容，是因为 Jennifer 用模型时要看到事项，您授权 GleanIt 的运行时后它也要能读。\n\n账号由 PlutoKeating 账号服务保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号在 PlutoKeating 账号设置里管理。'),
+                      child: Text('原始信号（屏幕使用/日历/位置/天气上下文）只在本机处理、不上传；位置坐标先模糊化再使用。\n\n事项、决定、记忆和提醒节奏存放在 Cloudflare 的每用户 Durable Object 与 D1/R2 中，传输走 HTTPS；只有 JellIt 后端能访问，每个请求都核对是您本人的账号。Jennifer 用模型时要看到事项，您授权 GleanIt 的运行时后它也要能读。\n\n账号由 CausallyID 保存邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号在 CausallyID 账号设置里管理。'),
                     ),
                   ],
                 ),
@@ -218,7 +218,7 @@ class _MeScreenState extends State<MeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text('官方网站：'),
-                              Flexible(child: SelectableText('https://jnify.plutokeating.beer')),
+                              Flexible(child: SelectableText('https://jellit.plutokeating.beer')),
                             ],
                           ),
                           const SizedBox(height: 4),

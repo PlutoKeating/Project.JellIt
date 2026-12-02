@@ -1,12 +1,13 @@
-// Task 5 边界：请求路径不再使用旧 Node 数据服务（jnify-data/PostgREST），
-// 统一由 Worker 的 USER_HUB（每用户 DO）承载。这里用源码断言钉住文件边界。
+// Task 5/6 边界：请求路径不再使用旧 Node 数据服务（jnify-data/PostgREST），
+// 统一由 Worker 的 USER_HUB（每用户 DO）+ D1 + R2 承载。
+// Task 6 冻结 data/ 后，backend/src 里只允许一个命名例外：退役前的一次性配置回填。
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeApp } from '../src/app';
 import { createSessionToken } from '../src/lib/admin-auth';
-import { LEGACY_ADMIN_ROUTES, LEGACY_BACKFILL_ROUTE } from '../src/routes/admin';
+import { LEGACY_BACKFILL_ROUTE } from '../src/routes/admin';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8');
@@ -41,6 +42,17 @@ const LEGACY_PATTERNS: [name: string, pattern: RegExp][] = [
   ['c.get(db)', /c\.get\(['"]db['"]\)/],
 ];
 
+/** src/ 下所有 .ts 的相对路径（posix），用于精确钉住旧依赖文件集合。 */
+function walk(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(resolve(root, dir))) {
+    const path = resolve(root, dir, name);
+    if (statSync(path).isDirectory()) out.push(...walk(`${dir}/${name}`));
+    else if (name.endsWith('.ts')) out.push(`${dir}/${name}`);
+  }
+  return out.sort();
+}
+
 describe('旧数据服务边界', () => {
   it.each(TASK5_SOURCES)('%s 不引用旧 Node 数据服务', (file) => {
     const src = read(file);
@@ -72,35 +84,70 @@ describe('旧数据服务边界', () => {
     expect(res.status).toBe(404);
   });
 
-  it('admin.ts 只保留两个命名看板 + 一个一次性迁移端点（Task 6 删除）', () => {
+  it('admin.ts 只剩一个命名旧例外：一次性配置回填', () => {
     const src = read('src/routes/admin.ts');
-    expect(LEGACY_ADMIN_ROUTES).toEqual(['/api/metrics/closure', '/api/costs']);
     expect(LEGACY_BACKFILL_ROUTE).toBe('/api/config/backfill');
-    // 两个看板各一次 restGet；迁移端点只把 c.get('db') 交给 lib/legacy-config.ts。
-    expect(src.match(/\brestGet\s*[<(]/g) ?? []).toHaveLength(2);
+    expect(src).toContain('admin.post(LEGACY_BACKFILL_ROUTE');
+    expect(src).toContain('唯一例外');
+    expect(src).not.toContain('/api/metrics/closure');
+    expect(src).not.toContain('/api/costs');
+
+    // 旧看板的 restGet 已删除；makeDb 只在回填中间件里调用一次。
+    expect(src.match(/\brestGet\b/g) ?? []).toHaveLength(0);
     expect(src.match(/\bmakeDb\s*\(/g) ?? []).toHaveLength(1);
-    expect(src.match(/c\.get\(['"]db['"]\)/g) ?? []).toHaveLength(3);
+    // 10 处 JNIFY_DATA：导入注释、中间件注释、中间件条件(2)、注入调用(2)、/api/meta 状态(2)、告警文案、回填注释。
+    expect(src.match(/JNIFY_DATA/g) ?? []).toHaveLength(10);
     expect(read('src/lib/legacy-config.ts')).toContain("'system_config'");
-    for (const route of LEGACY_ADMIN_ROUTES) {
-      expect(src).toContain(`admin.get('${route}'`);
-    }
-    expect(src).toContain(`admin.post(LEGACY_BACKFILL_ROUTE`);
-    expect(src).toContain('LEGACY（Task 6 删除）');
   });
 
-  it('旧数据服务未配置时两个看板路由都 503，而不是回退到 DO', async () => {
+  it('backend/src 里引用旧库的只有回填链路（4 个文件）', () => {
+    const hit = walk('src').filter((file) => /JNIFY_DATA|\bmakeDb\b|\brestGet\b/.test(read(file)));
+    expect(hit).toEqual([
+      'src/config.ts',
+      'src/db/index.ts',
+      'src/lib/legacy-config.ts',
+      'src/routes/admin.ts',
+    ]);
+  });
+
+  it('/v1 与业务服务没有任何旧库引用', () => {
+    const v1 = [
+      ...walk('src/routes').filter((file) => !file.endsWith('src/routes/admin.ts')),
+      ...walk('src/services'),
+    ];
+    for (const file of v1) {
+      const src = read(file);
+      for (const [name, pattern] of LEGACY_PATTERNS) {
+        expect(pattern.test(src), `${file} 仍含 ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it('旧看板端点已删除并返回 404，回填在未配置旧库时 503', async () => {
     const env = { APP_ENV: 'development', SESSION_SECRET: 'test-secret' } as never;
     const cookie = `jnify_admin=${await createSessionToken('test-secret', 'admin')}`;
     const app = makeApp(env);
-    for (const route of LEGACY_ADMIN_ROUTES) {
+    for (const route of ['/api/metrics/closure', '/api/costs']) {
       const res = await app.request(`/admin${route}`, { headers: { Cookie: cookie } }, env);
-      expect(res.status, route).toBe(503);
-      expect(await res.json()).toEqual({ detail: 'data service not configured' });
+      expect(res.status, route).toBe(404);
+      expect(await res.json()).toEqual({ detail: 'not found' });
     }
     const backfill = await app.request(`/admin${LEGACY_BACKFILL_ROUTE}`, {
       method: 'POST',
       headers: { Cookie: cookie },
     }, env);
     expect(backfill.status).toBe(503);
+  });
+
+  it('部署流水线不启动旧服务；data/ 冻结只读，示例配置不再带 JNIFY_DATA 请求路径', () => {
+    const workflow = read('../.github/workflows/deploy-backend.yml');
+    expect(workflow).not.toMatch(/cd\s+data|start\.sh|docker\s+compose|npm\s+run\s+dev/);
+    expect(read('../data/LEGACY.md')).toContain('冻结只读');
+    expect(read('../data/LEGACY.md')).toContain('先回填');
+    const devVars = read('.dev.vars.example');
+    expect(devVars.split('\n').filter((line) => /^\s*JNIFY_DATA/.test(line))).toEqual([]);
+    const wrangler = read('wrangler.toml');
+    expect(wrangler).toMatch(/^\[assets\]/m);
+    expect(wrangler).not.toMatch(/^JNIFY_DATA/m);
   });
 });

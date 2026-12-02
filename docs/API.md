@@ -40,15 +40,13 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | GET | `/admin/api/models/providers` | models.dev 供应商列表（公开 API；每项含 id/name/baseUrl（由 api 字段推导，无法推导为 null）/models） |
 | GET | `/admin/api/models/provider/{id}` | 某供应商及其模型列表 |
 | GET/PUT | `/admin/api/config/alerts` | 告警阈值（投诉率/降级率/收件邮箱） |
-| POST | `/admin/api/config/backfill` | 一次性把 jnify-data `system_config` 的 `llm`/`alerts`/`agent_docs` 导入 D1 `admin_config`；body `{ dry_run?: true, keys?: [] }`，重复执行幂等。`JNIFY_DATA_*` 未配置 → 503 |
+| POST | `/admin/api/config/backfill` | **LEGACY（唯一例外，退役后删除）**：一次性把旧 jnify-data `system_config` 的 `llm`/`alerts`/`agent_docs` 导入 D1 `admin_config`；body `{ dry_run?: true, keys?: [] }`，重复执行幂等。`JNIFY_DATA_*` 未配置 → 503。必须先回填、核对 `admin_config`，再关停旧服务 |
 | POST | `/admin/api/alerts/test` | 测试告警（GitHub Issues + SMTP 双通道） |
-| GET | `/admin/api/metrics/closure?days=N` | **Legacy（Task 6 删除）**：仍读 jnify-data `v_closure_rate`；`JNIFY_DATA_*` 未配置 → 503 |
 | GET/POST/PUT/DELETE | `/admin/api/docs` | Jennifer 官方文档集 CRUD（identity/workflow/tools + 自定义/skill；保存即热重载） |
 | PUT | `/admin/api/docs/reorder` | 文档排序 `{ ids }` |
 | GET | `/admin/api/memories?user_id=` | 按用户查看结构化记忆 |
 | DELETE | `/admin/api/memories/:id` | 删除单条记忆（不提供编辑） |
 | POST | `/admin/api/playground` | LLM playground：`{ message, context?, new_session?, history? }` → `{ systemPrompt, promptTokens, latencyMs, reply, toolResults, degraded }` |
-| GET | `/admin/api/costs?days=N` | **Legacy（Task 6 删除）**：仍读 jnify-data `agent_call_logs`；`JNIFY_DATA_*` 未配置 → 503 |
 | GET | `/admin` | 管理面板 SPA |
 
 > 频控口径（Q1 定案）：**无硬编码提醒次数上限**；仅保留安静时段（按用户时区）与窗口级 nudge 去重；频率管理由 Jennifer agent 通过节奏策略（`rhythm_policies`）动态决定。
@@ -78,7 +76,7 @@ curl -X POST https://jellit.plutokeating.beer/v1/items/<id>/decision \
 ```
 
 > 说明：决策文案由后端返回（`message`），前端 Toast 直接展示；`decision` 取值统一 `now/later/drop/rescue`（`do` 为旧文档笔误，已废弃）。
-> 鉴权：示例里的 `<JWT>` 是 CausallyID 账号的访问令牌；Worker 用 jose 按 `CAUSALLY_ISSUER` 的发现文档 + JWKS 验签并检查 scope。数据在 jnify-data 数据服务里，只有 Worker 持有它的服务密钥（`JNIFY_DATA_KEY`）—— **客户端不需要也拿不到这把密钥**。
+> 鉴权：示例里的 `<JWT>` 是 CausallyID 账号的访问令牌；Worker 用 jose 按 `CAUSALLY_ISSUER` 的发现文档 + JWKS 验签并检查 scope。数据在每用户 Durable Object + D1 + R2 里，只有 Worker 持有这些绑定 —— **客户端不需要也拿不到任何存储凭据**。
 
 ### 与 Jennifer 对话（v0.3.0 完整版）
 

@@ -1,6 +1,6 @@
 # JellIt Flutter 客户端（旧名 J-nify；工程标识保持 `jnify`）
 
-JellIt 的 Android / iOS / Web Flutter 客户端。当前发布版为 `v0.3.0`（`0.3.0+6`）；登录用 PlutoKeating 账号（OIDC 授权码 + PKCE），业务数据只经 Cloudflare Worker API 访问。
+JellIt 的 Android / iOS / Web Flutter 客户端。当前发布版为 `v0.3.0`（`0.3.0+6`）；登录用 CausallyID 账号（OIDC 授权码 + PKCE），业务数据只经 Cloudflare Worker API 访问。
 
 ```bash
 cp .env.example .env   # 可选；本地联调时改 BACKEND_BASE_URL

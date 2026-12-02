@@ -11,6 +11,6 @@ void main() {
 
     expect(find.text('JellIt · Jennifer'), findsOneWidget);
     expect(find.text('登录'), findsWidgets);
-    expect(find.text('使用 PlutoKeating 账号，第一次用会自动创建'), findsOneWidget);
+    expect(find.text('使用 CausallyID 账号，第一次用会自动创建'), findsOneWidget);
   });
 }

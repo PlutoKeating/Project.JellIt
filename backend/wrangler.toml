@@ -59,6 +59,10 @@ QUIET_HOURS_END = "08:30"
 MAX_NUDGE_BUDGET = "3"
 LLM_API_BASE = ""
 LLM_MODEL = ""
-# 注意：JNIFY_DATA_URL / JNIFY_DATA_KEY（jnify-data 数据服务）及 SMTP/Admin/外部服务凭据为 Worker secrets，
-# 不写入本文件；本地开发放 .dev.vars（已被 .gitignore 忽略）。登录校验用 CAUSALLY_ISSUER 与 CAUSALLY_CLIENT_IDS。
+# 数据面只有 Worker + 每用户 DO + D1 + R2；旧 Node 服务（../data）冻结只读，不在部署路径里。
+# LEGACY：JNIFY_DATA_URL / JNIFY_DATA_KEY 只服务于退役前的一次性配置回填
+# （POST /admin/api/config/backfill 读旧 system_config），仍以 Worker secrets 提供，
+# 不写入本文件、不参与请求路径；回填并核对 admin_config 后删除这两个 secrets。
+# SMTP/Admin/外部服务凭据同样为 Worker secrets。本地开发放 .dev.vars（已被 .gitignore 忽略）。
+# 登录校验用 CAUSALLY_ISSUER 与 CAUSALLY_CLIENT_IDS。
 # 迁移：npx wrangler d1 migrations apply jellit --local（生产去掉 --local）。

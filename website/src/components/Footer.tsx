@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { t, useLang } from '../i18n';
 
-const PROD_DOMAIN = 'https://jnify.plutokeating.beer';
+const PROD_DOMAIN = 'https://jellit.plutokeating.beer';
 
 export default function Footer() {
   const { lang } = useLang();

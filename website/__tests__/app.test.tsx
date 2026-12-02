@@ -95,8 +95,8 @@ describe('App routing', () => {
     renderApp('/');
     expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
     const site = screen.getByRole('link', { name: '官网' });
-    expect(site).toHaveAttribute('href', 'https://jnify.plutokeating.beer');
-    expect(screen.queryByRole('link', { name: 'https://jnify.plutokeating.beer' })).not.toBeInTheDocument();
+    expect(site).toHaveAttribute('href', 'https://jellit.plutokeating.beer');
+    expect(screen.queryByRole('link', { name: 'https://jellit.plutokeating.beer' })).not.toBeInTheDocument();
   });
 
   it('resolves the features route', () => {

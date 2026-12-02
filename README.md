@@ -8,7 +8,7 @@
 
 JellIt（旧名 J-nify）是 eWave 产品系列的行动端：让事情慢慢成形，让你多一点 J。
 
-[English](README_EN.md) · [官网](https://jnify.plutokeating.beer) · [AGPL-3.0](LICENSE)
+[English](README_EN.md) · [官网](https://jellit.plutokeating.beer) · [AGPL-3.0](LICENSE)
 
 </div>
 
@@ -65,35 +65,37 @@ JellIt 与 SayIt、GleanIt、eWave Core 同属 eWave 产品系列，各自有独
 - **JellIt** 负责行动事项、机会窗口、触达与结果回采，是已托付事项的唯一行动写者和唯一主动提醒者。Jennifer 的人格、对话与私有记忆留在 JellIt，不随连接迁出。
 - **GleanIt** 负责长期人格 / 记忆治理与宿主供给；只经授权读取 JellIt 的行为结果，不拥有 Jennifer 的可写人格。
 
-行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**。账号映射与 GleanIt 路由按产品系列架构执行：SayIt 当前使用 Causally 账号，JellIt 使用 PlutoKeating 账号，首版由用户显式建立映射，不按邮箱或 `sub` 自动合并。
+行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**。三产品统一使用 CausallyID 的 `issuer` / `sub`；首版由用户显式建立连接映射，不按邮箱或 `sub` 自动合并。
 
-工程标识不随公开品牌改名：`jnify.*` OIDC scope、client ID、`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与现有 URL 继续沿用。
+工程标识不随公开品牌改名：`jnify` 的包名、数据库名、旧服务目录与仓库 `PlutoKeating/Project.J-nify` 继续沿用；OIDC scope 与 client ID 用 `jellit.*` / `jellit-app` / `jellit-web`。
 
 ## 工程实现
 
 | 层 | 技术 | 说明 |
 | --- | --- | --- |
-| 前端 | Flutter (Dart) + flutter_appauth | 登录 PlutoKeating 账号（OIDC 授权码 + PKCE）；三屏 UI + 录入/决策闭环；生产地址 `https://jnify.plutokeating.beer` |
-| 后端 | **Cloudflare Worker**：TypeScript + Hono | 部署=GitHub Actions `wrangler deploy`（push main 自动上线） |
-| 数据 | **jnify-data**（`data/`：Node 24 + Hono + node:sqlite，Docker） | 23 张表 + 3 个事务操作；部署在作者的服务器（中国深圳），经 Cloudflare Tunnel 只对 Worker 开放 |
-| 账号 | **PlutoKeating 账号**（`id.plutokeating.beer`） | 作者各产品共用的统一账号：邮箱验证码 / 通行密钥 / GitHub，没有密码 |
+| 前端 | Flutter (Dart) + flutter_appauth | 登录 CausallyID 账号（OIDC 授权码 + PKCE）；三屏 UI + 录入/决策闭环；生产地址 `https://jellit.plutokeating.beer` |
+| 后端 | **Cloudflare Worker**：TypeScript + Hono | 唯一新后端；部署=GitHub Actions `wrangler deploy`（push main 自动上线） |
+| 数据 | **每用户 Durable Object + D1 + R2** | DO SQLite 存事项/窗口/触达/决定/行为事件；D1 存账号、设备、到期索引与配置；R2 存附件与导出。旧 `jnify-data`（`data/`）冻结只读，只保留退役前的一次性配置回填 |
+| 账号 | **CausallyID**（`id.causally.xyz`） | 三产品统一账号：邮箱验证码 / 通行密钥 / GitHub，没有密码 |
 | 建模 | SPEC §6 的 15 个实体 | USER / ITEM_COMMITMENT / OPPORTUNITY_WINDOW / NUDGE / DECISION … |
 
-**运行时密钥**只在后端：`JNIFY_DATA_URL` + `JNIFY_DATA_KEY`（CF Worker secrets）；App 不持有任何服务端密钥；仓库无明文密钥。
+**运行时密钥**只在后端：旧 `JNIFY_DATA_URL` + `JNIFY_DATA_KEY` 仅用于退役前的一次性配置回填（CF Worker secrets），回填后删除；请求路径只依赖 D1 / R2 / DO 绑定。App 不持有任何服务端密钥；仓库无明文密钥。
 
-**数据存放（如实说明）**：事项、决定、记忆、节奏策略存在作者服务器（中国深圳）上的数据库里，按明文存储，靠「只有 Worker 持有服务密钥、每个请求都核对是本人账号」与服务器隔离保护——Jennifer 用模型时要看到事项内容，GleanIt 的运行时在你授权后也要能读。原始信号（日历 / 天气 / 位置 / 使用情况）只在设备上处理。
+**数据存放（如实说明）**：事项、决定、记忆、节奏策略存在每用户 Durable Object（Cloudflare 的 SQLite）里，D1 只存索引与元数据，R2 存附件；每个请求都核对是本人 CausallyID 账号。Jennifer 用模型时要看到事项内容，GleanIt 的运行时在你授权后也要能读。原始信号（日历 / 天气 / 位置 / 使用情况）只在设备上处理。旧服务器上的历史数据保留在冻结卷中，不再接收新写入。
 
 ## 快速开始
 
-**数据服务 + 后端（本地开发）：**
+**后端（本地开发）：**
 
 ```bash
-cd data && npm ci && npm run dev        # jnify-data，127.0.0.1:8789
 cd backend
 npm ci                                  # 安装依赖
-cp .dev.vars.example .dev.vars          # 默认已指向本地 jnify-data
-npx wrangler dev                        # 本地起 Worker
+cp .dev.vars.example .dev.vars
+npx wrangler d1 migrations apply jellit --local   # 本地 D1
+npx wrangler dev                        # 本地起 Worker（DO / D1 / R2 都在本机模拟）
 ```
+
+`data/` 不再参与日常开发；只有执行退役前的一次性配置回填时才需要临时启动旧服务，见 [`data/LEGACY.md`](data/LEGACY.md)。
 
 **后端（部署）**：push `main`（改动 `backend/**`）→ GitHub Actions 自动 `wrangler deploy` 到生产；也可手动 Actions → Deploy Backend → Run workflow。
 
@@ -113,8 +115,8 @@ flutter run
 
 ```
 frontend/      Flutter 客户端（登录 + 三屏 + 录入/决策闭环）
-backend/       Cloudflare Worker 后端（TS + Hono；数据经 jnify-data）
-data/          jnify-data 数据服务（Node + SQLite，Docker；见 data/README.md）
+backend/       Cloudflare Worker 后端（TS + Hono；DO + D1 + R2）
+data/          旧 jnify-data 数据服务（冻结只读；见 data/LEGACY.md）
 docs/          文档：SPEC / ARCHITECTURE / API / QUICK_START / HANDOVER
 docs/devops/   发布规范 / 告警 SMTP / 密钥台账
 .github/       GitHub Actions（CI / 后端与官网部署 / App 发布 / 运维 / 生产冒烟）
@@ -139,22 +141,22 @@ LICENSE        AGPL-3.0
 
 ## 官网
 
-产品落地官网：[https://jnify.plutokeating.beer](https://jnify.plutokeating.beer)
+产品落地官网：[https://jellit.plutokeating.beer](https://jellit.plutokeating.beer)
 
 - 源码：`website/`（Vite + React + TypeScript + React Router + Tailwind CSS 4）
 - 内容：首页（营销）/ 功能详解 / 下载页（实时从 GitHub Release 读取最新版本，无需跳转）
-- 部署：官网与接口由同一个 Cloudflare Worker 托管、同一个域名 `https://jnify.plutokeating.beer`（`wrangler.toml` 的 `[assets]` 指向 `website/dist`）；随 `deploy-backend.yml` 一起发布
+- 部署：官网与接口由同一个 Cloudflare Worker 托管、同一个域名 `https://jellit.plutokeating.beer`（`wrangler.toml` 的 `[assets]` 指向 `website/dist`）；随 `deploy-backend.yml` 一起发布
 - 本地预览：`cd website && npm ci && npm run dev`
 - 详细部署与自定义域名配置：[`docs/devops/website-deploy.md`](docs/devops/website-deploy.md)
 
 ## CI/CD 与发布
 
-- ✅ **CI 门禁**（`.github/workflows/ci.yml`）：push / PR 自动并行校验 —— 数据服务测试+类型检查、后端单测+类型检查（含 5 项集成测试：真实 Worker + 进程内 jnify-data + 本机假 JWKS）、前端静态分析+测试、官网测试+lint+构建。
+- ✅ **CI 门禁**（`.github/workflows/ci.yml`）：push / PR 自动并行校验 —— 冻结数据服务的测试+类型检查、后端单测+类型检查（含真实 Worker + 本机假 JWKS 的集成路径）、前端静态分析+测试、官网测试+lint+构建。
 - 🩺 **生产冒烟**（`.github/workflows/smoke-production.yml`）：每日及手动执行官网/后端/只读 Admin API 检查，并在 Android 模拟器验证 App 可安装启动到认证页。
 - 📦 **前端自动打包发布**（`.github/workflows/release-frontend.yml`）：推送 tag `vX.Y.Z` 触发，校验 tag 与 `frontend/pubspec.yaml` 的 version 一致后，构建 Android APK/AAB（ubuntu，**固定 release keystore 签名**）并发布 GitHub Release；iOS 归档（xcarchive，macos，未签名需 Apple 证书）。⚠️ `pubspec.yaml` 的 `+N`（=`versionCode`）必须随发版单调递增（曾因降级致覆盖安装被拒），流程详见 [`docs/devops/release.md`](docs/devops/release.md)。
-- 🚢 **部署**（`.github/workflows/deploy-backend.yml`）：push main（backend/** 或 website/**）先构建官网再 `wrangler deploy`；官网与接口唯一地址 = **`https://jnify.plutokeating.beer`**（接口在 `/v1/*`、`/admin`、`/health`，其余路径是官网）。
-- 🗄️ **数据服务**：服务器上 `cd data && ./start.sh` 启动 / 更新（第一次生成 `.env` 与服务密钥）；每天备份，保留 7 份。见 [`data/README.md`](data/README.md)。
-- 📧 **告警邮件**：Worker 告警经 SMTP 发出，见 [`docs/devops/smtp.md`](docs/devops/smtp.md)。登录不再发邮件链接（验证码由 PlutoKeating 账号服务发送）。
+- 🚢 **部署**（`.github/workflows/deploy-backend.yml`）：push main（backend/** 或 website/**）先构建官网、应用 D1 迁移，再 `wrangler deploy`；官网与接口唯一地址 = **`https://jellit.plutokeating.beer`**（接口在 `/v1/*`、`/admin`、`/health`，其余路径是官网）。旧数据服务不在部署路径里。
+- 🗄️ **旧数据服务**：`data/` 冻结只读，生产数据与卷保留；退役顺序（先回填、核对 `admin_config`、再关停）见 [`data/LEGACY.md`](data/LEGACY.md) 与 [`docs/HANDOVER.md`](docs/HANDOVER.md)。
+- 📧 **告警邮件**：Worker 告警经 SMTP 发出，见 [`docs/devops/smtp.md`](docs/devops/smtp.md)。登录不再发邮件链接（验证码由 CausallyID 账号服务发送）。
 - 🔐 **密钥台账**：所有 prod 密钥以 GitHub Actions Secrets / Cloudflare Worker Secrets / 服务器上的 `data/.env` 存储，仓库内无明文密钥，见 [`docs/devops/SECRETS_REGISTRY.md`](docs/devops/SECRETS_REGISTRY.md)。
 
 ## 路线图

@@ -22,7 +22,7 @@ flutter build apk --release --dart-define=OPENWEATHER_API_KEY=...   # 出手装�
 
 Android 使用 Flutter 稳定版默认编译 SDK，最低运行版本为 API 31；CI 在启用 KVM 的 API 31 模拟器执行安装启动冒烟。`permission_handler` 固定在最新 12.x，直到 API 37 进入稳定 Android SDK 渠道。
 
-> 最近远端验证（2026-08-30）：CI 的 analyze + 16 tests 通过；Production Smoke 在 API 31 模拟器上完成 App 构建、安装和启动到 `J-nify · Jennifer` 认证页。最新运行链接见根 `docs/HANDOVER.md` §0。
+> 最近远端验证（2026-08-30）：CI 的 analyze + 16 tests 通过；Production Smoke 在 API 31 模拟器上完成 App 构建、安装和启动到 `JellIt · Jennifer` 认证页。最新运行链接见根 `docs/HANDOVER.md` §0。
 
 > 发布构建要点（v0.1.2 起）：
 > - **主 `AndroidManifest.xml` 必须声明 `INTERNET` 权限**（Flutter 仅 debug/profile manifest 默认带，release 只合入 main 清单；缺失会导致 release 包任何网络请求立即失败——曾致注册报 `Failed host lookup (errno=7)`）。
@@ -32,7 +32,7 @@ Android 使用 Flutter 稳定版默认编译 SDK，最低运行版本为 API 31�
 > **功能/配置变更（v0.1.5 起）**：
 > - 「我的」页加资料卡（昵称+邮箱）+ 设置入口 `SettingsScreen`。昵称经后端 `GET/PUT /v1/me/profile`。
 >
-> **登录（2026-10-07 起）**：PlutoKeating 账号（`https://id.plutokeating.beer`，client `jnify-app`，回调 `com.plutokeating.jnify://callback`）。登录页一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，没有密码）；设置页「PlutoKeating 账号」点开账号设置页。访问令牌快过期时用刷新令牌（30 天，滑动）静默换新。原 Supabase 的邮件确认 / 重置回调与 App Link 已去掉。
+> **登录（2026-10-07 起）**：CausallyID 账号（`https://id.causally.xyz`，client `jellit-app`，回调 `com.plutokeating.jnify://callback`）。登录页一个「登录」按钮，打开账号服务的登录页（邮箱验证码、通行密钥或 GitHub，没有密码）；设置页「CausallyID 账号」点开账号设置页。访问令牌快过期时用刷新令牌（30 天，滑动）静默换新。原 Supabase 的邮件确认 / 重置回调与 App Link 已去掉。
 > - ⚠️ `pubspec.yaml` 的 `+N`（=Android versionCode）**必须随发版单调递增**（v0.1.3/v0.1.4 曾 `+1` 致 versionCode=1 < v0.1.2 的 3，覆盖安装被拒）。当前最大=6（v0.3.0=`+6`），下一版本须 ≥+7。
 
 ## 配置
@@ -40,7 +40,7 @@ Android 使用 Flutter 稳定版默认编译 SDK，最低运行版本为 API 31�
 `.env` 字段：
 
 ```
-BACKEND_BASE_URL=https://jnify.plutokeating.beer   # 生产默认（代码内置）；本地开发改 http://localhost:8787
+BACKEND_BASE_URL=https://jellit.plutokeating.beer   # 生产默认（代码内置）；本地开发改 http://localhost:8787
 APP_ENV=development
 API_TIMEOUT=15
 ```

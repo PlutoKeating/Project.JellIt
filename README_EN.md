@@ -8,7 +8,7 @@ Hand the small things that aren’t urgent but easy to forget to her — she’l
 
 JellIt (formerly J-nify) is the action side of the eWave product family: let things jell. A little more J.
 
-[中文](README.md) · [Website](https://jnify.plutokeating.beer) · [AGPL-3.0](LICENSE)
+[中文](README.md) · [Website](https://jellit.plutokeating.beer) · [AGPL-3.0](LICENSE)
 
 </div>
 
@@ -65,35 +65,37 @@ JellIt, SayIt, GleanIt and eWave Core belong to the eWave product family, each w
 - **JellIt** owns action items, opportunity windows, nudges and result capture, and is the sole action writer and sole proactive reminder for handed-off items. Jennifer's persona, conversation and private memory stay in JellIt and do not move with a connection.
 - **GleanIt** owns long-term persona / memory governance and host supply; it reads JellIt's behavior results only with authorization and never owns Jennifer's writable persona.
 
-The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. Account mapping and GleanIt routing follow the product-family architecture: SayIt currently uses the Causally account and JellIt the PlutoKeating account; the first version requires an explicit user mapping and never merges accounts by email or `sub`.
+The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. All three products use CausallyID's `issuer` / `sub`; the first version requires an explicit user mapping and never merges accounts by email or `sub`.
 
-Engineering identifiers do not change with the public brand: `jnify.*` OIDC scopes, client IDs, `jnify-data`, package names, database names, the `PlutoKeating/Project.J-nify` repository and existing URLs stay as they are.
+Engineering identifiers do not change with the public brand: the `jnify` package name, database name, legacy service directory and the `PlutoKeating/Project.J-nify` repository stay as they are; OIDC scopes and client IDs use `jellit.*` / `jellit-app` / `jellit-web`.
 
 ## Engineering implementation
 
 | Layer | Tech | Notes |
 | --- | --- | --- |
-| Frontend | Flutter (Dart) + flutter_appauth | Sign-in with a PlutoKeating account (OIDC authorization code + PKCE); three-screen UI + capture/decision loop; production at `https://jnify.plutokeating.beer` |
-| Backend | **Cloudflare Worker**: TypeScript + Hono | Deploy = GitHub Actions `wrangler deploy` (auto on push to main) |
-| Data | **jnify-data** (`data/`: Node 24 + Hono + node:sqlite, Docker) | 23 tables + 3 transactional operations; runs on the author's server (Shenzhen, China), reachable only by the Worker via Cloudflare Tunnel |
-| Account | **PlutoKeating account** (`id.plutokeating.beer`) | One account shared by the author's products: email code / passkey / GitHub, no password |
+| Frontend | Flutter (Dart) + flutter_appauth | Sign-in with a CausallyID account (OIDC authorization code + PKCE); three-screen UI + capture/decision loop; production at `https://jellit.plutokeating.beer` |
+| Backend | **Cloudflare Worker**: TypeScript + Hono | The only new backend; deploy = GitHub Actions `wrangler deploy` (auto on push to main) |
+| Data | **Per-user Durable Object + D1 + R2** | DO SQLite holds items/windows/nudges/decisions/behavior events; D1 holds accounts, devices, due indexes and config; R2 holds attachments and exports. Legacy `jnify-data` (`data/`) is frozen read-only and kept only for the one-time config backfill |
+| Account | **CausallyID** (`id.causally.xyz`) | One account for all three products: email code / passkey / GitHub, no password |
 | Modeling | 15 entities in SPEC §6 | USER / ITEM_COMMITMENT / OPPORTUNITY_WINDOW / NUDGE / DECISION … |
 
-**Runtime secrets** live only on the backend: `JNIFY_DATA_URL` + `JNIFY_DATA_KEY` (CF Worker secrets); the app holds no server-side keys; no plaintext secrets in the repo.
+**Runtime secrets** live only on the backend: legacy `JNIFY_DATA_URL` + `JNIFY_DATA_KEY` are used only for the one-time config backfill before retirement (CF Worker secrets) and are deleted afterward; the request path depends only on D1 / R2 / DO bindings. The app holds no server-side keys; no plaintext secrets in the repo.
 
-**Where data lives (plainly):** items, decisions, memories and rhythm policies are stored in plain text in a database on the author's server in Shenzhen, China, protected by "only the Worker holds the service key, and every request is checked against your own account" plus server isolation. Jennifer needs to see item content when she uses a model, and the GleanIt runtime needs to read it once you authorize it. Raw signals (calendar / weather / location / usage) are processed only on the device.
+**Where data lives (plainly):** items, decisions, memories and rhythm policies live in a per-user Durable Object (SQLite on Cloudflare), D1 holds only indexes and metadata, and R2 holds attachments; every request is checked against your own CausallyID account. Jennifer needs to see item content when she uses a model, and GleanIt needs to read it once you authorize it. Raw signals (calendar / weather / location / usage) are processed only on the device. Historical data on the old server stays in a frozen volume and receives no new writes.
 
 ## Quick start
 
-**Data service + backend (local development):**
+**Backend (local development):**
 
 ```bash
-cd data && npm ci && npm run dev        # jnify-data on 127.0.0.1:8789
 cd backend
 npm ci                                  # install deps
-cp .dev.vars.example .dev.vars          # already points at the local jnify-data
-npx wrangler dev                        # run Worker locally
+cp .dev.vars.example .dev.vars
+npx wrangler d1 migrations apply jellit --local   # local D1
+npx wrangler dev                        # run Worker locally (DO / D1 / R2 are simulated)
 ```
+
+`data/` no longer participates in day-to-day development; start the legacy service only for the one-time config backfill before retirement — see [`data/LEGACY.md`](data/LEGACY.md).
 
 **Backend (deploy):** push `main` (changing `backend/**`) → GitHub Actions auto `wrangler deploy` to prod; or manually Actions → Deploy Backend → Run workflow.
 
@@ -113,8 +115,8 @@ flutter run
 
 ```
 frontend/      Flutter client (sign-in + three screens + capture/decision loop)
-backend/       Cloudflare Worker backend (TS + Hono; data via jnify-data)
-data/          jnify-data service (Node + SQLite, Docker; see data/README.md)
+backend/       Cloudflare Worker backend (TS + Hono; DO + D1 + R2)
+data/          legacy jnify-data service (frozen read-only; see data/LEGACY.md)
 docs/          Docs: SPEC / ARCHITECTURE / API / QUICK_START / HANDOVER
 docs/devops/   Release guide / alert SMTP / secrets registry
 .github/       GitHub Actions (CI / backend & website deploy / app release / ops / production smoke)
@@ -134,30 +136,30 @@ LICENSE        AGPL-3.0
 
 ## Website
 
-Product landing site: [https://jnify.plutokeating.beer](https://jnify.plutokeating.beer)
+Product landing site: [https://jellit.plutokeating.beer](https://jellit.plutokeating.beer)
 
 - Source: `website/` (Vite + React + TypeScript + React Router + Tailwind CSS 4)
 - Content: Home (marketing) / Features / Download (reads the latest release live from GitHub Release, no redirect away)
-- Deploy: the website and the API are served by the same Cloudflare Worker on one domain, `https://jnify.plutokeating.beer` (`[assets]` in `wrangler.toml` points at `website/dist`), released by `deploy-backend.yml`
+- Deploy: the website and the API are served by the same Cloudflare Worker on one domain, `https://jellit.plutokeating.beer` (`[assets]` in `wrangler.toml` points at `website/dist`), released by `deploy-backend.yml`
 - Local preview: `cd website && npm ci && npm run dev`
 - Full deploy & custom-domain config: [`docs/devops/website-deploy.md`](docs/devops/website-deploy.md)
 
 ## CI/CD & releases
 
-- ✅ **CI gate** (`.github/workflows/ci.yml`): on push / PR, parallel checks —— data-service tests + type check, backend unit/type checks (incl. five integration tests: real Worker + in-process jnify-data + local fake JWKS), frontend analysis + tests, and website tests + lint + build.
+- ✅ **CI gate** (`.github/workflows/ci.yml`): on push / PR, parallel checks —— frozen data-service tests + type check, backend unit/type checks (incl. a real Worker + local fake JWKS integration path), frontend analysis + tests, and website tests + lint + build.
 - 🩺 **Production smoke** (`.github/workflows/smoke-production.yml`): daily/manual public-site, backend, read-only Admin API checks, plus Android-emulator launch verification.
 - 📦 **Frontend auto build & release** (`.github/workflows/release-frontend.yml`): trigger on tag `vX.Y.Z`, verify the tag matches `frontend/pubspec.yaml`'s version, build Android APK/AAB (ubuntu, **fixed release-keystore signed**), and publish a GitHub Release; iOS archive (xcarchive, macos, unsigned — needs Apple cert). ⚠️ The `+N` in `pubspec.yaml` (= Android `versionCode`) must strictly increase per release (a decrease once blocked overlay installs); see [`docs/devops/release.md`](docs/devops/release.md).
-- 🚢 **Deploy** (`.github/workflows/deploy-backend.yml`): on push to main (backend/** or website/**) it builds the website, then runs `wrangler deploy`; the one address for site and API = **`https://jnify.plutokeating.beer`** (API under `/v1/*`, `/admin`, `/health`; everything else is the website).
-- 🗄️ **Data service**: on the server, `cd data && ./start.sh` starts / updates it (first run generates `.env` and the service key); daily backups, 7 kept. See [`data/README.md`](data/README.md).
-- 📧 **Alert email**: Worker alerts go out over SMTP; see [`docs/devops/smtp.md`](docs/devops/smtp.md). Sign-in no longer sends email links (codes are sent by the PlutoKeating account service).
-- 🔐 **Secrets registry**: all prod secrets live in GitHub Actions Secrets / Cloudflare Worker Secrets / `data/.env` on the server; no plaintext secrets in the repo; see [`docs/devops/SECRETS_REGISTRY.md`](docs/devops/SECRETS_REGISTRY.md).
+- 🚢 **Deploy** (`.github/workflows/deploy-backend.yml`): on push to main (backend/** or website/**) it builds the website, applies D1 migrations, then runs `wrangler deploy`; the one address for site and API = **`https://jellit.plutokeating.beer`** (API under `/v1/*`, `/admin`, `/health`; everything else is the website). The legacy data service is not in the deploy path.
+- 🗄️ **Legacy data service**: `data/` is frozen read-only; production data and volumes are retained. Retirement order (backfill first, verify `admin_config`, then stop the service) is in [`data/LEGACY.md`](data/LEGACY.md) and [`docs/HANDOVER.md`](docs/HANDOVER.md).
+- 📧 **Alert email**: Worker alerts go out over SMTP; see [`docs/devops/smtp.md`](docs/devops/smtp.md). Sign-in no longer sends email links (codes are sent by the CausallyID account service).
+- 🔐 **Secrets registry**: all prod secrets live in GitHub Actions Secrets / Cloudflare Worker Secrets / the legacy server's `data/.env`; no plaintext secrets in the repo; see [`docs/devops/SECRETS_REGISTRY.md`](docs/devops/SECRETS_REGISTRY.md).
 
 ## Roadmap
 
 - ✅ **M0 Skeleton** (**v0.1.x released**) — capture → drift → manual window → four-choice loop; accounts/settings, email deep links, 30-day sessions (v0.1.5).
 - ✅ **M0.5 + M1 (v0.2.0 released, 2026-08-29)** — local execution layer (local notifications + "never again"), four signal sources (screen usage / system calendar / weather / location, processed locally), local window engine, offline queue, natural-language chat (Jennifer agent harness), admin panel (hot-reloadable multi-provider LLM + metrics dashboard + alerts), reminder rhythm policies, anonymous metrics & closure rate.
-- ✅ **M2 Jennifer brain (v0.3.0 released, 2026-08-29)** — official doc set (identity/workflow/tools + skills, admin-editable with hot reload), structured memory & per-user memory doc, MCP-style local data context, streaming chat, change cards with one-click undo, admin docs/memory/playground/cost dashboard, 15 tools incl. LLM-powered rescue drafts.
-- ⏳ **M3 Gradual rollout** — metrics dashboard is in place (admin panel); seed-user recruiting and distribution later.
+- ✅ **M2 Jennifer brain (v0.3.0 released, 2026-08-29)** — official doc set (identity/workflow/tools + skills, admin-editable with hot reload), structured memory & per-user memory doc, MCP-style local data context, streaming chat, change cards with one-click undo, admin docs/memory/playground, 15 tools incl. LLM-powered rescue drafts.
+- ⏳ **M3 Gradual rollout** — seed-user recruiting and distribution later; the old closure/cost dashboards were retired with the legacy data service.
 
 > **Status badges (H2)**: ✅ shipped · 🚧 in progress · ⏳ planned. Only shipped capabilities appear in marketing copy; planned ones live on the roadmap. See [`docs/DECISION_REGISTER.md`](docs/DECISION_REGISTER.md).
 

@@ -176,12 +176,12 @@ export const messages: Messages = {
     en: 'Raw signals (screen usage, calendar content, precise location, weather context) are processed on your device and never uploaded. Location is rounded to about 1 km before use; only city/region-level info is used.',
   },
   'privacy.body2': {
-    zh: '事项、决定、记忆和提醒节奏存放在作者运营的服务器（中国深圳）上的数据库里，传输走 HTTPS，存储是明文。只有 JellIt 的后端持有访问它的密钥，每个请求都会核对是您本人的账号；App 不直接连数据库。没有做成服务器看不到内容，是因为 Jennifer 用模型帮您拆解、写草稿时要看到事项内容，您授权 Quetzal 之后它也要能读。',
-    en: 'Items, decisions, memories and reminder rhythms are stored in a database on a server run by the author in Shenzhen, China — sent over HTTPS, stored in plain text. Only the JellIt backend holds the key to it, and every request is checked against your own account; the app never connects to the database directly. The server can read this content because Jennifer needs to see your items when she uses a model to break them down or draft replies, and Quetzal needs to read them once you authorize it.',
+    zh: '事项、决定、记忆和提醒节奏存放在 Cloudflare 的每用户 Durable Object 与 D1/R2 中，传输走 HTTPS。只有 JellIt 的后端能访问，每个请求都会核对是您本人的账号；App 不直接连数据面。Jennifer 用模型帮您拆解、写草稿时要看到事项内容，您授权 GleanIt 之后它也要能读。',
+    en: 'Items, decisions, memories and reminder rhythms live in a per-user Durable Object plus D1/R2 on Cloudflare, sent over HTTPS. Only the JellIt backend can access them, and every request is checked against your own account; the app never connects to the data plane directly. Jennifer needs to see your items when she uses a model to break them down or draft replies, and GleanIt needs to read them once you authorize it.',
   },
   'privacy.body3': {
-    zh: '登录用 PlutoKeating 账号：账号服务保存您的邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号本身在 PlutoKeating 账号设置里管理。',
-    en: 'You sign in with a PlutoKeating account: the account service keeps your email, sign-in methods (no password; only the public key of a passkey) and sign-in records. “Delete my data” in Settings deletes all your JellIt data; the account itself is managed in PlutoKeating account settings.',
+    zh: '登录用 CausallyID 账号：账号服务保存您的邮箱、登录方式（没有密码；通行密钥只存公钥）与登录记录。在设置里「删除我的数据」会删除您在 JellIt 的全部数据；账号本身在 CausallyID 账号设置里管理。',
+    en: 'You sign in with a CausallyID account: the account service keeps your email, sign-in methods (no password; only the public key of a passkey) and sign-in records. “Delete my data” in Settings deletes all your JellIt data; the account itself is managed in CausallyID account settings.',
   },
   'privacy.body4': {
     zh: '天气数据由 OpenWeather 提供（免费商用许可，署名义务）。',
@@ -191,8 +191,8 @@ export const messages: Messages = {
   // 深链回退页
   'verify.title': { zh: '这个链接已不再使用', en: 'This link is no longer used' },
   'verify.body': {
-    zh: 'JellIt 现在用 PlutoKeating 账号登录，不再通过邮件链接确认邮箱或重置密码。请打开 JellIt App 直接登录。',
-    en: 'JellIt now uses a PlutoKeating account to sign in and no longer sends email links to confirm addresses or reset passwords. Open the JellIt app and sign in there.',
+    zh: 'JellIt 现在用 CausallyID 账号登录，不再通过邮件链接确认邮箱或重置密码。请打开 JellIt App 直接登录。',
+    en: 'JellIt now uses a CausallyID account to sign in and no longer sends email links to confirm addresses or reset passwords. Open the JellIt app and sign in there.',
   },
 
   // 功能详解页

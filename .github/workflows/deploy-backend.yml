@@ -52,8 +52,10 @@ jobs:
           workingDirectory: backend
 
       # CI 已跑 test/typecheck；部署 job 精简为直接上线。
-      # 运行期 secrets（JNIFY_DATA_URL / JNIFY_DATA_KEY / LLM_API_KEY 等）在 CF Dashboard
-      # 的 Worker → Settings → Variables and Secrets 维护，wrangler deploy 不会覆盖。
+      # 旧 Node 数据服务（data/）冻结只读：本流水线不构建、不启动、不部署它。
+      # LEGACY：JNIFY_DATA_URL / JNIFY_DATA_KEY 只为退役前的一次性配置回填而保留，
+      # 与 LLM/SMTP/Admin 等运行期 secrets 一样在 CF Dashboard 的
+      # Worker → Settings → Variables and Secrets 维护，wrangler deploy 不会覆盖。
       - name: Deploy with Wrangler
         uses: cloudflare/wrangler-action@v3
         with:

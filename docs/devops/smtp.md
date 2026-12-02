@@ -1,7 +1,7 @@
 # SMTP（告警邮件）
 
 > 现状（2026-10-07 起）：本项目的 SMTP 只用于 **Worker 告警邮件**（`backend/src/lib/alerts.ts`，nodejs_compat 下的最小 SMTP 客户端）。
-> 登录不再发邮件链接：登录 / 注册用 PlutoKeating 账号（邮箱验证码、通行密钥或 GitHub），验证码邮件由账号服务发送，不经这里。
+> 登录不再发邮件链接：登录 / 注册用 CausallyID 账号（邮箱验证码、通行密钥或 GitHub），验证码邮件由账号服务发送，不经这里。
 > 原先的 Supabase 自定义 SMTP 配置步骤与「确认邮箱」「重置密码」邮件模板已随 Supabase 一起停用，需要时到 git 历史里查本文件的旧版本。
 > **本文件不包含任何真实密钥**：敏感值只以 Secret 名出现（见 `docs/devops/SECRETS_REGISTRY.md`）。
 

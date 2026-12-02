@@ -19,7 +19,7 @@ void main() {
       expect(find.text('JellIt · Jennifer'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '登录'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
-      expect(find.text('使用 PlutoKeating 账号，第一次用会自动创建'), findsOneWidget);
+      expect(find.text('使用 CausallyID 账号，第一次用会自动创建'), findsOneWidget);
     });
   });
 
@@ -159,7 +159,8 @@ void main() {
       await tester.tap(find.text('隐私说明'));
       await tester.pumpAndSettle();
       expect(find.textContaining('原始信号'), findsOneWidget);
-      expect(find.textContaining('只有 JellIt 后端持有访问密钥'), findsOneWidget);
+      expect(find.textContaining('Cloudflare 的每用户 Durable Object'), findsOneWidget);
+      expect(find.textContaining('只有 JellIt 后端能访问'), findsOneWidget);
       expect(find.textContaining('您授权 GleanIt 的运行时后'), findsOneWidget);
     });
   });

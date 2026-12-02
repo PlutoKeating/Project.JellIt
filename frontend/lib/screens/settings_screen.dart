@@ -5,7 +5,7 @@ import '../auth/account.dart';
 import '../core/api/api_client.dart';
 import '../services/api_service.dart';
 
-/// 设置页：**账户资料（昵称）**、**PlutoKeating 账号**（邮箱、通行密钥、关联 GitHub 都在账号设置页里管理）、删除数据。
+/// 设置页：**账户资料（昵称）**、**CausallyID 账号**（邮箱、通行密钥、关联 GitHub 都在账号设置页里管理）、删除数据。
 /// 由「我的」页的齿轮入口进入。昵称经后端 `/v1/me/profile`。
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -80,7 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  /// 账号设置（邮箱、通行密钥、关联 GitHub、退出）在 PlutoKeating 账号的设置页里，用浏览器打开。
+  /// 账号设置（邮箱、通行密钥、关联 GitHub、退出）在 CausallyID 账号的设置页里，用浏览器打开。
   Future<void> _manageAccount() async {
     final ok = await launchUrl(Uri.parse(Account.settingsUrl), mode: LaunchMode.externalApplication);
     if (!ok) _toast('打不开浏览器');
@@ -152,7 +152,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const Divider(),
-          _sectionHeader('PlutoKeating 账号'),
+          _sectionHeader('CausallyID 账号'),
           ListTile(
             leading: Icon(Icons.account_circle_outlined, color: colorScheme.primary),
             title: Text(_email ?? '未登录'),
