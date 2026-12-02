@@ -194,13 +194,13 @@ export interface ObjectInput {
 
 /**
  * 写对象索引（幂等）：同一 (sub, object_key) 覆盖大小、指纹与类型；重新上传会清掉 deleted_at。
- * 对象键必须位于本账号的 u/<sub_hash>/ 命名空间；也拒绝把原始 sub 写进键里。
+ * 对象键必须位于本账号的 u/<sub_hash>/ 命名空间；前缀本身证明归属，不做原始 sub 子串检查
+ * （短 sub 可能天然出现在 'u/' 或 'attachments' 里）。
  */
 export async function putObject(db: MetaDb, sub: string, object: ObjectInput): Promise<ObjectRow> {
   const hash = await hashedSub(sub);
   const objectKey = required(object.objectKey, 'objectKey');
   const kind = required(object.kind, 'kind');
-  if (objectKey.includes(sub)) throw new MetaError('object key must not contain the raw sub');
   if (!objectKey.startsWith(`u/${hash}/`)) throw new MetaError(`object key must be under u/${hash}/`);
   if (!Number.isInteger(object.bytes) || object.bytes < 0) throw new MetaError('bytes must be a non-negative integer');
   if (!SHA256_HEX.test(object.sha256)) throw new MetaError('sha256 must be 64 lowercase hex characters');

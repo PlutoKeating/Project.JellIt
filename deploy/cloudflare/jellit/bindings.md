@@ -31,12 +31,14 @@
 ## R2
 
 - binding：`JELLIT_OBJECTS`
+- 状态：已创建（2026-12-02 11:58，Cloudflare 账号内），部署时由 `backend/wrangler.toml` 的
+  `[[r2_buckets]]` 绑定到该桶；不是待创建的前置项。
 - 桶：`jellit-objects`（私有，无公开 URL；不配置 `r2.dev` 或自定义公开域）
 - 对象键：`u/<sha256(sub)>/<kind>/<contentId>`，`kind` 当前为 `attachments` / `exports`；
   键里不放原始 sub、文件名或正文。
 - 账号对象枚举与删除只读 D1 `object_index`，不做桶级前缀列举；孤儿对象不会被猜出来。
 - 导出：`POST /v1/me/export` 返回 JSON manifest、DO 转储引用与对象清单，不内联正文或 HTML。
-- 平台前置：部署前桶必须已在 Cloudflare 账号创建；绑定缺失时上传/读取/导出返回 503。
+- 部署前核对 Worker 的 `JELLIT_OBJECTS` 绑定仍指向 `jellit-objects`；绑定缺失时上传/读取/导出返回 503。
 
 ## 相关 vars
 

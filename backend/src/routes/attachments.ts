@@ -13,6 +13,40 @@ import {
 
 export const attachments = new Hono<AppEnv>();
 
+/**
+ * 逐块读取请求体，超过 [max] 字节立即取消流并返回 null。
+ * 不能先 `arrayBuffer()` 再量大小：chunked 请求没有可信 content-length，会先整份缓冲。
+ */
+async function readCappedBody(req: Request, max: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 /** 存储层错误 → HTTP；绑定缺失 fail closed（503），其余是请求问题。 */
 export function storageErrorResponse(c: Context<AppEnv>, err: unknown): Response {
   if (!(err instanceof StorageError)) throw err;
@@ -40,8 +74,10 @@ attachments.post('/', async (c) => {
     return c.json({ detail: 'attachment too large' }, 413);
   }
   try {
+    const body = await readCappedBody(c.req.raw, MAX_ATTACHMENT_BYTES);
+    if (!body) return c.json({ detail: 'attachment too large' }, 413);
     const stored = await putAttachment(c.env, c.get('userId'), {
-      content: await c.req.arrayBuffer(),
+      content: body,
       contentType: c.req.header('content-type'),
     });
     return c.json(
@@ -66,6 +102,7 @@ attachments.get('/:id', async (c) => {
     return new Response(found.body, {
       headers: {
         'content-type': found.contentType,
+        'content-disposition': 'attachment',
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
       },

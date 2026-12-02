@@ -384,13 +384,15 @@ describe('对象索引', () => {
     expect(exports.map((row) => row.object_key)).toEqual([`${prefix}/exports/b`]);
   });
 
-  it('拒绝含原始 sub 的对象键与非 sha256 指纹', async () => {
+  it('拒绝命名空间外的对象键与非 sha256 指纹', async () => {
     const { db } = fresh();
     const sub = 'user-secret-sub';
 
+    // 不再做原始 sub 子串检查：短 sub 可能天然是 'u/' 或 'attachments' 的子串。
+    // 归属只由 u/<sub_hash>/ 前缀证明；不带哈希前缀的键一律拒绝。
     await expect(
       putObject(db, sub, { objectKey: `u/${sub}/attachments/a`, kind: 'attachment', bytes: 1, sha256: SHA }),
-    ).rejects.toThrow(/raw sub/);
+    ).rejects.toThrow(/must be under u\//);
     await expect(
       putObject(db, sub, {
         objectKey: `u/${await subHash(sub)}/attachments/a`,

@@ -2,7 +2,7 @@
 // 用 node:sqlite 跑真实迁移，用内存 R2 门面记录对象；重点验证：
 // 跨 sub 不可读、键不可枚举、导出完整且不含已删正文、删除只按 D1 索引枚举（绝不 bucket.list 猜前缀）、
 // 键里没有正文/原始 sub、以及绑定缺失时失败关闭。
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,6 +17,7 @@ import {
   exportAccount,
   getAttachment,
   listPrefix,
+  MAX_ATTACHMENT_BYTES,
   objectKeyFor,
   putAttachment,
   StorageError,
@@ -130,6 +131,7 @@ class FakeBucket implements R2BucketLike {
 const openDbs: DatabaseSync[] = [];
 afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
+  vi.restoreAllMocks();
 });
 
 function fresh(): { sqlite: DatabaseSync; db: MetaD1 } {
@@ -169,6 +171,29 @@ async function upload(
   return { status: res.status, body: (await res.json()) as Record<string, unknown>, text };
 }
 
+/** 用 ReadableStream 发 chunked 请求：没有 content-length，走逐块读取的上限检查。 */
+function streamUpload(
+  env: Env,
+  sub: string,
+  options: { chunks: Uint8Array[]; cancel?: () => void; close?: boolean },
+): Promise<Response> | Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of options.chunks) controller.enqueue(chunk);
+      if (options.close !== false) controller.close();
+    },
+    cancel() {
+      options.cancel?.();
+    },
+  });
+  return appFor(env).request('/v1/attachments', {
+    method: 'POST',
+    headers: { 'x-test-sub': sub, 'content-type': 'application/octet-stream' },
+    body,
+    duplex: 'half',
+  } as RequestInit);
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SENTINEL = 'SENTINEL-BODY-do-not-leak-42';
 
@@ -192,12 +217,49 @@ describe('附件上传与读取', () => {
     const own = await appFor(env).request(`/v1/attachments/${id}`, { headers: { 'x-test-sub': 'alice' } });
     expect(own.status).toBe(200);
     expect(own.headers.get('content-type')).toContain('text/plain');
+    expect(own.headers.get('content-disposition')).toBe('attachment');
+    expect(own.headers.get('x-content-type-options')).toBe('nosniff');
     expect(await own.text()).toBe('alice attachment bytes');
 
     const cross = await appFor(env).request(`/v1/attachments/${id}`, { headers: { 'x-test-sub': 'bob' } });
     expect(cross.status).toBe(404);
     expect(await cross.json()).toEqual({ detail: 'not found' });
     expect(await getAttachment(env, 'bob', id)).toBeNull();
+  });
+});
+
+describe('上传大小上限', () => {
+  it('chunked 超过上限时读到超限即取消流并返回 413', async () => {
+    const { db } = fresh();
+    const bucket = new FakeBucket();
+    const env = envFor(db, bucket);
+    let cancelled = false;
+
+    const res = await streamUpload(env, 'chunked-over', {
+      chunks: [new Uint8Array(MAX_ATTACHMENT_BYTES), new Uint8Array(1)],
+      cancel: () => {
+        cancelled = true;
+      },
+      close: false,
+    });
+
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ detail: 'attachment too large' });
+    expect(cancelled).toBe(true);
+    expect(bucket.objects.size).toBe(0);
+  });
+
+  it('恰好 10 MiB 的 chunked 请求可以上传', async () => {
+    const { db } = fresh();
+    const bucket = new FakeBucket();
+    const env = envFor(db, bucket);
+
+    const res = await streamUpload(env, 'chunked-exact', {
+      chunks: [new Uint8Array(MAX_ATTACHMENT_BYTES)],
+    });
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { bytes: number }).bytes).toBe(MAX_ATTACHMENT_BYTES);
   });
 });
 
@@ -219,6 +281,20 @@ describe('对象键与枚举', () => {
     const dump = JSON.stringify(sqlite.prepare('SELECT * FROM object_index').all());
     expect(dump).not.toContain(SENTINEL);
     expect(dump).not.toContain('key-owner');
+  });
+
+  it('短 sub 与出现在 attachments 里的 sub 也能写入索引', async () => {
+    const { db } = fresh();
+    const bucket = new FakeBucket();
+    const env = envFor(db, bucket);
+
+    // 这些 sub 是键前缀 'u/'、kind 'attachments' 的子串；不能用子串检查误杀。
+    for (const sub of ['a', 'attachments', 'u', 'tach']) {
+      const created = await upload(env, sub, `body-${sub}`);
+      expect(created.status).toBe(201);
+      const id = String(created.body.id);
+      expect(await getAttachment(env, sub, id)).not.toBeNull();
+    }
   });
 
   it('listPrefix 只列本 sub 的索引；越界前缀直接拒绝', async () => {
@@ -328,15 +404,43 @@ describe('删除枚举', () => {
     expect(indexed).toEqual([{ object_key: result.keys[0], deleted_at: expect.any(Number) }]);
   });
 
-  it('deleteObject 拒绝其他 sub 的键，不泄漏对象是否存在', async () => {
+  it('deleteObject 对其他 sub 的键与未索引键都返回同一 no-op', async () => {
     const { db } = fresh();
     const bucket = new FakeBucket();
     const env = envFor(db, bucket);
     const owned = await upload(env, 'delete-guard', 'mine');
 
     const foreign = await objectKeyFor('delete-guard-other', 'attachments', String(owned.body.id));
-    await expect(deleteObject(env, 'delete-guard', foreign)).rejects.toMatchObject({ code: 'invalid_key' });
+    expect(await deleteObject(env, 'delete-guard', foreign)).toEqual({ deleted: false, key: foreign });
+    expect(await deleteObject(env, 'delete-guard', 'not-a-key')).toEqual({ deleted: false, key: 'not-a-key' });
     expect(await getAttachment(env, 'delete-guard', String(owned.body.id))).not.toBeNull();
+  });
+});
+
+describe('补偿删除日志', () => {
+  it('索引写入失败且对象回收失败时记录日志，不吞掉原始错误', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    openDbs.push(sqlite);
+    const db = new SqliteD1(sqlite) as unknown as MetaD1;
+    const bucket = new FakeBucket();
+    const env = envFor(db, bucket);
+    bucket.delete = async () => {
+      throw new Error('simulated r2 delete failure');
+    };
+    const errors: unknown[][] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args);
+    });
+
+    await expect(putAttachment(env, 'zz-orphan', { content: new TextEncoder().encode('COMP-BODY') })).rejects.toThrow(
+      /no such table/,
+    );
+
+    expect(errors).toHaveLength(1);
+    const logged = JSON.stringify(errors);
+    expect(logged).toContain('compensation');
+    expect(logged).not.toContain('zz-orphan');
+    expect(logged).not.toContain('COMP-BODY');
   });
 });
 

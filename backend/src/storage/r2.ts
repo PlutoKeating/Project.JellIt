@@ -162,7 +162,14 @@ export async function putAttachment(
       contentType,
     };
   } catch (err) {
-    await bucket.delete(key).catch(() => {});
+    try {
+      await bucket.delete(key);
+    } catch (cleanupErr) {
+      console.error('attachment object compensation delete failed', {
+        objectKey: key,
+        error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+      });
+    }
     throw err;
   }
 }
@@ -190,9 +197,7 @@ export async function getAttachment(
   if (!CONTENT_ID.test(id)) return null;
 
   const key = await objectKeyFor(sub, ATTACHMENT_KIND, id);
-  const row = (await listObjects(db, sub, { kind: ATTACHMENT_KIND })).find(
-    (candidate) => candidate.object_key === key,
-  );
+  const row = await findIndexedObject(db, await subHash(sub), key);
   if (!row) return null;
 
   const object = await bucket.get(key);
@@ -249,9 +254,28 @@ function listedOf(row: ObjectRow): ListedObject {
   };
 }
 
+const OBJECT_COLUMNS = 'sub_hash, object_key, kind, bytes, sha256, created_at, deleted_at';
+
+/** 单键直查，避免把整个账号的索引读进内存再过滤。 */
+async function findIndexedObject(
+  db: MetaDb,
+  hash: string,
+  key: string,
+  includeDeleted = false,
+): Promise<ObjectRow | null> {
+  const row = await db
+    .prepare(
+      `SELECT ${OBJECT_COLUMNS} FROM object_index
+       WHERE sub_hash = ? AND object_key = ?${includeDeleted ? '' : ' AND deleted_at IS NULL'}`,
+    )
+    .bind(hash, key)
+    .first<ObjectRow>();
+  return row ?? null;
+}
+
 /**
- * 删除单个对象：必须先在本账号的 D1 索引里找到该键，才允许动 R2；
- * 未索引的键（包括同前缀的孤儿对象）直接返回 deleted:false。
+ * 删除单个对象：必须先在本账号的 D1 索引里找到该键，才允许动 R2。
+ * 命名空间外的键与未索引的键返回同一个 no-op，调用方无法借返回值探测别处是否存在。
  */
 export async function deleteObject(
   env: StorageEnv,
@@ -262,13 +286,9 @@ export async function deleteObject(
   const bucket = requireBucket(env);
   const hash = await subHash(sub);
   const base = `u/${hash}/`;
-  if (typeof key !== 'string' || !key.startsWith(base) || key.includes('..')) {
-    throw new StorageError('invalid_key', 'object key must stay inside the account namespace');
-  }
+  if (!key.startsWith(base) || key.includes('..')) return { deleted: false, key };
 
-  const row = (await listObjects(db, sub, { includeDeleted: true })).find(
-    (candidate) => candidate.object_key === key,
-  );
+  const row = await findIndexedObject(db, hash, key, true);
   if (!row) return { deleted: false, key };
 
   await bucket.delete(key);
