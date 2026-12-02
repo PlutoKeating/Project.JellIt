@@ -4,16 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-
-const configPath = 'wrangler.jellit-api.jsonc';
-const config = JSON.parse(await readFile(configPath, 'utf8'));
-assert.equal(config.name, 'jellit-api');
-assert.equal(config.workers_dev, false);
-assert.equal(config.preview_urls, false);
-for (const key of ['assets', 'route', 'routes']) assert.equal(config[key], undefined);
-for (const binding of [...config.d1_databases, ...config.r2_buckets]) assert.ok(!binding.remote);
-assert.equal(config.vars.DELETION_CONSUMER_READY, '0');
-assert.ok(!Object.keys(config.vars).some(k => k.startsWith('JNIFY_DATA_')));
+import { config, configPath } from './check-jellit-api-config.mjs';
 
 const trusted = await generateKeyPair('ES256');
 const wrong = await generateKeyPair('ES256');

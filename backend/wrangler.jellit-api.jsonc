@@ -14,7 +14,7 @@
     "migrations_dir": "migrations"
   }],
   "r2_buckets": [{ "binding": "JELLIT_OBJECTS", "bucket_name": "jellit-objects" }],
-  "triggers": { "crons": ["*/15 * * * *"] },
+  "triggers": { "crons": [] },
   "vars": {
     "APP_ENV": "production",
     "APP_VERSION": "0.3.0",
