@@ -1,10 +1,31 @@
-# AGENTS.md — Project.J-nify
+# AGENTS.md — JellIt（仓库 Project.J-nify）
 
 > 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
 
 ## 这个仓库是什么
 
-J-nify 是「P 人变 J」的时机提醒产品：Flutter 客户端把用户不紧急但会忘的小事交给智能体 Jennifer，后端（Cloudflare Worker）与 jnify-data（SQLite）在真正顺手的时机带着理由回来提醒。
+JellIt（旧名 J-nify）是 eWave 产品系列的行动端：用户把「不急但会忘」的小事交给品牌人格 Jennifer，她在真正顺手的时机带着理由回来触达，并把完成、延期、放弃与兜底结果回采。`jell` 表示事情与计划逐渐清晰、成形；`J` 保留「P 人一点一点变 J」的意思；`It` 与 SayIt / GleanIt 构成系列。**J-nify 是旧名**，只保留在仓库名、工程标识与历史档案里。
+
+Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker）与 jnify-data（SQLite）保存事项、窗口、触达与决定。
+
+公开名与工程名分层：`jnify.*` OIDC scope、client ID（`jnify-app` / `quetzal-runtime`）、`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与现有 URL 都是兼容标识，不随公开品牌改名。
+
+## 产品系列与依赖方向
+
+本仓库是 eWave 产品系列中的行动端，与 SayIt、GleanIt、eWave Core 并列：
+
+- **SayIt**：多模态采集与记录，拥有原始记录、来源与子树快照。
+- **JellIt**：拥有行动事项、机会窗口、触达、决定、节奏与行动结果；是已托付事项的唯一行动写者与唯一主动提醒者。**Jennifer 的人格、对话方式与私有记忆留在 JellIt**，不因连接迁出，也不成为其他 Agent 的公共人格。
+- **GleanIt**：长期人格 / 记忆治理与宿主供给；只经授权读取 JellIt 的行为结果，不拥有 Jennifer 的可写人格。
+- **eWave Core**：公共数据结构、图算法与契约。
+
+三条连接属于已批准的产品系列设计，**尚未实现**：
+
+- 行动链：SayIt 用户待办自动托付 JellIt，JellIt 回传行动回执。
+- 结构链：SayIt 结构与子树快照进入 GleanIt。
+- 行为链：JellIt 行为结果流进入 GleanIt。
+
+账号与路由以产品系列架构为准：SayIt 当前使用 Causally issuer，JellIt 使用 PlutoKeating issuer；首版由用户显式建立 `(sayit_sub, jellit_sub)` 映射，不按邮箱或 `sub` 自动合并。每条 GleanIt 连接显式绑定一个 `agent_id`，不默认进入所有 Agent 可读的公共池。设计依据为 eWave ADR-017 与产品系列架构 v1。
 
 ## 命令
 

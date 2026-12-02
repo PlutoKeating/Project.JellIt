@@ -1,6 +1,7 @@
-J-nify 项目立项 Spec（完整版）
+JellIt 项目立项 Spec（完整版）
 
-- 产品名：J-nify
+- 产品名：JellIt（旧名 J-nify；工程标识沿用 `jnify`）
+- 产品归属：eWave 产品系列的行动端；Jennifer 保持 JellIt 私有；行动链 / 结构链 / 行为链是已批准设计，尚未实现（见 `DECISION_REGISTER.md` §八 PF1）
 - 品牌人格：Jennifer（女秘书）
 - 文档性质：项目立项 Spec / PM-Design-Engineering 对齐文档
 - 覆盖范围：原始立项书、产品结论、Design System、移动端 UI 布局与完整 Sitemap、真实数据模型 ER、架构设计思维导图、工程复现要点、验收标准
@@ -11,7 +12,7 @@ J-nify 项目立项 Spec（完整版）
 
 0. 一句话结论
 
-J-nify 不是待办清单，也不是闹钟；它是一位叫 Jennifer 的低打扰行动秘书。产品主线只有一条：
+JellIt 不是待办清单，也不是闹钟；它是一位叫 Jennifer 的低打扰行动秘书。产品主线只有一条：
 
 > 用户把一件“不急但会忘”的事交给 Jennifer → Jennifer 让它低电量漂浮 → 在天气、日历空档、位置、使用状态或死线距离组成“顺手窗口”时出现 → 用户用最低阻力选择：现在做 / 晚点做 / 算了 / 帮我兜底。
 
@@ -191,7 +192,7 @@ CSS 关键约束：
 
 ```mermaid
 mindmap
-  root((J-nify MVP))
+  root((JellIt MVP))
     App Shell
       Status Bar
       Header
@@ -297,7 +298,7 @@ Flow E：全部页勾选
 
 ```mermaid
 mindmap
-  root((J-nify Real Architecture))
+  root((JellIt Real Architecture))
     Client Mobile
       Flutter App
         现在 Now
@@ -749,7 +750,7 @@ M3 灰度	2 周	100–300 种子用户；指标看板；事故预案	只看闭�
 
 附录 A：原始完整立项书
 
-> 以下为上传原始文档全文保留，仅按 Spec 结构收录。
+> 以下为上传原始文档全文保留（含当时的 J-nify 名称），仅按 Spec 结构收录。
 
 J-nify 项目立项文档
 

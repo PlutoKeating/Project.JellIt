@@ -1,6 +1,6 @@
-# J-nify 决策定案登记（DECISION REGISTER）
+# JellIt（旧名 J-nify）决策定案登记（DECISION REGISTER）
 
-> 状态：**已定案（2026-08-29；2026-08-30 工程验证决策更新；2026-10-07 数据与登录更换，见 §七）**。本文档是问卷 `docs/DECISION_QUESTIONNAIRE.md` 的最终裁决结果与实施输入，亦是「暂不做内容」的官方留档（对应 A1 备注要求：后续条件成熟时可随时发现缺口并补齐）。
+> 状态：**已定案（2026-08-29；2026-08-30 工程验证决策更新；2026-10-07 数据与登录更换，见 §七；2026-12-02 品牌与 eWave 产品系列边界见 §八）**。本文档是问卷 `docs/DECISION_QUESTIONNAIRE.md` 的最终裁决结果与实施输入，亦是「暂不做内容」的官方留档（对应 A1 备注要求：后续条件成熟时可随时发现缺口并补齐）。
 > 三模块并行实施以此为唯一权威依据；与本文档冲突的旧文档口径以本文档为准并需同步修正。
 
 ---
@@ -79,7 +79,7 @@
 | E3 | 空输入 Toast"一句话就够" | — |
 | E4 | 失败反馈 + **离线暂存完整落地**（本地队列，重连自动同步） | 不等后续 |
 | E5 | 「现在/全部」下拉刷新 + 错误态重试按钮 | — |
-| E6 | 品牌名全端统一 **J-nify**（严格大小写）；图标品牌化（#FF5A4E + 简单符号） | — |
+| E6 | 品牌名全端统一 **JellIt**（严格大小写）；图标品牌化（#FF5A4E + 简单符号） | 由 PF1 修改：原为 J-nify；公开名改为 JellIt，工程标识不变 |
 | E7 | 问候语按真实星期/时段动态生成，可由 Jennifer 生成（可选） | — |
 | E8 | 首启引导 + **通用新功能引导框架**（feature-tour registry：key/version/status，记录完成/跳过，防二次触发；未来新功能复用） | — |
 | E9 | 官网 `/auth/verify` 回退页 | — |
@@ -156,7 +156,7 @@
 | --- | --- | --- |
 | GAP-FCM | 后端主动推送（FCM/APNs） | 当前本地通知已覆盖核心体验；若未来需要"后端跨端主动触达"，需 Firebase/APNs 凭据 |
 | GAP-CAL-OAUTH | 第三方日历源：Google / Outlook / 飞书 / 钉钉 OAuth 接入 | 需各平台 OAuth 应用凭据（Client ID/Secret）与企业授权；框架已预留 provider 适配器 |
-| GAP-WECHAT | 微信消息/日程读取 | 个人微信无官方 API（企业微信会话存档为付费企业功能）；替代=分享到 J-nify / 手动录入 |
+| GAP-WECHAT | 微信消息/日程读取 | 个人微信无官方 API（企业微信会话存档为付费企业功能）；替代=分享到 JellIt / 手动录入 |
 | GAP-EXPORT | 数据导出（JSON） | M3 再做（D4 定案） |
 | GAP-IOS | iOS 安装包 / Universal Link / APNs | 需 Apple Developer 账号 + macOS 签名链路（I4 定案） |
 | GAP-RATE-LIMIT | CF Rate Limiting 跨实例限流 | 单实例规模内进程内限流够用；多实例部署前接入（F2 定案） |
@@ -218,7 +218,15 @@
 | SB1 | **数据放 jnify-data**：新增 `data/`（Node 24 + Hono + node:sqlite，Docker 容器），部署在作者的服务器（中国深圳），与 Quetzal 同步服务的容器并存、互不共用；只监听本机 127.0.0.1:8789，经 Cloudflare Tunnel 以 `https://data.jnify.plutokeating.beer` 对外。表结构由原 Postgres 迁移等价转写（`data/src/schema.sql`）；3 个原子操作在服务里用事务实现；每天备份，保留 7 份 | `backend/supabase/` 迁移、`apply-migrations.ts`、`db:push / db:migrate` 删除 |
 | SB2 | **Workers 接口不变**：jnify-data 提供 PostgREST 写法的子集，后端数据访问代码沿用原写法，`/v1/*` 路径与行为不变；环境变量换成 `JNIFY_DATA_URL`、`JNIFY_DATA_KEY`、可选 `ID_ISSUER`。服务密钥只有 Worker 持有，App 不直接连数据服务 | 取代原「全表 RLS + service key」做法 |
 | SB3 | **登录用 PlutoKeating 账号**（作者各产品共用，`https://id.plutokeating.beer`）：App 用 OIDC 授权码 + PKCE；Worker 按 JWKS 验签，读要 `jnify.items.read`、改要 `jnify.items.write`；Quetzal 运行基座在用户授权后拿到它申请的 scope，作为两个产品的互通方式 | 取代 D1（忘记密码）、D6（改邮箱后重新登录）；D7 的 30 天滑动会话由刷新令牌实现 |
-| SB4 | **删除数据只删 J-nify 的数据**：`DELETE /v1/me/data` 不再删账号；账号在 PlutoKeating 账号设置里管理 | 修改 D3 / Q17 的「彻底注销（含 auth 账户）」 |
+| SB4 | **删除数据只删 JellIt 的数据**：`DELETE /v1/me/data` 不再删账号；账号在 PlutoKeating 账号设置里管理 | 修改 D3 / Q17 的「彻底注销（含 auth 账户）」 |
 | SB5 | **隐私如实说明**：事项、决定、记忆、节奏策略在深圳服务器上按明文存储，靠服务密钥只在 Worker、逐请求核对本人账号与服务器隔离保护；原因是 Jennifer 用模型时要看到内容、Quetzal 授权后要能读。原始信号仍只在设备上处理。App「隐私说明」、官网隐私政策同步修改 | 修改 P3 / D5 中「RLS + 加密上云」的口径 |
 | SB6 | **集成测试**：真实 Worker 应用 + 进程内 jnify-data + 本机假 JWKS，不需要外部服务；CI 新增 data 作业 | 取代 P7、F3、Q12 中的本地 Supabase 栈；F4（Supabase 邮件模板）作废 |
 | SB7 | **一个域名**：官网与接口由同一个 Cloudflare Worker 托管（Workers 静态资源），统一用 `jnify.plutokeating.beer`；不再用 Cloudflare Pages 与 `j-nify.arr2018.dpdns.org` / `j-nify.williamhvollita.dpdns.org`。数据服务用 `data.jnify.plutokeating.beer`。 | 替换原官网与后端各自的域名、Pages 部署 |
+
+---
+
+## 八、2026-12-02 追加定案：eWave 产品系列与 JellIt 公开名
+
+| 编号 | 定案 | 备注 |
+| --- | --- | --- |
+| PF1 | **公开产品名为 JellIt**：`jell` 表示事情与计划逐渐清晰、成形，`J` 保留「P 人一点一点变 J」的意思，`It` 与 SayIt / GleanIt 构成 eWave 产品系列；**J-nify 是旧名**，只保留在仓库名、工程标识与历史档案里。**Jennifer 的人格、对话方式与私有记忆留在 JellIt**，不随连接迁出。JellIt 是已托付事项的唯一行动写者与唯一主动提醒者。SayIt → JellIt 行动链、SayIt → GleanIt 结构链、JellIt → GleanIt 行为链属于已批准的产品系列设计，**尚未实现**。Causally（SayIt）与 PlutoKeating（JellIt）两个 issuer 的账号映射，以及每条 GleanIt 连接显式绑定一个 `agent_id` 的路由，以 eWave ADR-017 与产品系列架构 v1 为准；首版由用户显式建立 `(sayit_sub, jellit_sub)` 映射，不按邮箱或 `sub` 自动合并。`jnify.*` scope、client ID、`jnify-data`、包名、数据库名、现有 URL 与仓库名仍是兼容工程标识，不在品牌迁移中替换。 | 修改 E6；公开文案迁移与工程标识迁移分开验收 |

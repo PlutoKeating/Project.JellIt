@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🟠 J-nify
+# 🟠 JellIt
 
 **Jennifer says: “Not urgent — but I’ll keep an eye on it.”**
 
 Hand the small things that aren’t urgent but easy to forget to her — she’ll gently remind you at the moment that truly fits.
+
+JellIt (formerly J-nify) is the action side of the eWave product family: let things jell. A little more J.
 
 [中文](README.md) · [Website](https://jnify.plutokeating.beer) · [AGPL-3.0](LICENSE)
 
@@ -20,7 +22,7 @@ P people aren't unwilling to do well — it's that many things, once set down, g
 
 The classic to-do app's answer is "**ring at a set time + shame you with overdue red**". But that only makes you more anxious — and more likely to mute the notifications.
 
-**J-nify takes a completely different path.**
+**JellIt takes a completely different path.**
 
 ## Jennifer isn't an alarm. She's a secretary who "keeps watch."
 
@@ -49,11 +51,23 @@ She notes it, then disappears. When the **truly fitting** moment comes, she retu
 - 🚪 **Forget this one** — a graceful close, no shame
 - 🛟 **Cover for me** — draft the extension / schedule a pickup / speak on your behalf
 
-## Why "J-nify"?
+## Why "JellIt"?
 
-**J-nify is the product's name** — literally "make a P person into a J": turn someone who plans weakly and tends to procrastinate into someone with more order.
+**JellIt is the product's name.** To *jell* is to gradually take shape, become clear and organized: JellIt doesn't force you into another person, it lets each pending thing settle into form. The `J` keeps the "a P person turning a little more J" meaning, and `It` ties it to SayIt and GleanIt in the eWave product family. **J-nify is the former name**, kept only in the repository name, engineering identifiers and historical records.
 
-**Jennifer** is the in-app agent, and the brand mascot. Her name is a near-homophone of "**J-nifier**" — the one who turns a P person into a J. She's a J-person assistant who truly understands P people: she doesn't force discipline on you, but translates J-type order into the "timing nudges" a P person can comfortably accept.
+**Jennifer** is the in-app agent and the brand mascot. She's a J-person assistant who truly understands P people: she doesn't force discipline on you, but translates J-type order into the "timing nudges" a P person can comfortably accept. Her name and the promise "Not urgent — but I'll keep an eye on it" stay unchanged.
+
+## eWave product family
+
+JellIt, SayIt, GleanIt and eWave Core belong to the eWave product family, each with its own entry point and complete main path:
+
+- **SayIt** owns multimodal capture and records; a user's own to-dos and action commitments can be handed to JellIt automatically.
+- **JellIt** owns action items, opportunity windows, nudges and result capture, and is the sole action writer and sole proactive reminder for handed-off items. Jennifer's persona, conversation and private memory stay in JellIt and do not move with a connection.
+- **GleanIt** owns long-term persona / memory governance and host supply; it reads JellIt's behavior results only with authorization and never owns Jennifer's writable persona.
+
+The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. Account mapping and GleanIt routing follow the product-family architecture: SayIt currently uses the Causally account and JellIt the PlutoKeating account; the first version requires an explicit user mapping and never merges accounts by email.
+
+Engineering identifiers do not change with the public brand: `jnify.*` OIDC scopes, client IDs, `jnify-data`, package names, database names, the `PlutoKeating/Project.J-nify` repository and existing URLs stay as they are.
 
 ## Engineering implementation
 
@@ -67,7 +81,7 @@ She notes it, then disappears. When the **truly fitting** moment comes, she retu
 
 **Runtime secrets** live only on the backend: `JNIFY_DATA_URL` + `JNIFY_DATA_KEY` (CF Worker secrets); the app holds no server-side keys; no plaintext secrets in the repo.
 
-**Where data lives (plainly):** items, decisions, memories and rhythm policies are stored in plain text in a database on the author's server in Shenzhen, China, protected by "only the Worker holds the service key, and every request is checked against your own account" plus server isolation. Jennifer needs to see item content when she uses a model, and Quetzal needs to read it once you authorize it. Raw signals (calendar / weather / location / usage) are processed only on the device.
+**Where data lives (plainly):** items, decisions, memories and rhythm policies are stored in plain text in a database on the author's server in Shenzhen, China, protected by "only the Worker holds the service key, and every request is checked against your own account" plus server isolation. Jennifer needs to see item content when she uses a model, and the GleanIt runtime needs to read it once you authorize it. Raw signals (calendar / weather / location / usage) are processed only on the device.
 
 ## Quick start
 
