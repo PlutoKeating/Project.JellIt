@@ -1,4 +1,4 @@
-// PostgREST 写法的一个小子集 → 参数化的 SQLite 语句。只实现 J-nify 后端实际用到的：
+// PostgREST 写法的一个小子集 → 参数化的 SQLite 语句。只实现 JellIt 后端实际用到的：
 //   选列 select=a,b（或 *）；过滤 col=eq|neq|gt|gte|lt|lte.值、col=in.(a,b)、col=is.null|true|false；
 //   排序 order=col.asc|desc[,…]；limit / offset；插入（可带 on_conflict 做 upsert，冲突时更新给出的列）；按过滤条件更新、删除。
 // 表名、列名只认数据库里真实存在的（db.relations），值一律走参数绑定。

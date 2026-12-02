@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "J-nify 的数据服务：用户数据存在 SQLite，给 Workers 后端提供 Supabase 数据接口写法的一个子集",
+  "description": "JellIt 的数据服务：用户数据存在 SQLite，给 Workers 后端提供 Supabase 数据接口写法的一个子集",
   "engines": {
     "node": ">=22.18"
   },

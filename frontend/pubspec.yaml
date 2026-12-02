@@ -1,5 +1,5 @@
 name: jnify_app
-description: "J-nify — 懂 P 人的 J 人助理（Jennifer）客户端。spec 见 docs/SPEC.md。"
+description: "JellIt — 懂 P 人的 J 人助理（Jennifer）客户端。spec 见 docs/SPEC.md。"
 publish_to: 'none'
 # version：`+N` 是 Android versionCode / iOS CFBundleVersion，**必须随发版严格递增**，
 # 且大于历史最大值。历史最大 = 5（v0.2.0=0.2.0+5）；v0.1.3/v0.1.4 均误用 +1 致

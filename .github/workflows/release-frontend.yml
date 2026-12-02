@@ -147,9 +147,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: J-nify ${{ github.ref_name }}
+          name: JellIt ${{ github.ref_name }}
           body: |
-            ## J-nify ${{ github.ref_name }}
+            ## JellIt ${{ github.ref_name }}
 
             > 版本来源：frontend/pubspec.yaml（详见 `docs/devops/release.md`）。
 

@@ -6,8 +6,8 @@ import { restInsert } from '../db';
 
 // 登录：PlutoKeating 账号（OIDC，Ory Hydra 签发 JWT 访问令牌）。Worker 用账号服务的公钥（JWKS）自己验签，不回头问。
 //   - sub：账号编号（UUID），即 users.id；
-//   - 权限按 scope：读接口要 jnify.items.read，改动要 jnify.items.write。J-nify App（client jnify-app）登录时两项都有；
-//     Quetzal 运行基座（client quetzal-runtime）在用户在授权页点「允许」后拿到它申请的那几项。
+//   - 权限按 scope：读接口要 jnify.items.read，改动要 jnify.items.write。JellIt App（client jnify-app）登录时两项都有；
+//     GleanIt 的 Quetzalcoatl 运行时（client quetzal-runtime）在用户在授权页点「允许」后拿到它申请的那几项。
 export const DEFAULT_ISSUER = 'https://id.plutokeating.beer/';
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();

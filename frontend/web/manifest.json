@@ -1,11 +1,11 @@
 {
-    "name": "jnify_app",
-    "short_name": "jnify_app",
+    "name": "JellIt",
+    "short_name": "JellIt",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "JellIt — 懂 P 人的 J 人助理（Jennifer）客户端。",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

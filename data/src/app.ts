@@ -1,4 +1,4 @@
-// HTTP 接口：Supabase 数据接口（PostgREST）写法的一个子集，挂在 /rest/v1 下，J-nify 的 Workers 后端只换地址与密钥就能用。
+// HTTP 接口：Supabase 数据接口（PostgREST）写法的一个子集，挂在 /rest/v1 下，JellIt 的 Workers 后端只换地址与密钥就能用。
 //   GET    /rest/v1/:table?select=&<过滤>&order=&limit=     读
 //   POST   /rest/v1/:table[?on_conflict=a,b]                写（一行或多行；带 on_conflict 为 upsert），返回写入后的行
 //   PATCH  /rest/v1/:table?<过滤>                           按过滤条件更新，返回更新后的行

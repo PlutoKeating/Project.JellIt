@@ -60,6 +60,36 @@ void main() {
         containsAll(<String>['jnify.items.read', 'jnify.items.write']),
       );
     });
+
+    test('Web 显示名使用 JellIt，不再是默认 Flutter 文案', () {
+      final html = File('web/index.html').readAsStringSync();
+      expect(html, contains('<title>JellIt</title>'));
+      expect(
+        html,
+        contains('name="apple-mobile-web-app-title" content="JellIt"'),
+      );
+      expect(html, isNot(contains('A new Flutter project.')));
+
+      final manifest = File('web/manifest.json').readAsStringSync();
+      expect(manifest, contains('"name": "JellIt"'));
+      expect(manifest, contains('"short_name": "JellIt"'));
+      expect(manifest, isNot(contains('A new Flutter project.')));
+    });
+
+    test('pubspec 包名保持 jnify_app，描述使用 JellIt', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, contains('name: jnify_app'));
+      expect(pubspec, contains('description: "JellIt — 懂 P 人的 J 人助理'));
+    });
+
+    test('未来 GitHub Release 模板使用 JellIt', () {
+      final workflow = File(
+        '../.github/workflows/release-frontend.yml',
+      ).readAsStringSync();
+      expect(workflow, contains(r'name: JellIt ${{ github.ref_name }}'));
+      expect(workflow, contains(r'## JellIt ${{ github.ref_name }}'));
+      expect(workflow, isNot(contains(r'name: J-nify ${{ github.ref_name }}')));
+    });
   });
 
   group('HomeShell', () {
@@ -126,6 +156,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('原始信号'), findsOneWidget);
       expect(find.textContaining('只有 JellIt 后端持有访问密钥'), findsOneWidget);
+      expect(find.textContaining('您授权 GleanIt 的运行时后'), findsOneWidget);
     });
   });
 
