@@ -29,6 +29,7 @@ const MIGRATIONS = [
   '0001_meta.sql',
   '0002_usage_log_scoped_event.sql',
   '0003_account_deletion_barriers.sql',
+  '0004_account_deletion_barrier_tokens.sql',
 ].map((name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 type MetaD1 = Pick<D1Database, 'prepare' | 'batch'>;
@@ -420,15 +421,65 @@ describe('删除枚举', () => {
   });
 });
 
+describe('上传与删除交错', () => {
+  it('删除在上传首次检查后完成、post-check 前清理：上传不能返回 201', async () => {
+    const { sqlite, db } = fresh();
+    const bucket = new FakeBucket();
+    const sub = 'interleave-sub';
+    const id = 'interleave-id';
+    const hash = await subHash(sub);
+    const key = await objectKeyFor(sub, 'attachments', id);
+
+    function isLiveCheck(sql: string): boolean {
+      return /FROM object_index\b/.test(sql) && /deleted_at IS NULL/.test(sql);
+    }
+
+    const interleavingDb = {
+      prepare(sql: string) {
+        const statement = db.prepare(sql);
+        if (!isLiveCheck(sql)) return statement;
+        const atomic = /NOT EXISTS/.test(sql);
+        return {
+          bind(...args: unknown[]) {
+            const bound = statement.bind(...args);
+            return {
+              async first<T = Record<string, unknown>>(): Promise<T | null> {
+                const before = await bound.first<T>();
+                // 模拟另一路删除在两次读之间完成：索引行与 R2 对象都已消失。
+                sqlite
+                  .prepare('DELETE FROM object_index WHERE sub_hash = ? AND object_key = ?')
+                  .run(hash, String(args[1]));
+                await bucket.delete(String(args[1]));
+                // 旧的两次查询实现会拿到 before（已过期）；原子查询拿到删除后的 null。
+                return atomic ? bound.first<T>() : before;
+              },
+            };
+          },
+        };
+      },
+      batch: db.batch.bind(db),
+    };
+
+    await expect(
+      putAttachment(
+        { DB: interleavingDb as never, JELLIT_OBJECTS: bucket },
+        sub,
+        { id, content: new TextEncoder().encode('interleave') },
+      ),
+    ).rejects.toMatchObject({ code: 'account_deleting' });
+    expect(bucket.objects.has(key)).toBe(false);
+  });
+});
+
 describe('补偿删除日志', () => {
-  it('R2 写入后复查失败且对象回收失败时记录日志，不吞掉原始错误', async () => {
-    const { db } = fresh();
+  it('R2 写入后复查失败且对象回收失败时保留索引指针并返回 503 错误', async () => {
+    const { sqlite, db } = fresh();
     const bucket = new FakeBucket();
     const env = envFor(db, bucket);
     const failingDb = {
       prepare(sql: string) {
-        // 让“写入后复查屏障”失败；预留索引行仍成功，制造 R2 已写入的路径。
-        if (/SELECT 1 AS blocked FROM account_deletion_barriers/.test(sql)) {
+        // 让“写入后原子复查”失败；预留索引行仍成功，制造 R2 已写入的路径。
+        if (/FROM object_index\b/.test(sql) && /NOT EXISTS/.test(sql)) {
           throw new Error('simulated d1 read failure');
         }
         return db.prepare(sql);
@@ -447,13 +498,20 @@ describe('补偿删除日志', () => {
       putAttachment({ DB: failingDb as never, JELLIT_OBJECTS: bucket }, 'zz-orphan', {
         content: new TextEncoder().encode('COMP-BODY'),
       }),
-    ).rejects.toThrow(/simulated d1 read failure/);
+    ).rejects.toMatchObject({ code: 'r2_operation_failed' });
 
     expect(errors).toHaveLength(1);
     const logged = JSON.stringify(errors);
     expect(logged).toContain('compensation');
     expect(logged).not.toContain('zz-orphan');
     expect(logged).not.toContain('COMP-BODY');
+    // 对象仍在、索引指针也必须保留，否则重试再也枚举不到它。
+    expect(bucket.objects.size).toBe(1);
+    const hash = await subHash('zz-orphan');
+    const keys = sqlite
+      .prepare('SELECT object_key FROM object_index WHERE sub_hash = ?')
+      .all(hash) as { object_key: string }[];
+    expect(keys).toHaveLength(1);
   });
 });
 

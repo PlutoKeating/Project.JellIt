@@ -112,22 +112,30 @@ export interface AccountDeletionBarrier {
 
 /**
  * 开始用户主动删除：先写 D1 屏障，附件上传在此后一律拒绝。
- * 重试会覆盖上一次的 failed 状态与错误，但不会清除屏障直到清理成功。
+ * 返回本次运行的 token；finish / mark-failed 必须带同一个 token，
+ * 这样较慢的并发删除不会清掉或覆盖较新的 run。
  */
-export async function beginAccountDeletion(db: MetaDb, sub: string, now = Date.now()): Promise<void> {
+export async function beginAccountDeletion(
+  db: MetaDb,
+  sub: string,
+  now = Date.now(),
+): Promise<{ token: string }> {
   const hash = await hashedSub(sub);
+  const token = crypto.randomUUID();
   await db
     .prepare(
-      `INSERT INTO account_deletion_barriers (sub_hash, state, started_at, updated_at, last_error)
-       VALUES (?, 'deleting', ?, ?, NULL)
+      `INSERT INTO account_deletion_barriers (sub_hash, state, started_at, updated_at, last_error, token)
+       VALUES (?, 'deleting', ?, ?, NULL, ?)
        ON CONFLICT(sub_hash) DO UPDATE SET
          state = 'deleting',
          started_at = excluded.started_at,
          updated_at = excluded.updated_at,
-         last_error = NULL`,
+         last_error = NULL,
+         token = excluded.token`,
     )
-    .bind(hash, now, now)
+    .bind(hash, now, now, token)
     .run();
+  return { token };
 }
 
 /** 只要屏障行存在（deleting 或 failed），上传就必须被拒绝。 */
@@ -140,10 +148,11 @@ export async function accountDeletionBlocked(db: MetaDb, sub: string): Promise<b
   return row !== null;
 }
 
-/** 清理失败：保留屏障并记录原因，下一次删除会重新开始。 */
+/** 清理失败：只在 token 仍属于当前 run 时记录，较慢的旧 run 不覆盖新状态。 */
 export async function markAccountDeletionFailed(
   db: MetaDb,
   sub: string,
+  token: string,
   error: string,
   now = Date.now(),
 ): Promise<void> {
@@ -152,16 +161,19 @@ export async function markAccountDeletionFailed(
     .prepare(
       `UPDATE account_deletion_barriers
        SET state = 'failed', updated_at = ?, last_error = ?
-       WHERE sub_hash = ?`,
+       WHERE sub_hash = ? AND token = ?`,
     )
-    .bind(now, error.slice(0, 500), hash)
+    .bind(now, error.slice(0, 500), hash, token)
     .run();
 }
 
-/** 只有 DO/R2/D1 都清理成功后才解除屏障，恢复上传。 */
-export async function finishAccountDeletion(db: MetaDb, sub: string): Promise<void> {
+/** 只有 DO/R2/D1 都清理成功且 token 仍匹配时才解除屏障，恢复上传。 */
+export async function finishAccountDeletion(db: MetaDb, sub: string, token: string): Promise<void> {
   const hash = await hashedSub(sub);
-  await db.prepare('DELETE FROM account_deletion_barriers WHERE sub_hash = ?').bind(hash).run();
+  await db
+    .prepare('DELETE FROM account_deletion_barriers WHERE sub_hash = ? AND token = ?')
+    .bind(hash, token)
+    .run();
 }
 
 export interface DeviceInput {
@@ -380,16 +392,23 @@ export async function deleteIndexes(
 export async function purgeObjectIndexes(db: MetaDb, sub: string, keys?: string[]): Promise<number> {
   const hash = await hashedSub(sub);
   if (keys !== undefined && keys.length === 0) return 0;
-  const result =
-    keys === undefined
-      ? await db.prepare('DELETE FROM object_index WHERE sub_hash = ?').bind(hash).run()
-      : await db
-          .prepare(
-            `DELETE FROM object_index WHERE sub_hash = ? AND object_key IN (${keys.map(() => '?').join(', ')})`,
-          )
-          .bind(hash, ...keys)
-          .run();
-  return Number(result.meta.changes);
+  if (keys === undefined) {
+    const result = await db.prepare('DELETE FROM object_index WHERE sub_hash = ?').bind(hash).run();
+    return Number(result.meta.changes);
+  }
+
+  // D1 每条语句最多 100 个绑定参数；留 1 个给 sub_hash，每块最多 90 个键。
+  const CHUNK = 90;
+  let total = 0;
+  for (let offset = 0; offset < keys.length; offset += CHUNK) {
+    const chunk = keys.slice(offset, offset + CHUNK);
+    const result = await db
+      .prepare(`DELETE FROM object_index WHERE sub_hash = ? AND object_key IN (${chunk.map(() => '?').join(', ')})`)
+      .bind(hash, ...chunk)
+      .run();
+    total += Number(result.meta.changes);
+  }
+  return total;
 }
 
 /** 删除循环用：确认该账号是否还剩索引行（包括软删行）。 */

@@ -43,7 +43,7 @@ JellIt 是 eWave 产品系列的行动端，与 SayIt、GleanIt、eWave Core 并
 - `services/` — `ApiService` 封装 `/v1/...`（capture/now/items/decision/guardrails/signals）。
 - `models/` — `ItemCommitment`（含 const 构造器与 `options` 字段）。
 - `screens/ + widgets/` — `现在/全部/我的` 三视图；焦点卡按后端 options 渲染（含 rescue）；录入分类 chips+期限；Toast 顶部 pill（SPEC §3.5）；护栏真实读写。`HomeShell` body 包 `SafeArea` 避开刘海/状态栏；`我的` 页含资料卡（昵称+邮箱）+ 设置入口，`SettingsScreen`：改昵称、「CausallyID 账号」（点开账号设置页管理邮箱、通行密钥、关联 GitHub）、「删除我的数据」（只删 JellIt 的数据）；「隐私说明」「关于」用 `ExpansionTile` 默认折叠。
-- **资料/昵称**：昵称存 `users.nickname`（**非唯一**），App 不直接连数据服务，读写经后端 `GET/PUT /v1/me/profile`；邮箱从 ID 令牌里读，只用于显示，改邮箱在 CausallyID 账号设置里做。
+- **资料/昵称**：昵称存每用户 DO 的 `meta` 表（**非唯一**），App 不直接连数据面，读写经后端 `GET/PUT /v1/me/profile`；邮箱从 ID 令牌里读，只用于显示，改邮箱在 CausallyID 账号设置里做。
 - **会话**：访问令牌 1 小时，刷新令牌 30 天（滑动）；刷新失败（`invalid_grant`）或后端 401 时清掉本机令牌回登录页。不再有邮件确认 / 重置链接与 App Link（原 Supabase 邮件回调已废弃，见 `docs/devops/email-callback.md`）。
 
 ## 后端（Cloudflare Worker）

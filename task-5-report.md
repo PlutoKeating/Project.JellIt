@@ -152,3 +152,60 @@ git diff --check
 - GitHub Actions 的 `npm run test:workers` 尚未实际运行；本机 `npm ci --dry-run --ignore-scripts` 能解析锁文件（`workerd 1.20260815.1`），但完整二进制下载仍未在本机完成。CI/干净环境需要能访问 npm registry 的 `@cloudflare/workerd-linux-64` tarball。本机验证仍使用顶层 workerd 的临时软链（不入库）。
 - 没有对真实 Cloudflare 生产 D1/R2/DO 执行迁移或删除；证据来自本地 workerd/Miniflare。
 - 删除循环最多 6 轮；若屏障写入/删除持续竞争会返回 503 并保留屏障，需要人工重试，不会静默放过孤儿对象。
+
+---
+
+# Task 5 复审第三轮（D1 参数上限、原子复查、并发 token）
+
+## RED（修复前实测）
+
+```bash
+cd backend
+npx vitest run test/d1-index.test.ts test/r2-objects.test.ts test/routes-store.test.ts
+# Tests 4 failed | 64 passed
+```
+
+失败点：
+
+- `purgeObjectIndexes` 对 205 个键只发一条 `IN (...)`，绑定参数 206 个；测试看到 1 次调用、参数数超过 100。
+- 上传 post-check 是“先读索引行、再读屏障”两条查询；交错测试中旧实现返回 201。
+- 补偿删除 R2 失败时仍删索引行；测试期望保留指针并返回 `r2_operation_failed`。
+- `beginAccountDeletion` 没有 per-run token；旧 run 的 `finish` 会清掉新 run 的屏障。
+
+（6 轮不稳定上限在旧实现里已存在，新增测试作为回归保护，未列入 RED。）
+
+## GREEN（修复后实测）
+
+```bash
+cd backend
+npm run test:workers
+# Test Files 1 passed (1), Tests 13 passed (13)
+
+npx vitest run test/routes-store.test.ts test/r2-objects.test.ts test/d1-index.test.ts test/integration.test.ts
+# Test Files 4 passed (4), Tests 73 passed (73)
+
+npm test
+# Test Files 29 passed (29), Tests 248 passed (248)
+
+npm run typecheck
+# tsc --noEmit，无输出，退出 0
+
+cd ..
+git diff --check
+# 无输出
+```
+
+修复：
+
+1. `purgeObjectIndexes` 按每块 90 个键分块（+1 个 sub_hash），测试直接断言每次 bind <= 100 且 205 行全删。
+2. 上传 post-check 改为单条 `liveReservedObject` SQL：同时要求 `deleted_at IS NULL` 且 `NOT EXISTS` 屏障；交错测试中旧实现 201，新实现 `account_deleting`。
+3. `beginAccountDeletion` 返回随机 token；`finish` / `markAccountDeletionFailed` 都带 `WHERE token = ?`。`0004` 迁移补 `token` 列；重叠删除测试证明旧 run 不能清掉/覆盖新 run。
+4. 补偿删除 R2 失败时保留 `object_index` 行，返回 `StorageError('r2_operation_failed')`（路由 503）；R2 对象与索引指针都还在，重试可枚举。
+5. 6 轮键集不稳定测试：触发器每轮新增对象键，路由 503、屏障保留、上传 409。
+6. `failure_stage: domain_store`、`users.nickname` 文档已更新；`deploy-backend.yml` 增加 `environment: production` + `wrangler d1 migrations apply jellit --remote`，先迁移再 deploy。
+
+## 仍未验证 / 剩余风险
+
+- 生产 Cloudflare / GitHub Actions 未实际运行；`wrangler d1 migrations apply` 步骤和 CI 的 `test:workers` 只做了本地验证与配置。
+- 本机嵌套 workerd 二进制下载仍未完成；`npm run test:workers` 依赖顶层 workerd 的临时软链（不入库）。干净环境需 `npm ci` 能下载 `@cloudflare/workerd-linux-64@1.20260815.1`。
+- **Worker 在 R2 put 成功之后、post-check 完成之前被终止**：若此时并发删除已清掉索引行，R2 对象会失去唯一指针，屏障/重试枚举不到。当前不做假保证；长期修复列入 Task 8 的 tombstone/R2 生命周期规则。

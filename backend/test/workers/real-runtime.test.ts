@@ -179,6 +179,7 @@ describe('真实 D1（migrations 0000+0001+0002）', () => {
       '0001_meta.sql',
       '0002_usage_log_scoped_event.sql',
       '0003_account_deletion_barriers.sql',
+      '0004_account_deletion_barrier_tokens.sql',
     ]);
   });
 

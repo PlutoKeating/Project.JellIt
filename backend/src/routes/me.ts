@@ -66,8 +66,9 @@ me.delete('/data', async (c) => {
     );
   }
 
+  let token: string;
   try {
-    await beginAccountDeletion(db, userId);
+    ({ token } = await beginAccountDeletion(db, userId));
   } catch (err) {
     return c.json(
       partialDeletion(
@@ -84,7 +85,7 @@ me.delete('/data', async (c) => {
     out = await c.get('hub').deleteAllData();
   } catch (err) {
     const message = `事项数据删除未完成，附件尚未清理：${(err as Error).message}`;
-    await markAccountDeletionFailed(db, userId, message).catch(() => {});
+    await markAccountDeletionFailed(db, userId, token, message).catch(() => {});
     return c.json(partialDeletion({ commitments: 0, signals: 0, keys: 0, indexRows: 0 }, 'domain_store', message), 503);
   }
 
@@ -102,7 +103,7 @@ me.delete('/data', async (c) => {
       }
       indexRows += await asD1(() => purgeObjectIndexes(db, userId, result.keys));
       if ((await asD1(() => countObjectIndexes(db, userId))) === 0) {
-        await asD1(() => finishAccountDeletion(db, userId));
+        await asD1(() => finishAccountDeletion(db, userId, token));
         return c.json({
           deleted_commitments: out.deleted_commitments,
           deleted_signals: out.deleted_signals,
@@ -121,7 +122,7 @@ me.delete('/data', async (c) => {
       stage === 'd1'
         ? '已删除事项与信号；D1 对象索引清理未完成，R2 对象可能未全部删除，请稍后重试。'
         : '已删除事项与信号；R2 对象删除未完成（对象存储不可用），请稍后重试。';
-    await markAccountDeletionFailed(db, userId, message).catch(() => {});
+    await markAccountDeletionFailed(db, userId, token, message).catch(() => {});
     return c.json(
       partialDeletion(
         { commitments: out.deleted_commitments, signals: out.deleted_signals, keys: keys.size, indexRows },

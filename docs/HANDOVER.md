@@ -24,7 +24,7 @@
 ---
 
 > 📌 **已发版功能增量（2026-08-28，v0.1.5 已发布）**：
-> - **资料/设置**：`我的` 页资料卡（昵称+邮箱）+ 齿轮进入 `SettingsScreen`（分组：改昵称 / 改邮箱 / 改密码）；后端新增 `GET/PUT /v1/me/profile`（昵称存 `users.nickname`，非唯一）；邮箱改经 `auth.updateUser` 触发确认邮件并回跳 App。
+> - **资料/设置**：`我的` 页资料卡（昵称+邮箱）+ 齿轮进入 `SettingsScreen`（分组：改昵称 / 改邮箱 / 改密码）；后端新增 `GET/PUT /v1/me/profile`（昵称现存每用户 DO 的 `meta`，非唯一；旧版 `users.nickname` 已随 edge 迁移废弃）；邮箱改经 `auth.updateUser` 触发确认邮件并回跳 App。
 > - **邮件回调（App Link）**：根因=Supabase **Site URL=`http://localhost:3000`**。Site URL 已改 `https://j-nify.arr2018.dpdns.org` + 加 Additional Redirect URL；App 用 `app_links`+`verifyOTP` 接收；App Link 校验指纹（真实值）在 `website/public/.well-known/assetlinks.json`（`9d9018a5…369d6b3`）。详见 `docs/devops/email-callback.md`。
 > - **会话 30 天**：`main.dart` 显式 `autoRefreshToken/persistSession`；`AuthGate` 启动 `refreshSession()` 滑动重置；服务端 Inactivity timeout=720h / 关 time-box（后台人工步骤，Pro+，已完成）。
 > - **SafeArea**：`HomeShell` body 包 `SafeArea` 避开刘海/状态栏。「隐私说明」「关于」改 `ExpansionTile` 默认折叠。登录/注册密码框加显示明文眼睛。
@@ -150,6 +150,20 @@ curl -sS -b "jnify_admin=<cookie>" -X POST \
 ```
 
 `/admin/api/meta` 会返回 `configBackfill.needs_backfill`，当 `admin_config` 为空且 `JNIFY_DATA_*` 仍配置时 Worker 也会打 warning。导出的响应包含 `imported` / `skipped` / `missing`：`missing` 表示旧库也没有该 key，需要人工在 admin 面板重填。
+
+### 6.2 部署前置：先应用 D1 迁移
+
+`DELETE /v1/me/data` 的删除屏障在 `migrations/0003_account_deletion_barriers.sql`，并发删除 token 在 `0004_account_deletion_barrier_tokens.sql`。部署顺序必须是：
+
+```bash
+cd backend
+npx wrangler d1 migrations apply jellit --remote
+npx wrangler deploy
+```
+
+`.github/workflows/deploy-backend.yml` 已在生产 `environment: production` 下加入 `wrangler d1 migrations apply jellit --remote`，先迁移再 deploy。手工部署时同样先迁移；没有 0003 时上传/删除会因缺表失败关闭，不要跳过。
+
+**已知残留风险**：上传在“R2 put 成功”和“post-check 提交”之间如果被 Worker 终止，R2 里会留下一个索引行已不存在的孤儿对象；屏障和重试都枚举不到它。长期修复是 Task 8 的账号级 tombstone + R2 生命周期规则（按前缀过期），当前只记录、不声称已覆盖。
 
 ---
 

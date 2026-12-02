@@ -420,6 +420,46 @@ describe('Worker 路由与每用户 store', () => {
     sqlite.close();
   });
 
+  it('键集 6 轮不稳定时 503，屏障保留且上传继续 409', async () => {
+    const { sqlite, d1 } = openMigratedD1();
+    const bucket = new MemoryBucket();
+    env = { ...env, DB: d1 as unknown as D1Database, JELLIT_OBJECTS: bucket as unknown as R2Bucket } as Env;
+    app = makeApp(env);
+
+    await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([1]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    const hash = await subHash(SUB);
+    sqlite.exec(`
+      CREATE TRIGGER grow_object_index
+      AFTER UPDATE OF deleted_at ON object_index
+      WHEN NEW.deleted_at IS NOT NULL AND NEW.sub_hash = '${hash}'
+      BEGIN
+        INSERT INTO object_index (sub_hash, object_key, kind, bytes, sha256, created_at, deleted_at)
+        VALUES ('${hash}', 'u/${hash}/attachments/g' || hex(randomblob(4)), 'attachments', 1, '${'a'.repeat(64)}', 1, NULL);
+      END;
+    `);
+
+    const deleted = await call('/v1/me/data', { method: 'DELETE' });
+    expect(deleted.status).toBe(503);
+    const body = (await deleted.json()) as Record<string, unknown>;
+    expect(body.failure_stage).toBe('object_storage');
+    const barrier = sqlite
+      .prepare('SELECT 1 AS present FROM account_deletion_barriers WHERE sub_hash = ?')
+      .get(hash);
+    expect(barrier).toBeDefined();
+
+    const blocked = await call('/v1/attachments', {
+      method: 'POST',
+      body: new Uint8Array([2]),
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(blocked.status).toBe(409);
+    sqlite.close();
+  });
+
   it('D1 运营失败返回 503 d1，并保留删除屏障', async () => {
     const { sqlite, d1 } = openMigratedD1();
     const failingD1 = {

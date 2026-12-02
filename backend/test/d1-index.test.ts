@@ -25,6 +25,7 @@ import {
   markAccountDeletionFailed,
   markDeleted,
   pendingDeletionBacklog,
+  purgeObjectIndexes,
   putDueWindow,
   putObject,
   registerDevice,
@@ -43,6 +44,7 @@ const MIGRATIONS = [
   '0001_meta.sql',
   '0002_usage_log_scoped_event.sql',
   '0003_account_deletion_barriers.sql',
+  '0004_account_deletion_barrier_tokens.sql',
 ].map((name) =>
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'),
 );
@@ -202,6 +204,7 @@ describe('D1 迁移：跨用户索引与管理元数据', () => {
       'started_at',
       'updated_at',
       'last_error',
+      'token',
     ]);
 
     // Task 1 的表仍在，由 0001 消费而不是重定义。
@@ -523,12 +526,12 @@ describe('账号删除屏障', () => {
       sha256: SHA,
     };
 
-    await beginAccountDeletion(db, sub, 1_000);
+    const first = await beginAccountDeletion(db, sub, 1_000);
     expect(await accountDeletionBlocked(db, sub)).toBe(true);
     expect(await reserveObject(db, sub, object)).toBe(false);
     expect(count(sqlite, 'object_index')).toBe(0);
 
-    await finishAccountDeletion(db, sub);
+    await finishAccountDeletion(db, sub, first.token);
     expect(await accountDeletionBlocked(db, sub)).toBe(false);
     expect(await reserveObject(db, sub, object)).toBe(true);
     expect(count(sqlite, 'object_index')).toBe(1);
@@ -544,8 +547,8 @@ describe('账号删除屏障', () => {
   it('失败态保留屏障，重试 begin 会清掉 last_error 但仍保持阻塞', async () => {
     const { sqlite, db } = fresh();
     const sub = 'barrier-failed';
-    await beginAccountDeletion(db, sub, 1_000);
-    await markAccountDeletionFailed(db, sub, 'r2 down', 2_000);
+    const first = await beginAccountDeletion(db, sub, 1_000);
+    await markAccountDeletionFailed(db, sub, first.token, 'r2 down', 2_000);
     expect(await accountDeletionBlocked(db, sub)).toBe(true);
     const failed = sqlite
       .prepare('SELECT state, last_error FROM account_deletion_barriers WHERE sub_hash = ?')
@@ -558,6 +561,56 @@ describe('账号删除屏障', () => {
       .get(await subHash(sub));
     expect(retried).toEqual({ state: 'deleting', last_error: null, started_at: 3_000 });
     expect(await accountDeletionBlocked(db, sub)).toBe(true);
+  });
+
+  it('并发删除：旧 token 不能清除新屏障，也不能覆盖新错误', async () => {
+    const { db } = fresh();
+    const sub = 'barrier-overlap';
+    const first = await beginAccountDeletion(db, sub, 1_000);
+    const second = await beginAccountDeletion(db, sub, 2_000);
+    expect(first.token).not.toBe(second.token);
+
+    await markAccountDeletionFailed(db, sub, first.token, 'old run failed', 1_500);
+    expect(await accountDeletionBlocked(db, sub)).toBe(true);
+
+    await finishAccountDeletion(db, sub, first.token);
+    expect(await accountDeletionBlocked(db, sub)).toBe(true);
+
+    await finishAccountDeletion(db, sub, second.token);
+    expect(await accountDeletionBlocked(db, sub)).toBe(false);
+  });
+});
+
+describe('对象索引批量清理', () => {
+  it('205 个键按 <=100 绑定参数分块删除，不触发 D1 参数上限', async () => {
+    const { sqlite, db } = fresh();
+    const sub = 'chunked-purge';
+    const hash = await subHash(sub);
+    const keys = Array.from({ length: 205 }, (_, i) => `u/${hash}/attachments/${i}`);
+    const insert = sqlite.prepare(
+      'INSERT INTO object_index (sub_hash, object_key, kind, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    for (const key of keys) insert.run(hash, key, 'attachments', 1, SHA, 1);
+
+    const bound: number[] = [];
+    const tracked = {
+      prepare(sql: string) {
+        const statement = db.prepare(sql);
+        return {
+          bind(...args: unknown[]) {
+            bound.push(args.length);
+            return statement.bind(...args);
+          },
+        };
+      },
+      batch: db.batch.bind(db),
+    };
+
+    expect(await purgeObjectIndexes(tracked as never, sub, keys)).toBe(205);
+    expect(bound.length).toBeGreaterThan(1);
+    expect(bound.every((count) => count <= 100)).toBe(true);
+    const left = sqlite.prepare('SELECT count(*) AS n FROM object_index').get() as { n: number };
+    expect(Number(left.n)).toBe(0);
   });
 });
 

@@ -7,7 +7,6 @@
 // 删除先查索引再删 R2，最后软删索引；重放安全。
 import { subHash } from '../lib/causally';
 import {
-  accountDeletionBlocked,
   deleteIndexes,
   listObjects,
   reserveObject,
@@ -166,8 +165,8 @@ export async function putAttachment(
     await bucket.put(key, body, { httpMetadata: { contentType } });
     objectWritten = true;
 
-    const row = await findIndexedObject(db, hash, key);
-    if ((await accountDeletionBlocked(db, sub)) || !row) {
+    const row = await liveReservedObject(db, hash, key);
+    if (!row) {
       await bucket.delete(key);
       objectWritten = false;
       throw new StorageError('account_deleting', 'account deletion in progress');
@@ -183,17 +182,21 @@ export async function putAttachment(
       contentType,
     };
   } catch (err) {
+    let compensationFailed = false;
     if (objectWritten) {
       try {
         await bucket.delete(key);
+        objectWritten = false;
       } catch (cleanupErr) {
+        compensationFailed = true;
         console.error('attachment object compensation delete failed', {
           objectKey: key,
           error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
         });
       }
     }
-    if (reserved) {
+    // R2 对象没删掉时保留索引行：它是重试/删除消费者唯一能找到该对象的指针。
+    if (!objectWritten && reserved) {
       try {
         await db
           .prepare('DELETE FROM object_index WHERE sub_hash = ? AND object_key = ?')
@@ -205,6 +208,9 @@ export async function putAttachment(
           error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
         });
       }
+    }
+    if (compensationFailed) {
+      throw new StorageError('r2_operation_failed', `attachment compensation delete failed: ${(err as Error).message}`);
     }
     throw err;
   }
@@ -303,6 +309,25 @@ async function findIndexedObject(
     .prepare(
       `SELECT ${OBJECT_COLUMNS} FROM object_index
        WHERE sub_hash = ? AND object_key = ?${includeDeleted ? '' : ' AND deleted_at IS NULL'}`,
+    )
+    .bind(hash, key)
+    .first<ObjectRow>();
+  return row ?? null;
+}
+
+/**
+ * 上传提交后的原子复查：同一条 SQL 同时要求“索引行仍存活”且“没有删除屏障”。
+ * 拆成两次查询会留下 row 读成功、删除完成后 barrier 读为 false 的窗口。
+ */
+async function liveReservedObject(db: MetaDb, hash: string, key: string): Promise<ObjectRow | null> {
+  const row = await db
+    .prepare(
+      `SELECT oi.sub_hash, oi.object_key, oi.kind, oi.bytes, oi.sha256, oi.created_at, oi.deleted_at
+       FROM object_index oi
+       WHERE oi.sub_hash = ? AND oi.object_key = ? AND oi.deleted_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM account_deletion_barriers b WHERE b.sub_hash = oi.sub_hash
+         )`,
     )
     .bind(hash, key)
     .first<ObjectRow>();

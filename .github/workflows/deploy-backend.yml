@@ -19,6 +19,8 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # 生产部署门：main push 或手动 dispatch 才进入；有 environment 保护规则时在此等待审批。
+    environment: production
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +40,16 @@ jobs:
       - name: Build website
         working-directory: website
         run: npm ci && npm run build
+
+      # 0003/0004 是附件删除屏障；没有它们时 DELETE /v1/me/data 与上传都会失败关闭。
+      # 必须先迁移再部署，避免 Worker 先读到未升级的 D1 schema。
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply jellit --remote
+          workingDirectory: backend
 
       # CI 已跑 test/typecheck；部署 job 精简为直接上线。
       # 运行期 secrets（JNIFY_DATA_URL / JNIFY_DATA_KEY / LLM_API_KEY 等）在 CF Dashboard
