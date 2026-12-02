@@ -150,6 +150,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('jell 表示事情与计划渐渐清晰、成形'), findsOneWidget);
       expect(find.textContaining('只留在 JellIt'), findsOneWidget);
+      expect(
+        find.textContaining('JellIt 曾用名 J-nify；Jennifer 的名字与产品承诺保留。'),
+        findsOneWidget,
+      );
 
       await tester.ensureVisible(find.text('隐私说明'));
       await tester.tap(find.text('隐私说明'));

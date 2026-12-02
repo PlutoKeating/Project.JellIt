@@ -208,6 +208,8 @@ class _MeScreenState extends State<MeScreen> {
                         children: [
                           const Text('JellIt 是产品的名字：jell 表示事情与计划渐渐清晰、成形，J 保留「P 人一点一点变 J」的意思，It 与 SayIt、GleanIt 一起构成 eWave 产品系列。'),
                           const SizedBox(height: 8),
+                          const Text('JellIt 曾用名 J-nify；Jennifer 的名字与产品承诺保留。'),
+                          const SizedBox(height: 8),
                           const Text('Jennifer 是这款 App 里的智能体，也是品牌吉祥物，是一位懂 P 人的 J 人助理。她的人格、对话方式与私有记忆只留在 JellIt。'),
                           const SizedBox(height: 12),
                           const Text('“不急，但我帮您盯着。”'),
