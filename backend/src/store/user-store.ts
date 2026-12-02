@@ -8,11 +8,12 @@ import {
   ConflictError,
   NotFoundError,
   appendEvent,
-  hashContent,
   replayEvent,
   timestamp,
   timestampOrNull,
   type BehaviorAuthority,
+  type BehaviorEventSpec,
+  type BehaviorScope,
   type BehaviorSource,
   type DbStorage,
   type EventResult,
@@ -78,6 +79,7 @@ export interface EventMeta {
   occurredAt?: string | Date;
   authority?: BehaviorAuthority;
   behaviorSource?: BehaviorSource;
+  scope?: BehaviorScope;
 }
 
 export interface CaptureInput extends EventMeta {
@@ -133,6 +135,7 @@ export interface CreateNudgeInput extends EventMeta {
 }
 
 export interface DecideInput extends EventMeta {
+  decisionId?: string;
   itemId: string;
   decision: string;
   reason?: string;
@@ -141,6 +144,7 @@ export interface DecideInput extends EventMeta {
 }
 
 export interface FeedbackInput extends EventMeta {
+  feedbackId?: string;
   decisionId?: string | null;
   feedbackType?: string;
   rating?: number | null;
@@ -247,7 +251,9 @@ function serializeSource(source: BehaviorSource | undefined): string | null {
 
 function sourceAsBehaviorSource(source: SourceIdentity | undefined): BehaviorSource | undefined {
   if (!source) return undefined;
-  return source.revision === undefined ? { objectId: source.id } : { objectId: source.id, revision: source.revision };
+  const out: BehaviorSource = { type: source.type, objectId: source.id };
+  if (source.revision !== undefined) out.revision = source.revision;
+  return out;
 }
 
 export class UserStore {
@@ -267,24 +273,49 @@ export class UserStore {
     const title = input.title?.trim() || values.title;
     const dueAt = timestampOrNull(input.dueAt ?? null);
     const eventSource = input.behaviorSource ?? sourceAsBehaviorSource(input.source);
-    const contentHash = hashContent({
+    // 生效聚合 ID 必须在幂等摘要之前确定：带返回 ID 的重试命中，省略后重新生成则冲突。
+    const itemId = input.itemId ?? crypto.randomUUID();
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'item',
+      aggregateId: itemId,
       kind: 'item.created',
-      rawText,
-      sourceType: values.sourceType,
-      category: values.category,
-      dueAt,
-      estMinutes: values.estMinutes,
-      title,
-      source: input.source ?? null,
-      behaviorSource: eventSource ?? null,
-    });
+      authority: input.authority ?? 'user_behavior',
+      occurredAt: input.occurredAt,
+      source: eventSource,
+      scope: input.scope,
+      payload: {
+        item_id: itemId,
+        category: values.category,
+        status: values.status,
+        source_type: values.sourceType,
+        due_at: dueAt,
+        importance: values.importance,
+        urgency: values.urgency,
+        abandon_cost: values.abandonCost,
+        est_minutes: values.estMinutes,
+      },
+      content: {
+        rawText,
+        title,
+        sourceType: values.sourceType,
+        category: values.category,
+        dueAt,
+        estMinutes: values.estMinutes,
+        source: input.source ?? null,
+      },
+      result: { item_id: itemId, status: values.status },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<CaptureData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
+      const replay = replayEvent<{ item_id: string; status: string }>(sql, input.eventId, event);
+      if (replay) {
+        const item = getItem(sql, replay.item_id);
+        if (!item) throw new NotFoundError('item not found');
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item, status: replay.status };
+      }
 
-      const itemId = input.itemId ?? crypto.randomUUID();
       const at = nowIso();
       sql
         .prepare(
@@ -311,32 +342,10 @@ export class UserStore {
         );
 
       if (input.source) upsertSourceLink(sql, itemId, input.source, at);
+      const appended = appendEvent(sql, event);
       const item = getItem(sql, itemId);
       if (!item) throw new Error('capture did not persist item');
-
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'item',
-        aggregateId: itemId,
-        kind: 'item.created',
-        authority: input.authority ?? 'user_behavior',
-        occurredAt: input.occurredAt,
-        source: eventSource,
-        contentHash,
-        payload: {
-          title: item.title,
-          category: item.category,
-          status: item.status,
-          source_type: item.source_type,
-          due_at: item.due_at,
-          importance: item.importance,
-          urgency: item.urgency,
-          abandon_cost: item.abandon_cost,
-          est_minutes: item.est_minutes,
-        },
-        result: { item, status: item.status },
-      });
-      return { ...event, item, status: item.status };
+      return { ...appended, item, status: values.status };
     });
   }
 
@@ -344,12 +353,33 @@ export class UserStore {
     const patch = normalizePatch(input.patch);
     const keys = Object.keys(patch);
     if (!keys.length) throw new BadRequestError('nothing to update');
-    const contentHash = hashContent({ kind: 'item.updated', itemId: input.itemId, patch, behaviorSource: input.behaviorSource ?? null });
+    const payload: Record<string, unknown> = { item_id: input.itemId };
+    for (const key of keys) {
+      if (key !== 'raw_text' && key !== 'updated_at') payload[key] = patch[key];
+    }
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'item',
+      aggregateId: input.itemId,
+      kind: 'item.updated',
+      authority: input.authority ?? 'user_behavior',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload,
+      content: patch,
+      result: { item_id: input.itemId },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<UpdateData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
+      const replay = replayEvent<{ item_id: string }>(sql, input.eventId, event);
+      if (replay) {
+        const item = getItem(sql, replay.item_id);
+        return item
+          ? { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, item }
+          : { item: null };
+      }
 
       const before = getItem(sql, input.itemId);
       if (!before) return { item: null };
@@ -363,48 +393,35 @@ export class UserStore {
       const item = getItem(sql, input.itemId);
       if (!item) throw new Error('update did not persist item');
 
-      const payload: Record<string, unknown> = { item_id: input.itemId };
-      for (const key of keys) {
-        if (key !== 'raw_text' && key !== 'updated_at') payload[key] = patch[key];
-      }
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'item',
-        aggregateId: input.itemId,
-        kind: 'item.updated',
-        authority: input.authority ?? 'user_behavior',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        contentHash,
-        payload,
-        result: { item },
-      });
-      return { ...event, item };
+      const appended = appendEvent(sql, event);
+      return { ...appended, item };
     });
   }
 
   deleteItem(input: DeleteItemInput): DeleteItemResult {
-    const contentHash = hashContent({ kind: 'item.deleted', itemId: input.itemId, behaviorSource: input.behaviorSource ?? null });
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'item',
+      aggregateId: input.itemId,
+      kind: 'item.deleted',
+      authority: input.authority ?? 'user_behavior',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      tombstone: true,
+      result: { item_id: input.itemId, status: 'deleted' },
+    };
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<DeleteData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
+      const replay = replayEvent<{ item_id: string; status: string }>(sql, input.eventId, event);
+      if (replay) {
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, deleted: true };
+      }
       if (!getItem(sql, input.itemId)) return { deleted: false };
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'item',
-        aggregateId: input.itemId,
-        kind: 'item.deleted',
-        authority: input.authority ?? 'user_behavior',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        tombstone: true,
-        contentHash,
-        result: { deleted: true },
-      });
+      const appended = appendEvent(sql, event);
       sql.prepare('DELETE FROM items WHERE id = ?').run(input.itemId);
-      return { ...event, deleted: true };
+      return { ...appended, deleted: true };
     });
   }
 
@@ -415,24 +432,50 @@ export class UserStore {
     const fitScore = input.fitScore === undefined || input.fitScore === null ? null : Number(input.fitScore);
     if (fitScore !== null && !Number.isFinite(fitScore)) throw new BadRequestError('fitScore must be a number');
     const status = input.status ?? 'served';
-    const contentHash = hashContent({
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'window',
+      aggregateId: windowId,
       kind: 'window.created',
-      itemId: input.itemId,
-      windowId: input.windowId ?? null,
-      contextId: input.contextId ?? null,
-      startAt,
-      endAt,
-      fitScore,
-      reasonCode: input.reasonCode,
-      reasonText: input.reasonText,
-      status,
-    });
+      authority: input.authority ?? 'system_fact',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload: {
+        item_id: input.itemId,
+        context_id: input.contextId ?? null,
+        window_start: startAt,
+        window_end: endAt,
+        fit_score: fitScore,
+        reason_code: input.reasonCode,
+        reason_text: input.reasonText,
+        status,
+      },
+      content: {
+        itemId: input.itemId,
+        contextId: input.contextId ?? null,
+        windowStart: startAt,
+        windowEnd: endAt,
+        fitScore,
+        reasonCode: input.reasonCode,
+        reasonText: input.reasonText,
+        status,
+      },
+      result: { window_id: windowId, item_id: input.itemId },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<WindowData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
-      if (!getItem(sql, input.itemId)) throw new NotFoundError('item not found');
+      const replay = replayEvent<{ window_id: string; item_id: string }>(sql, input.eventId, event);
+      if (replay) {
+        const window = getWindow(sql, replay.window_id);
+        if (!window) throw new NotFoundError('window not found');
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, window };
+      }
+
+      const item = getItem(sql, input.itemId);
+      if (!item) throw new NotFoundError('item not found');
+      if (TERMINAL_STATUSES.has(item.status)) throw new ConflictError(`item is already terminal: ${item.status}`);
 
       const at = nowIso();
       sql
@@ -445,28 +488,8 @@ export class UserStore {
       const window = getWindow(sql, windowId);
       if (!window) throw new Error('openWindow did not persist window');
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'window',
-        aggregateId: windowId,
-        kind: 'window.created',
-        authority: input.authority ?? 'system_fact',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        contentHash,
-        payload: {
-          item_id: input.itemId,
-          context_id: input.contextId ?? null,
-          window_start: startAt,
-          window_end: endAt,
-          fit_score: fitScore,
-          reason_code: input.reasonCode,
-          reason_text: input.reasonText,
-          status,
-        },
-        result: { window },
-      });
-      return { ...event, window };
+      const appended = appendEvent(sql, event);
+      return { ...appended, window };
     });
   }
 
@@ -475,24 +498,44 @@ export class UserStore {
     const nudgeId = input.nudgeId ?? crypto.randomUUID();
     const intensity = Number.isFinite(Number(input.intensity)) ? Number(input.intensity) : 1;
     const scheduledAt = timestampOrNull(input.scheduledAt ?? null);
-    const contentHash = hashContent({
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'nudge',
+      aggregateId: nudgeId,
       kind: 'nudge.created',
-      itemId: input.itemId,
-      nudgeId: input.nudgeId ?? null,
-      windowId: input.windowId ?? null,
-      channel: input.channel,
-      title: input.title,
-      body: input.body,
-      intensity,
-      options: input.options,
-      scheduledAt,
-    });
+      authority: input.authority ?? 'system_fact',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload: {
+        item_id: input.itemId,
+        window_id: input.windowId ?? null,
+        channel: input.channel,
+        intensity,
+      },
+      content: {
+        itemId: input.itemId,
+        windowId: input.windowId ?? null,
+        channel: input.channel,
+        title: input.title,
+        body: input.body,
+        intensity,
+        options: input.options,
+        scheduledAt,
+      },
+      result: { nudge_id: nudgeId, item_id: input.itemId },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<NudgeData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
-      if (!getItem(sql, input.itemId)) throw new NotFoundError('item not found');
+      const replay = replayEvent<{ nudge_id: string; item_id: string }>(sql, input.eventId, event);
+      if (replay) {
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, nudgeId: replay.nudge_id };
+      }
+
+      const item = getItem(sql, input.itemId);
+      if (!item) throw new NotFoundError('item not found');
+      if (TERMINAL_STATUSES.has(item.status)) throw new ConflictError(`item is already terminal: ${item.status}`);
 
       const at = nowIso();
       sql
@@ -519,24 +562,8 @@ export class UserStore {
         );
       });
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'nudge',
-        aggregateId: nudgeId,
-        kind: 'nudge.created',
-        authority: input.authority ?? 'system_fact',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        contentHash,
-        payload: {
-          item_id: input.itemId,
-          window_id: input.windowId ?? null,
-          channel: input.channel,
-          intensity,
-        },
-        result: { nudgeId },
-      });
-      return { ...event, nudgeId };
+      const appended = appendEvent(sql, event);
+      return { ...appended, nudgeId };
     });
   }
 
@@ -544,25 +571,44 @@ export class UserStore {
     const status = STATUS[input.decision];
     if (!status) throw new BadRequestError(`invalid decision: ${input.decision}`);
     const reason = input.reason ?? '';
-    const contentHash = hashContent({
+    const decisionId = input.decisionId ?? crypto.randomUUID();
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'decision',
+      aggregateId: decisionId,
       kind: 'decision.recorded',
-      itemId: input.itemId,
-      decision: input.decision,
-      reason,
-      nudgeId: input.nudgeId ?? null,
-      optionId: input.optionId ?? null,
-    });
+      authority: input.authority ?? 'user_behavior',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload: { item_id: input.itemId, decision: input.decision, reason, status },
+      content: {
+        itemId: input.itemId,
+        decision: input.decision,
+        reason,
+        nudgeId: input.nudgeId ?? null,
+        optionId: input.optionId ?? null,
+      },
+      result: { decision_id: decisionId, item_id: input.itemId, status },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<DecideData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
+      const replay = replayEvent<{ decision_id: string; item_id: string; status: string }>(sql, input.eventId, event);
+      if (replay) {
+        return {
+          eventId: replay.eventId,
+          cursor: replay.cursor,
+          revision: replay.revision,
+          status: replay.status,
+          decisionId: replay.decision_id,
+        };
+      }
 
       const item = getItem(sql, input.itemId);
       if (!item) throw new NotFoundError('item not found');
       if (TERMINAL_STATUSES.has(item.status)) throw new ConflictError(`item is already terminal: ${item.status}`);
 
-      const decisionId = crypto.randomUUID();
       const now = new Date();
       const at = now.toISOString();
       sql
@@ -591,19 +637,8 @@ export class UserStore {
           .run(status, input.decision === 'now' || input.decision === 'drop' ? at : null, input.itemId);
       }
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'decision',
-        aggregateId: decisionId,
-        kind: 'decision.recorded',
-        authority: input.authority ?? 'user_behavior',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        contentHash,
-        payload: { item_id: input.itemId, decision: input.decision, reason, status },
-        result: { status, decisionId },
-      });
-      return { ...event, status, decisionId };
+      const appended = appendEvent(sql, event);
+      return { ...appended, status, decisionId };
     });
   }
 
@@ -612,20 +647,33 @@ export class UserStore {
     const rating = input.rating === undefined || input.rating === null ? null : Number(input.rating);
     if (rating !== null && !Number.isFinite(rating)) throw new BadRequestError('rating must be a number');
     const comment = input.comment ?? null;
-    const contentHash = hashContent({
+    const feedbackId = input.feedbackId ?? crypto.randomUUID();
+    const event: BehaviorEventSpec = {
+      eventId: input.eventId,
+      aggregateType: 'feedback',
+      aggregateId: feedbackId,
       kind: 'feedback.recorded',
-      decisionId: input.decisionId ?? null,
-      feedbackType,
-      rating,
-      comment,
-    });
+      authority: input.authority ?? 'user_behavior',
+      occurredAt: input.occurredAt,
+      source: input.behaviorSource,
+      scope: input.scope,
+      payload: { decision_id: input.decisionId ?? null, feedback_type: feedbackType, rating, comment },
+      content: { decisionId: input.decisionId ?? null, feedbackType, rating, comment },
+      result: { feedback_id: feedbackId, decision_id: input.decisionId ?? null },
+    };
 
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<FeedbackData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
+      const replay = replayEvent<{ feedback_id: string; decision_id: string | null }>(sql, input.eventId, event);
+      if (replay) {
+        return {
+          eventId: replay.eventId,
+          cursor: replay.cursor,
+          revision: replay.revision,
+          feedbackId: replay.feedback_id,
+        };
+      }
 
-      const feedbackId = crypto.randomUUID();
       const at = nowIso();
       sql
         .prepare(
@@ -634,54 +682,24 @@ export class UserStore {
         )
         .run(feedbackId, input.decisionId ?? null, feedbackType, rating, comment, at);
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'feedback',
-        aggregateId: feedbackId,
-        kind: 'feedback.recorded',
-        authority: input.authority ?? 'user_behavior',
-        occurredAt: input.occurredAt,
-        source: input.behaviorSource,
-        contentHash,
-        payload: { decision_id: input.decisionId ?? null, feedback_type: feedbackType, rating, comment },
-        result: { feedbackId },
-      });
-      return { ...event, feedbackId };
+      const appended = appendEvent(sql, event);
+      return { ...appended, feedbackId };
     });
   }
 
   recordDelivery(input: DeliveryInput): DeliveryResult {
     const status = input.status ?? 'delivered';
     if (!DELIVERY_STATUSES.has(status)) throw new BadRequestError(`invalid delivery status: ${status}`);
-    const contentHash = hashContent({
-      kind: status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered',
-      nudgeId: input.nudgeId,
-      status,
-      channel: input.channel ?? null,
-      receiptId: input.receiptId ?? null,
-    });
-
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<DeliveryData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
-
       const nudge = sql
         .prepare('SELECT id, channel, item_id FROM nudges WHERE id = ?')
         .get<{ id: string; channel: string; item_id: string }>(input.nudgeId);
       if (!nudge) throw new NotFoundError('nudge not found');
 
       const occurredAt = input.occurredAt === undefined ? nowIso() : timestamp(input.occurredAt);
-      if (status === 'delivered') {
-        sql.prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?) WHERE id = ?').run(occurredAt, input.nudgeId);
-      } else if (status === 'opened') {
-        sql
-          .prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?), opened_at = COALESCE(opened_at, ?) WHERE id = ?')
-          .run(occurredAt, occurredAt, input.nudgeId);
-      }
       const kind = status === 'failed' ? 'nudge.delivery_failed' : status === 'opened' ? 'nudge.opened' : 'nudge.delivered';
-
-      const event = appendEvent(sql, {
+      const event: BehaviorEventSpec = {
         eventId: input.eventId,
         aggregateType: 'nudge',
         aggregateId: input.nudgeId,
@@ -689,16 +707,37 @@ export class UserStore {
         authority: 'delivery_receipt',
         occurredAt,
         source: input.behaviorSource,
-        contentHash,
+        scope: input.scope,
         payload: {
           item_id: nudge.item_id,
           channel: input.channel ?? nudge.channel,
           status,
           receipt_id: input.receiptId ?? null,
         },
-        result: { status },
-      });
-      return { ...event, status };
+        content: {
+          nudgeId: input.nudgeId,
+          status,
+          channel: input.channel ?? null,
+          receiptId: input.receiptId ?? null,
+        },
+        result: { nudge_id: input.nudgeId, status },
+      };
+
+      const replay = replayEvent<{ nudge_id: string; status: string }>(sql, input.eventId, event);
+      if (replay) {
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, status: replay.status };
+      }
+
+      if (status === 'delivered') {
+        sql.prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?) WHERE id = ?').run(occurredAt, input.nudgeId);
+      } else if (status === 'opened') {
+        sql
+          .prepare('UPDATE nudges SET sent_at = COALESCE(sent_at, ?), opened_at = COALESCE(opened_at, ?) WHERE id = ?')
+          .run(occurredAt, occurredAt, input.nudgeId);
+      }
+
+      const appended = appendEvent(sql, event);
+      return { ...appended, status };
     });
   }
 
@@ -708,12 +747,8 @@ export class UserStore {
       throw new BadRequestError('source type and id are required');
     }
     const eventSource = input.behaviorSource ?? sourceAsBehaviorSource(source);
-    const contentHash = hashContent({ kind: 'item.cancelled', source, behaviorSource: eventSource ?? null });
     return this.storage.transaction(() => {
       const sql = this.storage.sql;
-      const replay = replayEvent<CancelData>(sql, input.eventId, contentHash);
-      if (replay) return replay;
-
       const link = sql
         .prepare('SELECT item_id FROM source_links WHERE source_type = ? AND source_id = ?')
         .get<{ item_id: string }>(source.type, source.id);
@@ -721,7 +756,32 @@ export class UserStore {
 
       const item = getItem(sql, link.item_id);
       if (!item) return { cancelled: false };
+
+      // payload 只放稳定的来源身份；previous_status 随状态变化，不能进幂等摘要。
+      const event: BehaviorEventSpec = {
+        eventId: input.eventId,
+        aggregateType: 'item',
+        aggregateId: link.item_id,
+        kind: 'item.cancelled',
+        authority: input.authority ?? 'system_fact',
+        occurredAt: input.occurredAt,
+        source: eventSource,
+        scope: input.scope,
+        payload: {
+          source_type: source.type,
+          source_id: source.id,
+          source_revision: source.revision ?? null,
+        },
+        content: { source },
+        result: { item_id: link.item_id, status: 'cancelled' },
+      };
+
+      const replay = replayEvent<{ item_id: string; status: string }>(sql, input.eventId, event);
+      if (replay) {
+        return { eventId: replay.eventId, cursor: replay.cursor, revision: replay.revision, cancelled: true };
+      }
       if (item.status === 'cancelled') return { cancelled: true };
+      if (item.status === 'done' || item.status === 'abandoned') return { cancelled: false };
 
       const at = nowIso();
       sql
@@ -734,19 +794,8 @@ export class UserStore {
         .prepare("UPDATE nudges SET status = 'cancelled' WHERE item_id = ? AND status = 'scheduled'")
         .run(link.item_id);
 
-      const event = appendEvent(sql, {
-        eventId: input.eventId,
-        aggregateType: 'item',
-        aggregateId: link.item_id,
-        kind: 'item.cancelled',
-        authority: input.authority ?? 'system_fact',
-        occurredAt: input.occurredAt,
-        source: eventSource,
-        contentHash,
-        payload: { previous_status: item.status },
-        result: { cancelled: true },
-      });
-      return { ...event, cancelled: true };
+      const appended = appendEvent(sql, event);
+      return { ...appended, cancelled: true };
     });
   }
 }

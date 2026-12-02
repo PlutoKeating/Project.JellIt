@@ -52,7 +52,8 @@ describe('UserHub domain transactions', () => {
     expect(row?.aggregate_id).toBe(out.item.id);
     expect(row?.revision).toBe(1);
     expect(row?.cursor).toBe(1);
-    expect(String(row?.payload)).toContain('月底还信用卡');
+    expect(String(row?.payload)).toContain('bill');
+    expect(String(row?.payload)).not.toContain('月底还信用卡');
     expect(count(sql, 'outbox')).toBe(1);
 
     const aggregate = sql
@@ -61,15 +62,77 @@ describe('UserHub domain transactions', () => {
     expect(aggregate?.revision).toBe(1);
   });
 
-  it('replays the same event ID and content without creating a second item', () => {
+  it('replays an exact retry with the returned item ID; an omitted ID conflicts', () => {
     const { store, sql } = setup();
     const first = store.capture({ eventId: 'evt-dup', rawText: '交水费', category: 'bill' });
-    const second = store.capture({ eventId: 'evt-dup', rawText: '交水费', category: 'bill' });
+    const second = store.capture({ eventId: 'evt-dup', itemId: first.item.id, rawText: '交水费', category: 'bill' });
 
     expect(second.eventId).toBe('evt-dup');
     expect(second.cursor).toBe(first.cursor);
     expect(second.revision).toBe(first.revision);
     expect(second.item.id).toBe(first.item.id);
+    expect(count(sql, 'items')).toBe(1);
+    expect(count(sql, 'behavior_events')).toBe(1);
+    expect(count(sql, 'outbox')).toBe(1);
+
+    // 省略返回的 ID 会生成新的聚合 ID，不能当作重放。
+    expect(() => store.capture({ eventId: 'evt-dup', rawText: '交水费', category: 'bill' })).toThrow(ConflictError);
+    expect(count(sql, 'items')).toBe(1);
+    expect(count(sql, 'behavior_events')).toBe(1);
+  });
+
+  it('replays decide and feedback exact retries with the returned IDs', () => {
+    const { store, sql } = setup();
+    const captured = store.capture({ eventId: 'evt-retry-capture', rawText: '重试决定' });
+
+    const first = store.decide({ eventId: 'evt-retry-decide', itemId: captured.item.id, decision: 'later' });
+    const second = store.decide({
+      eventId: 'evt-retry-decide',
+      decisionId: first.decisionId,
+      itemId: captured.item.id,
+      decision: 'later',
+    });
+    expect(second.decisionId).toBe(first.decisionId);
+    expect(second.status).toBe(first.status);
+    expect(count(sql, 'decisions')).toBe(1);
+
+    const feedback = store.recordFeedback({ eventId: 'evt-retry-feedback', decisionId: first.decisionId, rating: 5 });
+    const replay = store.recordFeedback({
+      eventId: 'evt-retry-feedback',
+      feedbackId: feedback.feedbackId,
+      decisionId: first.decisionId,
+      rating: 5,
+    });
+    expect(replay.feedbackId).toBe(feedback.feedbackId);
+    expect(count(sql, 'feedback')).toBe(1);
+  });
+
+  it('conflicts when the same event ID changes the aggregate ID, authority or source', () => {
+    const { store, sql } = setup();
+    store.capture({ eventId: 'evt-envelope', itemId: 'item-envelope-a', rawText: '同一件事', category: 'bill' });
+
+    expect(() =>
+      store.capture({ eventId: 'evt-envelope', itemId: 'item-envelope-b', rawText: '同一件事', category: 'bill' }),
+    ).toThrow(ConflictError);
+    expect(() =>
+      store.capture({
+        eventId: 'evt-envelope',
+        itemId: 'item-envelope-a',
+        rawText: '同一件事',
+        category: 'bill',
+        authority: 'system_fact',
+      }),
+    ).toThrow(ConflictError);
+    expect(() =>
+      store.capture({
+        eventId: 'evt-envelope',
+        itemId: 'item-envelope-a',
+        rawText: '同一件事',
+        category: 'bill',
+        source: { type: 'calendar', id: 'cal-envelope', revision: 1 },
+      }),
+    ).toThrow(ConflictError);
+
     expect(count(sql, 'items')).toBe(1);
     expect(count(sql, 'behavior_events')).toBe(1);
     expect(count(sql, 'outbox')).toBe(1);
@@ -168,6 +231,119 @@ describe('UserHub domain transactions', () => {
     expect(sql.prepare('SELECT status, closed_at FROM items WHERE id = ?').get<{ status: string; closed_at: string | null }>(captured.item.id)).toEqual(
       expect.objectContaining({ status: 'done', closed_at: expect.any(String) }),
     );
+  });
+
+  it('carries the source product type in the behavior event source', () => {
+    const { store, sql } = setup();
+    const captured = store.capture({
+      eventId: 'evt-source-type',
+      rawText: '来自日历的事项',
+      source: { type: 'calendar', id: 'cal-type', revision: 3 },
+    });
+
+    const source = JSON.parse(String(event(sql, 'evt-source-type')?.source)) as Record<string, unknown>;
+    expect(source).toMatchObject({ type: 'calendar', objectId: 'cal-type', revision: 3 });
+    expect(JSON.parse(String(captured.item.behavior_source))).toMatchObject({ type: 'calendar', objectId: 'cal-type' });
+  });
+
+  it('does not let a source cancellation rewrite done or abandoned items', () => {
+    const { store, sql } = setup();
+    const before = count(sql, 'behavior_events');
+
+    for (const [decision, expected] of [
+      ['now', 'done'],
+      ['drop', 'abandoned'],
+    ] as const) {
+      const captured = store.capture({
+        eventId: `evt-terminal-source-${decision}`,
+        rawText: `已经${expected}的事项`,
+        source: { type: 'calendar', id: `cal-${decision}`, revision: 1 },
+      });
+      store.decide({ eventId: `evt-terminal-decision-${decision}`, itemId: captured.item.id, decision });
+      const result = store.cancelFromSource({
+        eventId: `evt-terminal-cancel-${decision}`,
+        source: { type: 'calendar', id: `cal-${decision}` },
+      });
+      expect(result).toEqual({ cancelled: false });
+      expect(sql.prepare('SELECT status FROM items WHERE id = ?').get<{ status: string }>(captured.item.id)?.status).toBe(expected);
+    }
+
+    // 两次取消都没有写事件。
+    expect(count(sql, 'behavior_events')).toBe(before + 4);
+  });
+
+  it('rejects new windows and nudges for terminal items', () => {
+    const { store, sql } = setup();
+    const captured = store.capture({ eventId: 'evt-terminal-target', rawText: '已经完成的事项' });
+    store.decide({ eventId: 'evt-terminal-target-done', itemId: captured.item.id, decision: 'now' });
+    const eventsBefore = count(sql, 'behavior_events');
+
+    expect(() =>
+      store.openWindow({
+        eventId: 'evt-terminal-window',
+        itemId: captured.item.id,
+        windowStart: '2026-12-02T09:00:00.000Z',
+        windowEnd: '2026-12-02T11:00:00.000Z',
+        reasonCode: 'manual_window',
+        reasonText: '现在顺手',
+      }),
+    ).toThrow(ConflictError);
+    expect(() =>
+      store.createNudge({
+        eventId: 'evt-terminal-nudge',
+        itemId: captured.item.id,
+        channel: 'push',
+        title: '提醒',
+        body: '正文',
+        options: [{ code: 'now', label: '现在做', actionType: 'none' }],
+      }),
+    ).toThrow(ConflictError);
+
+    expect(count(sql, 'windows')).toBe(0);
+    expect(count(sql, 'nudges')).toBe(0);
+    expect(count(sql, 'behavior_events')).toBe(eventsBefore);
+  });
+
+  it('keeps result_json and behavior payloads free of item text', () => {
+    const { store, sql } = setup();
+    const raw = 'RAW-TEXT-SENTINEL-8b41';
+    const title = 'TITLE-SENTINEL-8b41';
+    const captured = store.capture({ eventId: 'evt-no-text-capture', rawText: raw, title });
+
+    const opened = store.openWindow({
+      eventId: 'evt-no-text-window',
+      itemId: captured.item.id,
+      windowStart: '2026-12-02T09:00:00.000Z',
+      windowEnd: '2026-12-02T11:00:00.000Z',
+      reasonCode: 'manual_window',
+      reasonText: '现在顺手',
+    });
+    const nudged = store.createNudge({
+      eventId: 'evt-no-text-nudge',
+      itemId: captured.item.id,
+      windowId: opened.window.id,
+      channel: 'push',
+      title: '提醒',
+      body: '正文',
+      options: [{ code: 'now', label: '现在做', actionType: 'none' }],
+    });
+    const decided = store.decide({ eventId: 'evt-no-text-decision', itemId: captured.item.id, decision: 'later', reason: '稍后处理' });
+    store.recordFeedback({ eventId: 'evt-no-text-feedback', decisionId: decided.decisionId, comment: '可以' });
+    store.recordDelivery({ eventId: 'evt-no-text-delivery', nudgeId: nudged.nudgeId, status: 'delivered' });
+
+    const rows = sql
+      .prepare('SELECT kind, payload, result_json FROM behavior_events')
+      .all<{ kind: string; payload: string | null; result_json: string | null }>();
+    expect(rows.length).toBeGreaterThanOrEqual(6);
+    for (const row of rows) {
+      expect(row.result_json).not.toBeNull();
+      expect(JSON.stringify(row)).not.toContain(raw);
+      expect(JSON.stringify(row)).not.toContain(title);
+      const result = JSON.parse(String(row.result_json)) as Record<string, unknown>;
+      expect(result).toHaveProperty('revision');
+      expect(JSON.stringify(result)).not.toContain(raw);
+      expect(JSON.stringify(result)).not.toContain(title);
+    }
   });
 
   it('writes window, nudge, decision, feedback and delivery events with monotonic cursors', () => {

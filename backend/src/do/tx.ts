@@ -73,6 +73,8 @@ const AUTHORITIES = new Set<BehaviorAuthority>([
 const AGGREGATE_TYPES = new Set<BehaviorAggregateType>(['item', 'window', 'nudge', 'decision', 'feedback']);
 
 export interface BehaviorSource {
+  /** SourceIdentity.type：事件来自哪个产品/来源，例如 calendar。 */
+  type?: string;
   accountId?: string;
   objectId?: string;
   revision?: number;
@@ -95,8 +97,23 @@ export interface BehaviorEventSpec {
   scope?: BehaviorScope;
   payload?: Record<string, unknown> | null;
   tombstone?: boolean;
-  contentHash: string;
-  result?: unknown;
+  /** 只参与幂等摘要、不落行为事件的领域输入（正文、提醒标题、选项等）。 */
+  content?: unknown;
+  /** 只存消费方可见的 ID/状态/修订摘要，绝不存事项正文。 */
+  result?: Record<string, unknown> | null;
+}
+
+export interface EventEnvelope {
+  schemaVersion: string;
+  aggregateType: BehaviorAggregateType;
+  aggregateId: string;
+  kind: string;
+  authority: BehaviorAuthority;
+  source: BehaviorSource | null;
+  scope: BehaviorScope | null;
+  payload: Record<string, unknown> | null;
+  tombstone: boolean;
+  content: unknown;
 }
 
 export interface BehaviorEventResult {
@@ -126,13 +143,38 @@ export function canonical(value: unknown): string {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(obj[key])}`).join(',')}}`;
 }
 
-/**
- * 事务内同步计算的内容指纹：SHA-256 over canonical JSON。
- * DO 的 SQLite 事务是同步的，WebCrypto 的 digest 是异步的；node:crypto 在有 nodejs_compat 的
- * Worker 里可同步使用。幂等语义依赖强摘要，不能用弱分布的自定义哈希。
- */
+/** 事务内同步 SHA-256；node:crypto 在有 nodejs_compat 的 Worker 里可用。 */
+export function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
 export function hashContent(value: unknown): string {
-  return createHash('sha256').update(canonical(value)).digest('hex');
+  return sha256Hex(canonical(value));
+}
+
+/**
+ * 事件幂等信封：覆盖聚合类型/生效聚合 ID、kind、authority、source、scope、payload、
+ * tombstone 与 schema 版本。occurredAt 与本地分配的 cursor/revision 不进摘要。
+ * 聚合 ID 必须在调用前生成好；同一 event_id 换一个聚合 ID 必须冲突，不能重放。
+ */
+export function eventEnvelope(spec: BehaviorEventSpec): EventEnvelope {
+  const tombstone = spec.tombstone === true;
+  return {
+    schemaVersion: BEHAVIOR_SCHEMA_VERSION,
+    aggregateType: spec.aggregateType,
+    aggregateId: spec.aggregateId,
+    kind: spec.kind,
+    authority: spec.authority,
+    source: spec.source ?? null,
+    scope: spec.scope ?? null,
+    payload: tombstone ? null : (spec.payload ?? null),
+    tombstone,
+    content: spec.content ?? null,
+  };
+}
+
+export function hashEventEnvelope(spec: BehaviorEventSpec): string {
+  return hashContent(eventEnvelope(spec));
 }
 
 export function timestamp(value: string | Date | number): string {
@@ -160,11 +202,12 @@ export function findEvent(sql: SqlDb, eventId: string): StoredEvent | undefined 
 export function replayEvent<T extends Record<string, unknown>>(
   sql: SqlDb,
   eventId: string | undefined,
-  contentHash: string,
+  spec: BehaviorEventSpec,
 ): (T & BehaviorEventResult) | null {
   if (!eventId) return null;
   const row = findEvent(sql, eventId);
   if (!row) return null;
+  const contentHash = hashEventEnvelope(spec);
   if (row.content_hash !== contentHash) {
     throw new ConflictError(`event_id already exists with different content: ${eventId}`);
   }
@@ -184,6 +227,7 @@ export function appendEvent(sql: SqlDb, spec: BehaviorEventSpec): BehaviorEventR
     throw new BadRequestError('tombstones cannot carry content');
   }
   const payload = tombstone ? null : (spec.payload ?? null);
+  const contentHash = hashEventEnvelope(spec);
   const eventId = spec.eventId ?? crypto.randomUUID();
   const occurredAt = spec.occurredAt === undefined ? new Date().toISOString() : timestamp(spec.occurredAt);
   const recordedAt = new Date().toISOString();
@@ -233,8 +277,8 @@ export function appendEvent(sql: SqlDb, spec: BehaviorEventSpec): BehaviorEventR
       payload ? JSON.stringify(payload) : null,
       tombstone ? 1 : 0,
       BEHAVIOR_SCHEMA_VERSION,
-      spec.contentHash,
-      spec.result === undefined ? null : JSON.stringify(spec.result),
+      contentHash,
+      spec.result === undefined ? null : JSON.stringify({ ...spec.result, revision }),
     );
 
   sql
