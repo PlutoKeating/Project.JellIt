@@ -12,10 +12,9 @@ class AppConfig {
 
   static final AppConfig instance = AppConfig._();
 
-  /// 当前线上主机（后端与官网同域）。切流目标是 `https://jellit.plutokeating.beer`；
-  /// `jellit` 的 DNS/Worker Route 就绪前不要改这里。切流步骤见 `docs/devops/cutover.md`。
+  /// 当前线上主机：官网由 Pages 提供，动态路径由同域 jellit-api 接管。
   /// 开发环境通过 `.env` 的 `BACKEND_BASE_URL` 覆盖（见 `.env.example`）。
-  static const prodBackendBaseUrl = 'https://jnify.plutokeating.beer';
+  static const prodBackendBaseUrl = 'https://jellit.plutokeating.beer';
 
   /// 用户可见的官方站点地址，与后端同域；切流时与 [prodBackendBaseUrl] 一起改。
   static const publicSiteUrl = prodBackendBaseUrl;
