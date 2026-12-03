@@ -20,6 +20,8 @@ git diff --exit-code -- backend/src/routes/admin-theme.generated.json frontend/l
 
 公开页面共享 1320px 导航与页脚容器。导航依次为亮点、下载、语言切换、明暗切换；320px 宽时整组移至品牌下方。页脚的三个英文链接分别指向 `/about`、`/terms` 和 `/privacy`。条款页引用仓库 `LICENSE`，链接到固定版本的 AGPL-3.0 原文。`/app` 使用独立外壳。
 
+下载页只从同源公开发行清单选择 `purpose=install` 的 APK；稳定版缺 APK 时明确回退预览版。AAB 是归档/Play 上传资产，不显示商店分发区，也不生成公共下载链接。
+
 ## 官网验收
 
 从 `website/` 运行 `npm ci && npm test && npm run lint && npm run build:pages`，再启动 `npm run preview -- --port 4173`。另一个终端运行：

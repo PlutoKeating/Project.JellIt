@@ -4,7 +4,7 @@
 
 入口是 [release-frontend.yml](../../.github/workflows/release-frontend.yml)。直接安装只用 APK；AAB 只给商店与 GitHub 归档。构建运行一次，签名后核对实际包名、versionName、versionCode 和唯一叶证书 SHA-256。APK 调 `apksigner` 和 `aapt`，AAB 用 JDK `JarFile` 读完每个 payload 并核对签名者，用固定摘要的 bundletool 解析 base manifest。AAB 的自签证书用发布者公钥指纹认定；没有验证 Play 审核或真机升级。
 
-当前读取合同仍把两种文件都列入 `channels.json`，`GET /api/releases/files/<version>/app-release.aab` 也会返回 AAB；因此「AAB 不作直接下载」尚未满足。修复需要改变后端读取合同和既有正式索引，超出本轮“不改后端源码、不发布”的边界。在完成该变更前，官网不得增加 AAB 直链，也不得把 AAB 描述为可安装包。
+私有 `channels.json` 与正式 R2 保留 APK/AAB 及历史摘要，不删对象、不重写首迁索引。公开 `GET /api/releases/channels` 只投影 `purpose=install` 的 APK；已列入私有索引的 AAB 直链返回 403 `Play-upload asset is not available for direct download`，且不读取对象字节。官网只从公开投影选择 APK，不提供 AAB 链接。GitHub Release 继续保留 AAB 作为归档与 Play 上传资产。
 
 `android-artifacts` 的 ID 同时交给两个 job，保留 30 天。GitHub 先建 draft，已有同名资产须摘要相同，缺哪件传哪件，确认两件摘要再公开；不带 `--clobber`。另一 job 只请求指定的 HTTPS writer，不跟随重定向，不下载 GitHub Release。任一目标失败：在**原 workflow run** 只重跑失败的发布 job。不要 re-run all、删除 tag 或覆盖旧 asset。Artifact 已过期时停止；只能人工从已留存、可复验的原签名字节恢复，不能重建后冒充同批。
 
@@ -98,5 +98,5 @@ Git Builds 的 `npm run test:jellit-api` 还会从候选 Wrangler 配置打包�
 
 1. 本地已记录的控制面事实（eWave `b037ebb`，`docs/deploy/cloudflare-accounts.md`）：正式域 `jellit.plutokeating.beer` 在 Git Pages `jellit-site`，生产分支 `feature/edge@eefbf4c`。旧 `jnify.plutokeating.beer` 的生产自定义域仍指向 `j-nify-backend`。最近一次路径 Route 快照为空；新域曾对动态请求返回首页 HTML。发布前重新核对生产分支、预览监听、实际 Worker 名称、域名归属与路径，不以本地配置替代控制面。`jellit-web` 已删除。
 2. 审查一个包含 reader、publisher 和权限装配的 Git 提交历史（含共同基线至集成 HEAD 的全部差异），不搬文件。核对 `main` 和 `feature/edge` 都是该提交祖先；远端如有分歧先重新集成、重验。按[无域 API 门](jellit-api-builds.md)处置旧发布触发器、DO 连续性与备份，经授权让 `main` 引用受审提交并接入 `jellit-api` Builds（显式配置、无 cron、无全站路由）。此时保持 Pages 分支不变，不打 tag。不得从旧 `wrangler.toml` 发布，也不恢复旧部署 Action。
-3. 经授权配置私有专桶、分权凭据、对 CI/维护者受保护的窄写入口到同一 API。在隔离入口检查桶无旧写者、体积上限、原生摘要、条件写和撤回；用原签名批次按序首迁，不重建或重签。仅将正式域 `/api/releases/*` 交给该 API，写路由另受保护。验证 channels 是预期 JSON、四件文件全包 SHA、Range、旧链接与缓存；`/download`、`/auth/verify` 留在 Pages，旧业务 API/cron 不随此步骤切流。检查不通过就停止。
+3. 经授权配置私有专桶、分权凭据、对 CI/维护者受保护的窄写入口到同一 API。在隔离入口检查桶无旧写者、体积上限、原生摘要、条件写和撤回；用原签名批次按序首迁，不重建或重签。仅将正式域 `/api/releases/*` 交给该 API，写路由另受保护。核对私有桶仍有四件 APK/AAB、公开 channels 只含两件 APK、APK 全包 SHA 与 Range、AAB 403、旧链接与缓存；`/download`、`/auth/verify` 留在 Pages，旧业务 API/cron 不随此步骤切流。检查不通过就停止。
 4. API 与发行数据通过后，由维护者把 `jellit-site` 的生产分支 `feature/edge` 快进到**同一受审提交**，保留 Pages 的 Git 构建，再核对其部署 commit、深链、默认 stable、选择 preview 及刷新。不要 cherry-pick 网站文件、运行 Direct Upload 或重建 Android。此后 tag 流程使用同一 artifact ID；只重试原运行失败的发布 job。回退时先停发并恢复前一 Pages 部署、隔离新路由或撤回受影响发行；保留回执，不回写旧索引，不更动旧业务库。

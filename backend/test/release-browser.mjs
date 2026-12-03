@@ -47,7 +47,12 @@ try {
   await page.getByRole('button', { name: '刷新渠道' }).click({ timeout: 3000 });
   await page.getByText(/稳定版暂无可安装的 APK，本次提供预览版 v0.3.0/).waitFor();
   await clickAPK(fixture.preview);
-  assert.equal(await page.getByRole('link', { name: /Google Play.*AAB/ }).getAttribute('href'), '/api/releases/files/v0.2.0/app-release.aab');
+  assert.equal(await page.locator('a[href$=".aab"]').count(),0);
+  const archived=await page.evaluate(async()=>{
+    const r=await fetch('/api/releases/files/v0.2.0/app-release.aab');
+    return {status:r.status,body:await r.json()};
+  });
+  assert.deepEqual(archived,{status:403,body:{detail:'Play-upload asset is not available for direct download'}});
   async function expectUnavailable(button) {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url() === `${origin}/api/releases/channels`),
@@ -70,7 +75,7 @@ try {
   assert.deepEqual(blocked, []);
   assert.deepEqual(outbound, []);
   assert.equal(documents, 1);
-  console.log('Browser → workerd → R2: withdrawn stable APK → announced preview; listed APK with wrong SHA or missing object → 503 no-store, no download links. 3 APK hashes verified; 1 document; 0 external requests.');
+  console.log('Browser → workerd → R2: withdrawn stable APK → announced preview; AAB direct request → 403; listed APK with wrong SHA or missing object → 503 no-store, no download links. 3 APK hashes verified; 1 document; 0 external requests.');
 } finally {
   await browser?.close();
   await mf.dispose();

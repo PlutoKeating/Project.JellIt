@@ -41,7 +41,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | `Runner.xcarchive` | iOS 归档（CI 运行内 Artifacts，**不挂 Release**；需 Apple 签名后分发） | — |
 
 > Artifact 内固定为 `app-release.apk`、`app-release.aab`、`release.json`；两个发布 job 均下载到 `android/`。只在构建 job 内解析 Flutter 输出目录。
-> GitHub Release 保留 APK/AAB；官方直接安装只认 APK。当前 R2 读取合同仍可直接取得 AAB，此缺口和修复边界见双目标发行手册，不能把现状写成已满足。
+> GitHub Release 与私有 R2 保留 APK/AAB；官方公开清单和官网直接安装只返回 APK。AAB 仅作归档与 Play 上传，公共直链返回明确的 403，详见双目标发行手册。
 
 ## 已踩的坑（记录，防重踩）
 

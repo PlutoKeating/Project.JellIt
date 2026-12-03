@@ -254,7 +254,6 @@ export const messages: Messages = {
   'download.latest': { zh: '最新版本', en: 'Latest version' },
   'download.published': { zh: '发布于', en: 'Published' },
   'download.android': { zh: 'Android（APK 直接安装）', en: 'Android (APK direct install)' },
-  'download.play': { zh: 'Google Play（AAB 上架）', en: 'Google Play (AAB listing)' },
   'download.ios': { zh: 'iOS 未签名归档，需 Apple 证书后分发。', en: 'iOS archive is unsigned; needs an Apple cert before distribution.' },
   'download.releaseNotes': { zh: '版本发布说明', en: 'Release notes' },
   'download.historyNote': {

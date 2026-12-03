@@ -40,9 +40,14 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
   beforeEach(() => seed());
   afterAll(async () => { await mf?.dispose(); expect(outbound).toEqual([]); });
 
-  it('lists the validated pair and streams each exact version, including HEAD and Range', async () => {
-    expect(await (await request('channels')).json()).toEqual(fixture);
-    for (const r of [fixture.stable, fixture.preview]) for (const f of r.files) {
+  it('projects the current v0.2/v0.3 index to installable APKs and streams each exact APK', async () => {
+    expect(fixture.stable.files.map(f => f.purpose)).toEqual(['install', 'store']);
+    expect(fixture.preview.files.map(f => f.purpose)).toEqual(['install', 'store']);
+    const publicIndex = await (await request('channels')).json();
+    expect([publicIndex.stable.version, publicIndex.preview.version]).toEqual(['v0.2.0', 'v0.3.0']);
+    expect(publicIndex.stable.files).toEqual([fixture.stable.files[0]]);
+    expect(publicIndex.preview.files).toEqual([fixture.preview.files[0]]);
+    for (const r of [fixture.stable, fixture.preview]) for (const f of r.files.filter(f => f.purpose === 'install')) {
       const res = await request(`files/${r.version}/${f.name}`);
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toContain('no-store');
@@ -55,6 +60,26 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
     expect((await request(path, { headers: { 'if-none-match': head.headers.get('etag') } })).status).toBe(304);
     expect(await (await request(path, { headers: { range: 'bytes=-3' } })).text()).toBe('apk');
     expect((await request(path, { headers: { range: 'bytes=10-' } })).status).toBe(416);
+  });
+
+  it('keeps Play-upload AAB bytes private and returns an explicit non-install response', async () => {
+    for (const r of [fixture.stable, fixture.preview]) {
+      const aab = r.files.find(f => f.purpose === 'store');
+      const route = `files/${r.version}/${aab.name}`;
+      const response = await request(route);
+      expect(response.status).toBe(403);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect(await response.json()).toEqual({ detail: 'Play-upload asset is not available for direct download' });
+      expect((await request(route, { headers: { range: 'bytes=0-1' } })).status).toBe(403);
+      expect(await bucket.head(route)).not.toBeNull();
+    }
+  });
+
+  it('does not let an archived AAB outage block the public APK index', async () => {
+    await bucket.delete('files/v0.2.0/app-release.aab');
+    const response = await request('channels');
+    expect(response.status).toBe(200);
+    expect((await response.json()).stable.files).toEqual([fixture.stable.files[0]]);
   });
 
   it('gates even HEAD, conditional and ranged requests after rotation, while old bytes still exist', async () => {
@@ -79,7 +104,9 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
 
   it('fails closed with no channels.json; exposes no write endpoint', async () => {
     expect((await request('channels', { method: 'PUT', body: '{}' })).ok).toBe(false);
-    expect(await (await request('channels')).json()).toEqual(fixture);
+    const listed = await (await request('channels')).json();
+    expect(listed.stable.files).toEqual([fixture.stable.files[0]]);
+    expect(listed.preview.files).toEqual([fixture.preview.files[0]]);
     await bucket.delete('channels.json');
     for (const p of ['channels', path]) {
       const res = await request(p);
@@ -91,7 +118,7 @@ describe('official downloads (existing Worker, ephemeral RELEASES only)', () => 
   it('rejects unlisted and missing files, never substitutes a different version', async () => {
     await save({ ...fixture, stable: { ...fixture.stable, files: fixture.stable.files.slice(1) } });
     expect((await request(path)).status).toBe(404);
-    expect((await (await request('channels')).json()).stable.files).toEqual(fixture.stable.files.slice(1));
+    expect((await (await request('channels')).json()).stable.files).toEqual([]);
     await save(fixture);
     await bucket.delete(path);
     expect((await request(path)).status).toBe(404);

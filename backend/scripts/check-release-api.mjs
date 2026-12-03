@@ -58,13 +58,21 @@ export async function checkReleaseAPI(origin,{RELEASES:bucket,JELLIT_OBJECTS:bus
     const channels=await(await fetch(channelsURL)).json();
     assert.deepEqual([channels.generation,channels.stable.version,channels.preview.version],[3,'v0.2.0','v0.3.0']);
     if(process.env.RELEASE_CHANNELS_EVIDENCE) await writeFile(process.env.RELEASE_CHANNELS_EVIDENCE,JSON.stringify(channels,null,2));
-    const keys=[];
+    const publicKeys=[];
     for(const slot of [channels.stable,channels.preview]) for(const f of slot.files){
-      const key=`files/${slot.version}/${f.name}`;keys.push(key);
+      assert.equal(f.purpose,'install');assert.equal(f.name,'app-release.apk');
+      const key=`files/${slot.version}/${f.name}`;publicKeys.push(key);
       const obj=await bucket.head(key);assert.equal(obj.size,f.size);assert.equal(Buffer.from(obj.checksums.sha256).toString('hex'),f.sha256);
       const res=await fetch(origin+'/api/releases/'+key);assert.equal(res.status,200);
       const hash=createHash('sha256');for await(const chunk of res.body) hash.update(chunk);
       assert.equal(hash.digest('hex'),f.sha256);console.log(`same-origin ${key} ${f.size} ${f.sha256}`);
+    }
+    for(const version of ['v0.2.0','v0.3.0']){
+      const key=`files/${version}/app-release.aab`;
+      assert.ok(await bucket.head(key));
+      const denied=await fetch(origin+'/api/releases/'+key);
+      assert.equal(denied.status,403);
+      assert.deepEqual(await denied.json(),{detail:'Play-upload asset is not available for direct download'});
     }
     assert.equal((await bucket.list({prefix:'files/'})).objects.length,6);
     const page=process.env.PLAYWRIGHT_MODULE ? await (await import('../test/helpers/signed-download-page.mjs')).signedPage(fn=>cleanup.push(fn),origin,channels) : null;
@@ -82,7 +90,10 @@ export async function checkReleaseAPI(origin,{RELEASES:bucket,JELLIT_OBJECTS:bus
       assert.deepEqual(calls,[['GET',prefix+'/state'],['POST',prefix+'/gc']]);
     }
     assert.deepEqual(await(await privateCall('/state','GET','local-ci')).json(),withdrawn);
-    assert.deepEqual((await bucket.list({prefix:'files/'})).objects.map(o=>o.key),keys.sort());
+    assert.deepEqual((await bucket.list({prefix:'files/'})).objects.map(o=>o.key),[
+      ...publicKeys,
+      'files/v0.2.0/app-release.aab','files/v0.3.0/app-release.aab',
+    ].sort());
     await page?.withdrawn();
     const next=await(await fetch(channelsURL)).json();assert.equal(next.generation,4);assert.deepEqual(next.stable.files,[]);
     next.preview.files[0].sha256='0'.repeat(64);await bucket.put('channels.json',JSON.stringify(next));
@@ -90,6 +101,6 @@ export async function checkReleaseAPI(origin,{RELEASES:bucket,JELLIT_OBJECTS:bus
     await page?.unavailable();
     assert.deepEqual((await business.list()).objects.map(o=>o.key),['channels.json']);
     assert.equal(await(await business.get('channels.json')).text(),'business sentinel');
-    console.log('Git Builds config: same API + dedicated R2; four files after GC, retry without PUT, withdrawn old URL 404, stale commit 409, digest mismatch 503.');
+    console.log('Git Builds config: same API + dedicated R2; four private files after GC, public APK-only index, AAB denied, retry without PUT, withdrawn old URL 404, stale commit 409, digest mismatch 503.');
   } finally {for(const release of cleanup.reverse()) await release()}
 }

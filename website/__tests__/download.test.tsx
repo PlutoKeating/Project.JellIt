@@ -31,14 +31,15 @@ describe('Download page', () => {
       renderDownload({ ...fixture, stable });
       expect(await screen.findByText(/稳定版暂无可安装的 APK，本次提供预览版 v0\.3\.0/)).toBeInTheDocument();
       expect(await apk()).toHaveAttribute('href', '/api/releases/files/v0.3.0/app-release.apk');
-      if (stable) expect(screen.getByRole('link', { name: /app-release.aab/ })).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.aab');
+      expect(screen.queryByRole('link', { name: /app-release.aab/ })).toBeNull();
     });
   }
   it('never offers the store bundle as a direct install when both APKs are unavailable', async () => {
     renderDownload({ ...fixture, preview: null, stable: { ...fixture.stable, files: fixture.stable.files.slice(1) } });
     expect(await screen.findByText(/暂无可安装的 APK/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /安装 APK/ })).toBeNull();
-    expect(screen.getByRole('link', { name: /Google Play.*AAB/ })).toHaveAttribute('href', '/api/releases/files/v0.2.0/app-release.aab');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(/Google Play.*AAB/)).toBeNull();
   });
   it('recovers on retry without contacting a mirror', async () => {
     const spy = renderDownload(null);

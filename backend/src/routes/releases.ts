@@ -20,6 +20,10 @@ async function index(bucket: R2Bucket | undefined) {
   return isChannels(value) ? value : null;
 }
 const matches = (o: R2Object, f: ReleaseFile) => o.size === f.size && o.checksums.toJSON().sha256 === f.sha256;
+const directFiles = (release: Release): Release => ({
+  ...release,
+  files: release.files.filter(file => file.purpose === 'install'),
+});
 
 releases.get('/channels', async c => {
   const bucket = c.env.RELEASES;
@@ -27,12 +31,16 @@ releases.get('/channels', async c => {
   if (!bucket || !channels) return unavailable();
   for (const r of [channels.stable, channels.preview]) {
     if (!r) continue;
-    for (const f of r.files) {
+    for (const f of directFiles(r).files) {
       const o = await bucket.head(fileKey(r, f));
       if (!o || !matches(o, f)) return unavailable();
     }
   }
-  return c.json(channels);
+  return c.json({
+    ...channels,
+    stable: channels.stable ? directFiles(channels.stable) : null,
+    preview: channels.preview ? directFiles(channels.preview) : null,
+  });
 });
 
 // Single byte range, including open-ended and suffix forms; clamp an oversized end to EOF.
@@ -51,6 +59,9 @@ releases.get('/files/:version/:name', async c => {
   const r = [channels.stable, channels.preview].find((s): s is Release => s?.version === c.req.param('version'));
   const f = r?.files.find(a => a.name === c.req.param('name'));
   if (!r || !f) return absent();
+  if (f.purpose !== 'install') {
+    return c.json({ detail: 'Play-upload asset is not available for direct download' }, 403);
+  }
   const key = fileKey(r, f);
   const meta = await bucket.head(key);
   if (!meta) return absent();

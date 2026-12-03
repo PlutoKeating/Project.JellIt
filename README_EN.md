@@ -139,7 +139,7 @@ LICENSE        AGPL-3.0
 Product landing site (live): [https://jnify.plutokeating.beer](https://jnify.plutokeating.beer). Target for cutover: `https://jellit.plutokeating.beer`; see [`docs/devops/cutover.md`](docs/devops/cutover.md).
 
 - Source: `website/` (Vite + React + TypeScript + React Router + Tailwind CSS 4)
-- Content: Home (marketing) / Features / Download (reads the latest release live from GitHub Release, no redirect away)
+- Content: Home / Features / Download. The download page reads same-origin stable and preview channels and offers installable APKs only; AAB files stay in GitHub/R2 archives for Play upload and are excluded from public download selection.
 - The legacy Worker still serves its existing assets on jnify. Pages builds the new site separately.
 - Local preview: `cd website && npm ci && npm run dev`
 - Full deploy & custom-domain config: [`docs/devops/website-deploy.md`](docs/devops/website-deploy.md)
