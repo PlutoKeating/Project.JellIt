@@ -1,9 +1,11 @@
 // 默认打当前线上主机（仓库根 site.json 的 publicSiteUrl）；切流时只改那一个值。
 // jellit 是切流目标，不要在 DNS/Worker Route 就绪前设为默认。
-import { PUBLIC_SITE_URL } from '../src/lib/site';
+import { PUBLIC_SITE_URL, TARGET_SITE_URL } from '../src/lib/site';
 
 const backendBaseUrl = (process.env.BACKEND_BASE_URL ?? PUBLIC_SITE_URL).replace(/\/$/, '');
 const websiteBaseUrl = (process.env.WEBSITE_BASE_URL ?? PUBLIC_SITE_URL).replace(/\/$/, '');
+// The Pages host at cutover has no admin route. Never POST credentials to its fallback.
+const adminBaseUrl = process.env.JELLIT_ADMIN_ORIGIN || (PUBLIC_SITE_URL !== TARGET_SITE_URL ? PUBLIC_SITE_URL : undefined);
 const requireAdmin = process.env.SMOKE_REQUIRE_ADMIN === '1';
 
 async function expectOk(url: string, init?: RequestInit): Promise<Response> {
@@ -39,7 +41,6 @@ async function smokePublic(): Promise<void> {
     }
   }
   await assertSiteLinkServed();
-  await expectOk(`${backendBaseUrl}/admin`);
   console.log('public production smoke passed');
 }
 
@@ -52,7 +53,13 @@ async function smokeAdmin(): Promise<void> {
     return;
   }
 
-  const login = await expectOk(`${backendBaseUrl}/admin/api/login`, {
+  if (!adminBaseUrl || new URL(adminBaseUrl).origin !== adminBaseUrl ||
+      !adminBaseUrl.startsWith('https://') || adminBaseUrl === TARGET_SITE_URL) {
+    throw new Error('A protected HTTPS admin origin is required');
+  }
+  await expectOk(`${adminBaseUrl}/admin`, { redirect: 'error' });
+  const login = await expectOk(`${adminBaseUrl}/admin/api/login`, {
+    redirect: 'error',
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -61,12 +68,12 @@ async function smokeAdmin(): Promise<void> {
   if (!cookie) throw new Error('admin login did not return a session cookie');
   const headers = { cookie };
 
-  const session = await expectOk(`${backendBaseUrl}/admin/api/session`, { headers });
+  const session = await expectOk(`${adminBaseUrl}/admin/api/session`, { headers, redirect: 'error' });
   const sessionBody = (await session.json()) as { authenticated?: boolean };
   if (sessionBody.authenticated !== true) throw new Error('admin session is not authenticated');
 
-  await expectOk(`${backendBaseUrl}/admin/api/docs`, { headers });
-  await expectOk(`${backendBaseUrl}/admin/api/meta`, { headers });
+  await expectOk(`${adminBaseUrl}/admin/api/docs`, { headers, redirect: 'error' });
+  await expectOk(`${adminBaseUrl}/admin/api/meta`, { headers, redirect: 'error' });
   console.log('read-only admin production smoke passed');
 }
 

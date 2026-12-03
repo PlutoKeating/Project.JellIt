@@ -1,34 +1,29 @@
-# 域名切流计划（jnify → jellit）
+# 客户端正式地址切换（待批准）
 
-## 当前状态
+现有 `site.json.publicSiteUrl` 与 Flutter 编译期 `prodBackendBaseUrl` 均保持 `https://jnify.plutokeating.beer`。新域已作为 Pages 目标；能打开首页不能证明 API 可用。先按[统一验收清单](product-final-acceptance.md#正式配置与启用顺序待执行)核对控制面、数据连续性、旧客户端兼容和各阶段。旧版安装包仍访问旧域；未安排同一权威写者及回滚路径时不得切换。不要把旧域临时加入新 Worker 的白名单。
 
-- **当前线上主机**：`https://jnify.plutokeating.beer`（DNS 与 Worker Route 已可用）。
-- **切流目标**：`https://jellit.plutokeating.beer`（尚未解析；切流前不要作为默认地址）。
-- 仓库根 `site.json` 是 smoke 与官网共用地址的唯一来源；Flutter 的 `AppConfig.prodBackendBaseUrl` / `publicSiteUrl` 与它保持一致（移动端不能直接读仓库 JSON）。
+在目标域核实 `/health` JSON、发行下载、同源 `/v1/items`、真实登录回调和写回执、委托与 claim；确认删除回调、唯一消费者及 READY，核对两个 Pages 深链。管理员不占用该域任何路径：先批准独立受控入口，确认其归属、允许的 Host、访问策略和预定烟测身份，将其精确 HTTPS origin 设为受控 GitHub 仓库变量 `JELLIT_ADMIN_ORIGIN`。未提供时切换后的管理烟测失败，不向 Pages 提交凭据；不为通过烟测开放 `/admin*`。
 
-## 切流时改什么
+通过以上条件并获授权后，才在干净候选根目录执行下面的**本地源文件修改**。它只改两处默认值，不发布；`publicSiteUrl` 在 Flutter 随 `prodBackendBaseUrl` 自动变化。不要给现有正式包塞 `.env`，也不要借 `BACKEND_BASE_URL` 跳过此步骤。
 
-1. **DNS 与 Cloudflare**：本阶段不绑定域名、不接流。以后先验收 [Workers Builds 切流门](jellit-api-builds.md)，再分别审批 Pages 与 API 的路径归属；不要把整站交给新 Worker。
-2. **地址常量与重新部署**：
-   - 仓库根 `site.json` 的 `publicSiteUrl` 改为 `https://jellit.plutokeating.beer`；
-   - Flutter `frontend/lib/core/config/app_config.dart` 的 `prodBackendBaseUrl` 改为同一地址（`publicSiteUrl` 自动跟随）；
-   - 官网测试与 backend smoke 无需改字面量，它们读取上述常量；
-   - 单独核对 Pages 构建产物里是新地址；旧部署 Action 已移除。
-3. **Worker 变量**：`ALLOWED_HOSTS` 保持两个域名直到验证完成。`CORS_ORIGINS` 在切流前就保留两个来源（当前线上 jnify + 目标 jellit）；切流验证完成后再只保留 jellit。
-4. **文档**：README、ARCHITECTURE、API、QUICK_START、frontend docs 里的“当前线上”改为 jellit，并移除 jnify 别名说明。
-5. **验证（不能只看 HTTP 200）**：
-   - `npm run smoke:production` 会拉取线上官网 HTML 与同源 script bundle，断言其中真的包含 `site.json` 的当前 `publicSiteUrl`；这一步同时验证官网确实重新部署了；
-   - 用浏览器打开 `https://jellit.plutokeating.beer/`，检查页脚官网链接与 App「关于」页的链接都是 jellit；
-   - `flutter test`、`website npm test && npm run lint && npm run build`、`git diff --check`。
+```sh
+python3 - <<'PY'
+import json
+from pathlib import Path
 
-## 例外
+site = Path('site.json')
+app = Path('frontend/lib/core/config/app_config.dart')
+data = json.loads(site.read_text())
+old, new = 'https://jnify.plutokeating.beer', 'https://jellit.plutokeating.beer'
+source = app.read_text()
+line = f"static const prodBackendBaseUrl = '{old}';"
+if (data['publicSiteUrl'], data['targetSiteUrl']) != (old, new) or source.count(line) != 1:
+    raise SystemExit('地址与预期基线不同，停止切换')
+data['publicSiteUrl'] = new
+app.write_text(source.replace(line, line.replace(old, new)))
+site.write_text(json.dumps(data, indent=2) + '\n')
+PY
+git diff -- site.json frontend/lib/core/config/app_config.dart
+```
 
-`site.json` 只覆盖**用户可见的站点/API 地址**与 smoke/页脚链接。以下两处是有意不跟随它的固定值，各自在代码与密钥台账中写明：
-
-- 天地图逆地理编码的 Referer：`backend/src/routes/geo.ts`（需与天地图控制台白名单一致）；
-- CausallyID 账号删除回调：`backend/src/routes/auth-events.ts` 与平台登记（回调地址由平台侧固定，不是网页链接）。
-
-## 切流完成后
-
-- 从 `ALLOWED_HOSTS`、`CORS_ORIGINS`、Cloudflare Route 与文档中删除 `jnify.plutokeating.beer`。
-- 保留 `site.json` 作为唯一地址来源；后续换域名只改它和 Flutter 常量两处（语言运行时限制）。
+复核差异、运行 Flutter 的 `test/app_config_test.dart` 与统一验收，单独提交两处地址。API 和 Pages 仅通过各自批准的 Git Builds 使用受审 SHA，Pages 不做 Direct Upload。核对实际 Pages bundle 和页脚，再按原签名/tag 流程发布下一版 Flutter；已安装包不会随 Pages 更新。不要变更天地图固定 Referer、OIDC 登记或 RISC 回调来替代地址切换。回退需先确认旧入口仍指向正确数据及唯一写者，再恢复上一版地址与 Pages 构建；不得回灌旧库或假定已安装包能被远程改址。

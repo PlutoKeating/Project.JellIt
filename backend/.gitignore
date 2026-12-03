@@ -1,5 +1,6 @@
 node_modules/
 .wrangler/
+wrangler.jellit-rollout.*.json
 .dev.vars
 dist/
 coverage/.env
@@ -7,4 +8,3 @@ coverage/.env
 
 # 临时工作目录（探针/产物，收尾统一清理）
 /.scratch/
-

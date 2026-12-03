@@ -43,3 +43,36 @@ npx --no-install wrangler dev --local --config wrangler.toml --port 5173 --var A
 ## 外部门（本轮未核验）
 
 正式 `jellit-api` 的 Workers Builds Git 连接、目标分支与构建 SHA、正式 Pages 的同 SHA 构建、登记回调和授权账号、同源动态路由与绑定均缺本轮证据。DO 数据连续性、远端迁移与单写者、私有 R2、CI 分权凭据、Android 签名及真实 Actions 双目标重试另见 [API 接入门](jellit-api-builds.md)和[发行授权顺序](official-android.md#同一提交上线的授权顺序)。没有维护者独立授权，不推分支、不部署、不切路由、不迁移、不打 tag。记录只留 SHA、状态、脱敏画面和摘要，不留凭据、回调查询串或 HAR。
+
+## 正式配置与启用顺序（待执行）
+
+本表适用于正式 `plutokeating.beer` zone、已由 Pages 承载的 `jellit.plutokeating.beer`。生成物引用正式资源，不用于预览或隔离账号部署。先在获准的隔离环境用合成数据走完[委托与真实回调](delegation-acceptance.md)及[触达前核验](../contracts/sayit-action-verify-v1.md)，再由维护者按表逐项批准晋级。不得用生产签名事件删除真实账号做验收。
+
+| 阶段 | 同一 `jellit-api` 新增的能力 | 启用条件与验收 |
+|---|---|---|
+| 无域 | 使用原 `wrangler.jellit-api.jsonc`；无 route、cron、verify binding，READY=0 | 保留原 Builds 命令。核对 `main` SHA、Worker/DO 命名空间与同名 D1、两个私有桶。 |
+| `release` | 仅 `/api/releases/*`、`/api/internal/releases/*`、`/health`；cron 仍空、READY=0 | 先配置发行专桶 `RELEASES`，不与 `JELLIT_OBJECTS` 混用；先保护 publisher 入口并设置独立 `PUBLISH_TOKEN` 与 `WITHDRAW_TOKEN`。CI 仅拿发布权；不授予云端写权限。按发行手册验签包、条件写、撤回；匿名读 channels/文件，匿名写拒绝，`/health` 为 Worker JSON。 |
+| `api` | 再接 `/v1/*`、`/api/auth/events` 与私有 `SAYIT_ACTION_VERIFY`；cron 空、READY=0 | 先部署含 `SayItActionVerify` 的 `sayit-api` 及所需数据绑定；同一受信 CF 账号、两端同 issuer，SayIt 的 `JELLIT_VERIFY_PEER_ISSUER` 等于该 issuer。不同账号或服务身份不明就停，不改绑默认入口。业务切换前落实备份、迁移、同一权威数据和单写者；协调旧客户端去向，不让旧新 DO 并行写入。核对第一方 claim、取消后不提醒、委托 reader 无投递和反馈权、未登录事项返回 401 JSON、删除事件签名/受众隔离。READY=0 时合法事件可持久化并回 503。 |
+| `consumer` | 再启用 `*/15 * * * *`，READY 仍为 0 | 另行批准；先停旧消费者（含手动消费入口的调用），核清积压归属和回滚负责人，只允许一个消费者。核对调度实际触发、正确命名空间、回执从 scheduled 到 complete，失败保留 pending。 |
+| `ready` | 保持同一 cron，`DELETION_CONSUMER_READY=1` | 确认上一行消费者健康并获批，才让已持久化的合法事件回 202；202 不证明清理已完成。回退先下调 READY，需停止消费时退到 `api` 并核实 cron 确已移除；不自动恢复旧写者。 |
+
+**同一次本地验收**：在上方统一执行完成、`backend` 已安装锁定依赖后运行下列命令。生成器只读无域基线，在其旁写忽略的 JSON；不会发布。核对四份 JSON 的路由、service/entrypoint、cron 与 READY 逐行对应上表，且 Worker 名、D1/DO/R2、登录/删除受众、`workers_dev=false` 和 `preview_urls=false` 不变。对比有差异即停。
+
+```sh
+cd backend
+set -e
+for stage in release api consumer ready; do
+  node scripts/render-jellit-rollout.mjs "$stage"
+  cfg="wrangler.jellit-rollout.$stage.json"
+  cat "$cfg"
+  npx --no-install wrangler deploy --config "$cfg" --dry-run --outdir "dist/rollout/$stage"
+done
+```
+
+**正式命令（仅授权后的 Workers Builds）**：继续用现有 `backend` root、同一 Git 连接和原 Build command。Deploy command 仅在批准晋级时改为下行，`JELLIT_ROLLOUT_STAGE` 为该 Builds 生产构建变量，逐次设成表中一个阶段；无参数/未知值停止。不要在本机、PR、Pages 或 Actions 运行，不设 Wrangler `--env` 或第二个 Worker。构建身份只授权目标 Worker 脚本/绑定所需权限及目标 zone 的 route 编辑；不授账号管理、DNS 写、其他 zone、R2 内容或远端迁移权限。
+
+```sh
+node scripts/render-jellit-rollout.mjs "$JELLIT_ROLLOUT_STAGE" && npx --no-install wrangler deploy --config "wrangler.jellit-rollout.$JELLIT_ROLLOUT_STAGE.json"
+```
+
+核对生效的 route 与绑定、构建 SHA、调度及回执，不以 dry-run 作线上证明。所有阶段均不注册 `/admin*`、`/*`、`/api/*` 或自定义域；管理员需独立受控入口。`/app`、`/app/auth`、`/auth/verify`、主题制品和下载页仍由 Pages 从受审 Git 提交构建，不手工上传。检查静态深链返回 HTML，动态请求返回预期 JSON/文件且不重定向。最后按[地址切换步骤](cutover.md)准备客户端变更；不可将新地址提前带入仍在运行的正式构建。

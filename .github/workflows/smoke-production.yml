@@ -30,6 +30,7 @@ jobs:
         run: npx --no-install tsx scripts/smoke-production.ts
         env:
           ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+          JELLIT_ADMIN_ORIGIN: ${{ vars.JELLIT_ADMIN_ORIGIN }}
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           SMOKE_REQUIRE_ADMIN: '1'
 

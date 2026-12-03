@@ -97,7 +97,7 @@ npx wrangler dev                        # 本地起 Worker（DO / D1 / R2 都在
 
 `data/` 不再参与日常开发；只有执行退役前的一次性配置回填时才需要临时启动旧服务，见 [`data/LEGACY.md`](data/LEGACY.md)。
 
-**后端（部署）**：[Git 接入与验收](docs/devops/jellit-api-builds.md)。独立 API 在无路由、无 cron 模式下构建，不修改旧 Worker。
+**后端（部署）**：[Git 接入与验收](docs/devops/jellit-api-builds.md)。默认候选无路由、无 cron，不修改旧 Worker。同一 API 的[分阶段正式配置与联合验收](docs/devops/product-final-acceptance.md#正式配置与启用顺序待执行)须经维护者显式启用。
 
 **前端（Flutter）：**
 

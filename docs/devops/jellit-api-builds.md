@@ -29,6 +29,8 @@ npm run test:jellit-api
 
 构建先解析候选配置，cron 非空/缺失、出现 route/routes（包括自定义域）等都会在 typecheck 和 Wrangler 前失败。候选 build/deploy 命令不运行远端 D1 迁移、DO 数据转移或回填；本地模拟 SQL 仅作用于临时 D1。候选首次部署本身会按 Wrangler 声明创建独立的 DO 类，不会导入旧实例。不得接受自动发现的旧默认配置；平台若选择 `j-nify-backend`，停止接入。旧 `main` Action 不改为候选目标，也不手动 dispatch 发布候选。此轮无 Dashboard / 云构建证据。
 
+正式阶段配置由[统一验收清单](product-final-acceptance.md#正式配置与启用顺序待执行)中的生成命令提供。上表 Deploy command 仅适用于无域阶段；不得在已有正式路由或 cron 时无意重新发布无域配置。
+
 发行集成在同一配置内增加 `RELEASES → jellit-releases`，与业务桶分离。`test:jellit-api` 在本地实际 bundle 验收 CI 入口、R2 条件写、物理回收与公开下载；默认使用短测试字节，不依赖官网构建或 Android 工具。签名包及浏览器复验、授权后同一提交晋升至 Pages 的顺序见[发行手册](official-android.md)。不得部署额外发布 Worker。
 
 ## 从无域候选切到生产之前
