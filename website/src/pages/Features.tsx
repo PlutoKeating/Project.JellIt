@@ -29,15 +29,15 @@ export default function Features() {
   const { lang } = useLang();
   return (
     <>
-      <Section eyebrow={t('features.hero.eyebrow', lang)} title={t('features.hero.title', lang)} titleAs="h1">
-        <p className="max-w-xl text-[15px] leading-relaxed text-sub">{t('features.hero.sub', lang)}</p>
+      <Section title={t('features.hero.title', lang)} titleAs="h1">
+        <p className="site-reading-copy">{t('features.hero.sub', lang)}</p>
       </Section>
 
       {/* 五大支柱 */}
       <Section title={t('features.pillars.title', lang)}>
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="qz-rail is-grid is-3">
           {PILLARS.map((p) => (
-            <li key={p.key} className="rounded-card border border-line bg-card p-6">
+            <li key={p.key} className="qz-cell">
               <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-ink">
                 {t(`features.pillar.${p.key}`, lang)}
                 <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-strong">
@@ -70,7 +70,7 @@ export default function Features() {
 
       {/* 完整用例 */}
       <Section title={t('features.cases.title', lang)}>
-        <div className="grid gap-4">
+        <div className="qz-rail is-3">
           {CASES.map((c) => (
             <ScenarioCard key={c.key} title={t(c.t, lang)} body={t(c.b, lang)} />
           ))}

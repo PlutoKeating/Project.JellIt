@@ -12,6 +12,10 @@ git diff --exit-code -- backend/src/routes/admin-theme.generated.json frontend/l
 
 默认深色，晨光为显式选择。网页在渲染前读取同源 `localStorage`，Flutter 用本机 SharedPreferences。设置键 `jellit.theme.v1` 不进账号或服务器。任一展示面可从父版本 `192d530d110bd050f99c2f5c0f456d88b886a224` 重建其旧制品，保留其他面的版本，无需回滚数据库或发行桶。
 
+## 官网排版
+
+官网用随库固定版本的 `.qz-nav`、`.qz-container`、`.qz-display`、`.qz-lead`、`.qz-section` 和 `.qz-rail`。Tailwind reset 在 family 层之前，避免取消标题字号、容器内边距和段间距。导航高 80px；桌面根字号 17.5px，≤720px 为 16px；深色首页标题在 390 / 1440px 视口为 48 / 86.4px、字重 500。演示横向两栏，在 ≤900px 堆叠。首页唯一实心主入口通往 `/app`，次链接进入功能说明；导航与页脚保留下载入口。
+
 ## 集中验收（本地，不发布）
 
 ```sh

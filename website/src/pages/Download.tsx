@@ -37,7 +37,7 @@ export default function Download() {
     return <div>
       {fallback && <p role="status" className="mb-3 text-sm text-sub">{zh ? `稳定版暂无${kind}，本次提供预览版 ${release.version}。` : `Stable has no ${kind}; offering Preview ${release.version}.`}</p>}
       <a href={`${releaseBase}/${fileKey(release, file)}`} download className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 rounded-card border border-line bg-card p-5 hover:border-accent">
-        <strong className="min-w-0 break-all">{file.name}</strong>
+        <strong className="min-w-0 max-w-full overflow-x-auto whitespace-nowrap">{file.name}</strong>
         <span className="text-sm text-sub">{label(channel)} {release.version} · {(file.size / 1048576).toFixed(1)} MB</span>
         <span className={install ? 'ml-auto rounded-md bg-accent-strong px-4 py-2 text-sm font-bold text-inverse' : 'ml-auto text-sm text-sub'}>
           {install ? (zh ? '安装 APK' : 'Download APK') : t('download.play', lang)} ↓

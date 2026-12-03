@@ -33,11 +33,11 @@ export const messages: Messages = {
 
   // Hero
   'hero.eyebrow': { zh: 'JellIt', en: 'JellIt' },
-  'hero.title': { zh: 'Jennifer 说：「不急，但我帮您盯着。」', en: 'Jennifer says: “Not urgent — but I’ll keep an eye on it.”' },
+  'hero.title': { zh: '不急，但我帮您盯着。', en: 'Not urgent. Not forgotten.' },
   'hero.titleHighlight': { zh: '不急', en: 'Not urgent' },
   'hero.sub': {
-    zh: '把「不急、但会忘」的小事交给她，她会在真正顺手的那一刻，轻轻提醒你。',
-    en: 'Hand the small things that aren’t urgent but easy to forget to her — she’ll gently remind you at the moment that truly fits.',
+    zh: '把不急、但会忘的小事交给 Jennifer。等你顺手的时候，她会带着理由，轻轻提醒你。',
+    en: 'Give Jennifer the small things that can wait. When a good moment comes, she’ll remind you and tell you why now.',
   },
   'hero.ctaPrimary': { zh: '把一件小事交给 Jennifer', en: 'Hand one small thing to Jennifer' },
   'hero.ctaSecondary': { zh: '了解怎么用', en: 'See how it works' },
@@ -109,6 +109,7 @@ export const messages: Messages = {
   'nudge.eyebrow': { zh: '此刻最顺手', en: 'Best window right now' },
   'nudge.illustrative': { zh: '示意', en: 'Illustrative' },
   'nudge.title': { zh: '回一下小明', en: 'Reply to Xiaoming' },
+  'nudge.draft': { zh: '「最近忙疯了，下周二晚上有空吗？请你吃饭赔罪。」', en: '“Crazy busy lately. Free Tuesday evening? Dinner’s on me.”' },
   'nudge.reason': {
     zh: '你刚刷手机 23 分钟，社交阻力最低。草稿已备好，30 秒能收尾。',
     en: 'You’ve been scrolling 23 min — social friction is lowest now. Draft is ready; 30 seconds to wrap it up.',

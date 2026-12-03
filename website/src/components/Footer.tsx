@@ -6,11 +6,10 @@ export default function Footer() {
   const { lang } = useLang();
   const year = new Date().getFullYear();
   return (
-    <footer className="border-t border-line bg-paper">
-      <div className="mx-auto max-w-3xl px-5 pt-10 pb-28 sm:pb-10">
-        <p className="text-sm font-semibold text-ink">{t('footer.slogan', lang)}</p>
-        <p className="mt-1 text-xs text-sub">{t('footer.rights', lang)}</p>
-        <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-xs text-sub">
+    <footer className="qz-footer">
+      <div className="qz-container"><div className="qz-footer-inner">
+        <p>{t('footer.slogan', lang)}</p>
+        <div className="qz-footer-links">
           <Link to="/" className="inline-flex min-h-11 items-center hover:text-accent-strong sm:min-h-0">
             {t('nav.home', lang)}
           </Link>
@@ -26,11 +25,13 @@ export default function Footer() {
           <a href={PUBLIC_SITE_URL} className="inline-flex min-h-11 items-center hover:text-accent-strong sm:min-h-0">
             {t('footer.domain', lang)}
           </a>
+          <a className="inline-flex min-h-11 items-center" href="/app">Web App</a>
         </div>
-        <p className="mt-3 text-[11px] text-mute" translate="no">
+        </div>
+        <p className="mt-3 text-sm text-mute" translate="no">
           {t('footer.attribution', lang)}
         </p>
-        <p className="mt-6 flex flex-wrap items-center gap-2 text-[11px] text-mute">
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-mute">
           <span>{t('footer.opensource', lang)}</span>
           <span aria-hidden="true">·</span>
           <span>&copy; {year} JellIt</span>
