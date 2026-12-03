@@ -30,9 +30,12 @@ export const DECLARED_SCOPES = [
 ] as const;
 
 export class TokenError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  readonly status: 401 | 403;
+
+  constructor(message: string, status: 401 | 403 = 401, options?: ErrorOptions) {
     super(message, options);
     this.name = 'TokenError';
+    this.status = status;
   }
 }
 
@@ -79,10 +82,28 @@ function jwksFor(url: string) {
   return set;
 }
 
-function grantedScopes(payload: JWTPayload): Set<string> {
-  if (Array.isArray(payload.scp)) return new Set(payload.scp.filter((s): s is string => typeof s === 'string'));
-  if (typeof payload.scope === 'string') return new Set(payload.scope.split(' ').filter(Boolean));
-  return new Set();
+function scopeRepresentations(payload: JWTPayload): string[][] {
+  const representations: string[][] = [];
+  if (payload.scp !== undefined) {
+    if (!Array.isArray(payload.scp) || !payload.scp.every((scope) => typeof scope === 'string')) {
+      throw new TokenError('令牌权限格式无效', 403);
+    }
+    representations.push(payload.scp);
+  }
+  if (payload.scope !== undefined) {
+    if (typeof payload.scope !== 'string') throw new TokenError('令牌权限格式无效', 403);
+    representations.push(payload.scope.split(/\s+/).filter(Boolean));
+  }
+  return representations;
+}
+
+function exactScopes(actual: string[], expected: readonly string[]): boolean {
+  return actual.length === new Set(actual).size && actual.length === expected.length && expected.every((scope) => actual.includes(scope));
+}
+
+export interface DelegatedClientPolicy {
+  clientId: 'sayit-jellit-handoff' | 'gleanit-jellit-reader';
+  exactScopes: readonly string[];
 }
 
 export interface AccessTokenOptions {
@@ -90,8 +111,10 @@ export interface AccessTokenOptions {
   issuer: string;
   /** 允许的客户端/受众：jellit-app、jellit-web。 */
   clientIds: string[];
-  /** 当前方法及路由额外接受的客户端，必须有签名的 client_id。 */
-  delegatedClient?: 'sayit-jellit-handoff' | 'gleanit-jellit-reader';
+  /** 当前业务路由仍允许的普通第一方客户端。 */
+  routeClientIds?: string[];
+  /** 当前方法及路由额外接受的委托客户端与其精确 scope 集合。 */
+  delegatedClient?: DelegatedClientPolicy;
   /** 需要的 JellIt scope。 */
   scope?: string;
 }
@@ -112,27 +135,43 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
       clockTolerance: 5,
     }));
   } catch (err) {
-    throw new TokenError(`令牌无效：${(err as Error).message}`, { cause: err });
+    throw new TokenError(`令牌无效：${(err as Error).message}`, 401, { cause: err });
   }
 
-  const clientId = payload.client_id;
-  if (options.delegatedClient && !clientId) throw new TokenError('委托路由缺少客户端');
-  const delegated = options.delegatedClient !== undefined && clientId === options.delegatedClient;
-  if (clientId !== undefined && !delegated && (typeof clientId !== 'string' || !allowed.has(clientId))) {
-    throw new TokenError('令牌客户端未知');
+  if ((payload.token_use !== undefined && payload.token_use !== 'access') || payload.nonce !== undefined || payload.at_hash !== undefined || payload.c_hash !== undefined) {
+    throw new TokenError('令牌不是访问令牌', 403);
   }
+  const clientClaim = payload.client_id;
+  const authorizedParty = payload.azp;
+  if (clientClaim !== undefined && typeof clientClaim !== 'string') throw new TokenError('令牌客户端无效', 403);
+  if (authorizedParty !== undefined && typeof authorizedParty !== 'string') throw new TokenError('令牌客户端无效', 403);
+  if (clientClaim && authorizedParty && clientClaim !== authorizedParty) throw new TokenError('令牌客户端不一致', 403);
+  const clientId = (clientClaim || authorizedParty) as string | undefined;
+  if (!clientId) throw new TokenError('令牌缺少客户端', 403);
+  const delegated = options.delegatedClient?.clientId === clientId;
+  const routeClients = new Set(options.routeClientIds ?? options.clientIds);
+  if (!delegated && !routeClients.has(clientId)) throw new TokenError('令牌客户端未知', 403);
   if (payload.aud === undefined) {
-    if (!clientId) throw new TokenError('令牌缺少受众');
+    // Hydra 未请求 audience 时不签发 aud；签发客户端仍由 client_id/azp 绑定。
   } else {
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!aud.every(a => typeof a === 'string') || !aud.some(a => options.delegatedClient ? a === clientId : allowed.has(a))) {
-      throw new TokenError('令牌受众未知');
+    if (aud.length === 0 || !aud.every((value) => typeof value === 'string' && value === clientId)) {
+      throw new TokenError('令牌受众未知', 403);
     }
   }
 
   if (typeof payload.sub !== 'string' || !payload.sub) throw new TokenError('令牌缺少 sub');
-  if (options.scope && !grantedScopes(payload).has(options.scope)) {
-    throw new TokenError(`令牌缺少权限：${options.scope}`);
+  const representations = scopeRepresentations(payload);
+  if (delegated) {
+    const policy = options.delegatedClient!;
+    if (
+      representations.length === 0 ||
+      !representations.every((scopes) => exactScopes(scopes, policy.exactScopes))
+    ) {
+      throw new TokenError('委托令牌权限不是登记的精确集合', 403);
+    }
+  } else if (options.scope && (representations.length === 0 || !representations.every((scopes) => scopes.includes(options.scope!)))) {
+    throw new TokenError(`令牌缺少权限：${options.scope}`, 403);
   }
   return payload;
 }
@@ -170,7 +209,7 @@ export async function verifyDeletionEvent(
   try {
     typ = decodeProtectedHeader(token).typ;
   } catch (err) {
-    throw new TokenError('事件无效：不是 JWT', { cause: err });
+    throw new TokenError('事件无效：不是 JWT', 401, { cause: err });
   }
   if (typ !== DELETION_EVENT_TYP) throw new TokenError('事件无效：typ 不是 secevent+jwt');
 
@@ -184,7 +223,7 @@ export async function verifyDeletionEvent(
       currentDate: new Date(now),
     }));
   } catch (err) {
-    throw new TokenError(`事件无效：${(err as Error).message}`, { cause: err });
+    throw new TokenError(`事件无效：${(err as Error).message}`, 401, { cause: err });
   }
   if (typeof payload.iat === 'number' && payload.iat * 1000 > now + 5 * 60_000) {
     throw new TokenError('事件无效：iat 在未来');

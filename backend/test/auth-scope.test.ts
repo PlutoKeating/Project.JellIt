@@ -91,7 +91,7 @@ describe('CausallyID 访问令牌', () => {
     await expect(
       verify(await sign({ sub: 'u', aud: 'jellit-other', client_id: 'jellit-other', scp: ['jellit.items.read'] })),
     ).rejects.toThrow(/受众|客户端/);
-    await expect(verify(await sign({ sub: 'u', scp: ['jellit.items.read'] }))).rejects.toThrow(/受众/);
+    await expect(verify(await sign({ sub: 'u', scp: ['jellit.items.read'] }))).rejects.toThrow(/客户端/);
   });
 
   it('乱写的令牌拒绝', async () => {
@@ -119,10 +119,10 @@ describe('CausallyID 访问令牌', () => {
       expect(res.status).toBe(401);
     });
 
-    it('缺读权限 401', async () => {
+    it('签名有效但缺读权限 403', async () => {
       const token = await sign({ sub: 'user-1', client_id: 'jellit-app', scp: ['jellit.items.write'] });
       const res = await app().request('/', { headers: auth(token) }, env);
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
     });
 
     it('旧 issuer 401', async () => {

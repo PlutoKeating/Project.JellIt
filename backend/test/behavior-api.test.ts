@@ -48,7 +48,7 @@ describe('Task 7 行为流与行动合同', () => {
       .setProtectedHeader({ alg: 'RS256', kid: 'access' })
       .setIssuer(iss)
       .setIssuedAt()
-      .setExpirationTime('1h')
+      .setExpirationTime('5m')
       .sign(privateKey);
 
   const call = (path: string, token: string, init: RequestInit = {}) =>
@@ -152,18 +152,19 @@ describe('Task 7 行为流与行动合同', () => {
     const reader = 'gleanit-jellit-reader';
     const handoff = 'sayit-jellit-handoff';
     const read = 'jellit.behavior.read';
+    const handoffScopes = ['openid', 'offline_access', 'jellit.handoff.read', 'jellit.handoff.write'];
 
     it('独立委托与第一方按签名 sub 寻址；两个账号的同名来源不会串读', async () => {
       const local = createLocalHubBinding();
       env = { ...env, USER_HUB: local.binding as unknown as Env['USER_HUB'] };
       try {
-        const writeA = await tokenFor(['jellit.handoff.write'], { client_id: handoff });
+        const writeA = await tokenFor(handoffScopes, { client_id: handoff });
         const post = await call('/v1/handoffs', writeA, { method: 'POST', body: JSON.stringify(handoffBody()) });
         expect(post.status).toBe(200);
         const receipt = await post.json() as { item_id: string };
         const path = '/v1/handoffs/sayit/record-42';
         for (const sub of [SUB, 'other-user']) {
-          const grant = await tokenFor(['jellit.handoff.read'], { client_id: handoff, sub, aud: handoff });
+          const grant = await tokenFor(handoffScopes, { client_id: handoff, sub, aud: handoff });
           expect((await call(path, grant)).status).toBe(sub === SUB ? 200 : 404);
           const token = await tokenFor([read], { client_id: reader, sub });
           for (const route of ['/v1/behavior/snapshot', '/v1/behavior/events?after=0']) {
@@ -175,10 +176,10 @@ describe('Task 7 行为流与行动合同', () => {
         const items = await call('/v1/items', itemsToken);
         expect(items.status).toBe(200);
         expect(await items.json()).toContainEqual(expect.objectContaining({ id: receipt.item_id }));
-        expect((await call(path, writeA)).status).toBe(401);
+        expect((await call(path, writeA)).status).toBe(200);
         const readOnly = await tokenFor(['jellit.handoff.read'], { client_id: handoff });
         for (const route of ['/v1/handoffs', '/v1/handoffs/cancel', '/v1/handoffs/delete']) {
-          expect((await call(route, readOnly, { method: 'POST' })).status).toBe(401);
+          expect((await call(route, readOnly, { method: 'POST' })).status).toBe(403);
         }
         for (const action of ['cancel', 'delete']) {
           const res = await call(`/v1/handoffs/${action}`, writeA, {
@@ -198,22 +199,28 @@ describe('Task 7 行为流与行动合同', () => {
         for (const [method, path] of [
           ['GET', '/v1/items'], ['POST', '/v1/items/capture'], ['POST', '/v1/behavior/delivery'], ['POST', '/v1/feedback'],
           ...(client_id === reader ? [['POST', '/v1/handoffs'], ['GET', '/v1/handoffs/sayit/record-42'], ['HEAD', '/v1/behavior/snapshot']] : [['GET', '/v1/behavior/events?after=0']]),
-        ]) expect((await call(path, token, { method })).status).toBe(401);
+        ]) expect((await call(path, token, { method })).status).toBe(403);
       }
       expect(headCursor()).toBe(0);
     });
 
-    it('无 aud 可凭正确 client_id；存在的 aud 必须有效且匹配该客户端', async () => {
+    it('按 Hydra 访问令牌形状接受 client_id 或 azp；aud 若存在必须精确匹配', async () => {
       const path = '/v1/behavior/snapshot';
-      for (const aud of [undefined, reader, [reader]]) {
-        expect((await call(path, await tokenFor([read], { client_id: reader, aud }))).status).toBe(200);
+      for (const claims of [
+        { client_id: reader },
+        { client_id: reader, aud: reader },
+        { azp: reader, client_id: undefined, aud: [reader] },
+      ]) {
+        expect((await call(path, await tokenFor([read], claims))).status).toBe(200);
       }
       for (const claims of [
         { client_id: reader, aud: 'jellit-app' }, { client_id: 'jellit-app', aud: reader },
-        { client_id: undefined, aud: reader }, { client_id: handoff, aud: reader }, { client_id: reader, sub: '' },
+        { client_id: undefined, aud: reader }, { client_id: handoff, aud: reader },
+        { client_id: reader, azp: handoff }, { client_id: reader, aud: [reader, 'other-api'] },
         ...[[], null, 42, ''].map(aud => ({ client_id: reader, aud })),
-      ]) expect((await call(path, await tokenFor([read], claims))).status).toBe(401);
-      expect((await call(path, await tokenFor(['openid'], { client_id: reader }))).status).toBe(401);
+      ]) expect((await call(path, await tokenFor([read], claims))).status).toBe(403);
+      expect((await call(path, await tokenFor([read], { client_id: reader, sub: '' }))).status).toBe(401);
+      expect((await call(path, await tokenFor(['openid'], { client_id: reader }))).status).toBe(403);
       expect((await call(path, await tokenFor([read], { client_id: reader }, 'https://other.invalid/'))).status).toBe(401);
       const signed = (key: CryptoKey, exp: number) => new SignJWT({ sub: SUB, client_id: reader, scp: [read] })
         .setProtectedHeader({ alg: 'RS256', kid: 'access' }).setIssuer(`${issuer}/`).setExpirationTime(exp).sign(key);
@@ -222,9 +229,23 @@ describe('Task 7 行为流与行动合同', () => {
       expect((await call(path, await signed(otherKey, Math.floor(Date.now() / 1000) + 300))).status).toBe(401);
     });
 
+    it('普通 jellit-web 与非精确 scope 不能使用委托路由', async () => {
+      const path = '/v1/behavior/snapshot';
+      const web = await tokenFor([
+        read, 'jellit.behavior.write', 'jellit.feedback.write', 'jellit.handoff.read', 'jellit.handoff.write',
+      ], { client_id: 'jellit-web' });
+      for (const [method, route] of [
+        ['GET', path], ['POST', '/v1/behavior/delivery'], ['POST', '/v1/feedback'], ['POST', '/v1/handoffs'],
+      ]) expect((await call(route, web, { method })).status).toBe(403);
+      expect((await call(path, await tokenFor([read, 'jellit.behavior.write'], { client_id: reader }))).status).toBe(403);
+      expect((await call('/v1/handoffs', await tokenFor(['jellit.handoff.write'], { client_id: handoff }), {
+        method: 'POST', body: JSON.stringify(handoffBody()),
+      })).status).toBe(403);
+    });
+
     it('快照/事件只认 jellit.behavior.read；items scope 或缺失令牌 401', async () => {
       expect((await app.request('/v1/behavior/snapshot', {}, env as never)).status).toBe(401);
-      expect((await call('/v1/behavior/snapshot', itemsToken)).status).toBe(401);
+      expect((await call('/v1/behavior/snapshot', itemsToken)).status).toBe(403);
       expect((await call('/v1/behavior/snapshot', behaviorToken)).status).toBe(200);
     });
 
@@ -233,10 +254,10 @@ describe('Task 7 行为流与行动合同', () => {
       const feedbackBody = { event_id: 'evt-scope-feedback', rating: 3 };
       expect(
         (await call('/v1/behavior/delivery', behaviorToken, { method: 'POST', body: JSON.stringify(deliveryBody) })).status,
-      ).toBe(401);
+      ).toBe(403);
       expect(
         (await call('/v1/feedback', behaviorToken, { method: 'POST', body: JSON.stringify(feedbackBody) })).status,
-      ).toBe(401);
+      ).toBe(403);
       expect(
         (await call('/v1/behavior/delivery', behaviorWriteToken, { method: 'POST', body: JSON.stringify(deliveryBody) })).status,
       ).toBe(404);
@@ -246,10 +267,10 @@ describe('Task 7 行为流与行动合同', () => {
     });
 
     it('行动接口按方法要求 handoff.read / handoff.write', async () => {
-      expect((await call('/v1/handoffs/sayit/record-42', behaviorToken)).status).toBe(401);
+      expect((await call('/v1/handoffs/sayit/record-42', behaviorToken)).status).toBe(403);
       expect((await call('/v1/handoffs/sayit/record-42', handoffReadToken)).status).toBe(404);
       const write = await call('/v1/handoffs', handoffReadToken, { method: 'POST', body: JSON.stringify(handoffBody()) });
-      expect(write.status).toBe(401);
+      expect(write.status).toBe(403);
     });
   });
 

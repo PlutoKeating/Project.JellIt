@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../app';
-import { csv, isDeleted, verifyAccessToken, verifyJwt, type Need } from './causally';
+import { csv, isDeleted, TokenError, verifyAccessToken, verifyJwt, type DelegatedClientPolicy, type Need } from './causally';
 
 export type { Need } from './causally';
 export { verifyJwt } from './causally';
@@ -24,14 +24,27 @@ function deletionCapability(path: string): boolean {
 }
 
 // 精确列出已批准的操作；新增同前缀接口不会自动向外部客户端开放。
-function delegatedClient(path: string, method: string) {
+const HANDOFF_CLIENT: DelegatedClientPolicy = {
+  clientId: 'sayit-jellit-handoff',
+  exactScopes: ['openid', 'offline_access', 'jellit.handoff.read', 'jellit.handoff.write'],
+};
+const BEHAVIOR_READER: DelegatedClientPolicy = {
+  clientId: 'gleanit-jellit-reader',
+  exactScopes: ['jellit.behavior.read'],
+};
+
+function delegatedClient(path: string, method: string): DelegatedClientPolicy | undefined {
   if (method === 'GET') {
-    if (path === '/v1/behavior/snapshot' || path === '/v1/behavior/events') return 'gleanit-jellit-reader';
-    if (/^\/v1\/handoffs\/[^/]+\/[^/]+$/.test(path)) return 'sayit-jellit-handoff';
+    if (path === '/v1/behavior/snapshot' || path === '/v1/behavior/events') return BEHAVIOR_READER;
+    if (/^\/v1\/handoffs\/[^/]+\/[^/]+$/.test(path)) return HANDOFF_CLIENT;
   }
   if (method === 'POST' && ['/v1/handoffs', '/v1/handoffs/cancel', '/v1/handoffs/delete'].includes(path)) {
-    return 'sayit-jellit-handoff';
+    return HANDOFF_CLIENT;
   }
+}
+
+function tokenFailureStatus(error: unknown): 401 | 403 {
+  return error instanceof TokenError ? error.status : 401;
 }
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -47,8 +60,8 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   let sub: string;
   try {
     sub = await verifyJwt(header.slice(7), { issuer, clientIds, need });
-  } catch {
-    return c.json({ detail: 'unauthorized' }, 401);
+  } catch (error) {
+    return c.json({ detail: tokenFailureStatus(error) === 403 ? 'forbidden' : 'unauthorized' }, tokenFailureStatus(error));
   }
   // 生产部署一定绑定 D1；绑定缺失时不能假装没有墓碑，鉴权请求一律 503。
   if (!c.env.DB) {
@@ -88,12 +101,18 @@ export function requireScope(
 
     let sub: string;
     try {
+      const delegation = delegatedClient(c.req.path, c.req.method);
       const payload = await verifyAccessToken(header.slice(7), {
-        issuer, clientIds, scope: needed, delegatedClient: delegatedClient(c.req.path, c.req.method),
+        issuer,
+        clientIds,
+        scope: needed,
+        delegatedClient: delegation,
+        // 跨产品接口保留原生 app 的内部业务能力；普通 web 登录不能凭额外 scope 越权。
+        routeClientIds: clientIds.filter((clientId) => clientId === 'jellit-app'),
       });
       sub = String(payload.sub);
-    } catch {
-      return c.json({ detail: 'unauthorized' }, 401);
+    } catch (error) {
+      return c.json({ detail: tokenFailureStatus(error) === 403 ? 'forbidden' : 'unauthorized' }, tokenFailureStatus(error));
     }
     if (!c.env.DB) {
       if ((c.env.APP_ENV ?? 'development') === 'production') {
