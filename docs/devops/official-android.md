@@ -1,6 +1,6 @@
 # Android 双目标发行
 
-> 状态边界（2026-12-03）：维护者确认正式 `RELEASES` 已完成两槽首迁；本地仓库无法证明 GitHub environment、environment secret、tag 保护或首迁后的自动双发布。在取得下文控制面输出和真实 tag run 前，这条自动发布链按**未启用**处理，不把首迁等同于未来 tag 已自动接通。
+> 状态边界（2026-12-03）：正式 `RELEASES` 已完成两槽首迁；`jellit-official-release` environment 已配置维护者审核、仅 `v*` tag、固定 origin 与独立发布 secret，同一轮换值已写入 Worker `PUBLISH_TOKEN`，受保护 `/state` 读回 generation 2。尚无首迁后的新 tag run，因此只能确认控制面已启用，**未来 tag 自动双发布仍未验收**。`WITHDRAW_TOKEN` 尚未配置，不能声称紧急撤回入口已启用。
 
 入口是 [release-frontend.yml](../../.github/workflows/release-frontend.yml)。直接安装只用 APK；AAB 只给商店与 GitHub 归档。构建运行一次，签名后核对实际包名、versionName、versionCode 和唯一叶证书 SHA-256。APK 调 `apksigner` 和 `aapt`，AAB 用 JDK `JarFile` 读完每个 payload 并核对签名者，用固定摘要的 bundletool 解析 base manifest。AAB 的自签证书用发布者公钥指纹认定；没有验证 Play 审核或真机升级。
 
@@ -8,12 +8,12 @@
 
 `android-artifacts` 的 ID 同时交给两个 job，保留 30 天。GitHub 先建 draft，已有同名资产须摘要相同，缺哪件传哪件，确认两件摘要再公开；不带 `--clobber`。另一 job 只请求指定的 HTTPS writer，不跟随重定向，不下载 GitHub Release。任一目标失败：在**原 workflow run** 只重跑失败的发布 job。不要 re-run all、删除 tag 或覆盖旧 asset。Artifact 已过期时停止；只能人工从已留存、可复验的原签名字节恢复，不能重建后冒充同批。
 
-## 官方桶与权限（须维护者另行授权）
+## 官方桶与权限
 
 - 一个后端：[jellit-api 配置](../../backend/wrangler.jellit-api.jsonc) 与[路由装配](../../backend/src/app.ts)。公开读 `/api/releases/*` 只接收 `RELEASES`，不接收 Authorization。下述写操作的路径都相对于 `/api/internal/releases`。宿主显式构造窄 Env，仅把私有发行桶 `RELEASES` 和两个权限值传给[处理器](../../backend/scripts/releases/writer.ts)，不传 D1、业务桶、DO 或管理员凭据。此处是代码权限边界，同一 Worker 中的受信代码仍共享一个运行环境。专桶不开 `r2.dev`；CI 无 Cloudflare、R2、部署或删桶凭据。
 - `jellit-official-release` 受保护 environment 只给受审 tag 的 official job 提供 HTTPS `JELLIT_PUBLISH_ORIGIN`（同一 API 的固定 origin，无路径）和 `JELLIT_PUBLISH_TOKEN`，对应 Worker secret `PUBLISH_TOKEN`。[CI 入口](../../backend/scripts/release-api/runner.mjs) 只向固定发布路径传凭据，拒绝跟随重定向。独立 `WITHDRAW_TOKEN` 只给维护者，不能发布，不能发给 Actions。两种权限都可读取发行状态；CI 不能撤回。未授权请求在读取索引前拒绝。两个 secret 配成相同值时拒绝全部写者请求。保护 tag、environment 与入口；不要设置第二个 Worker、业务管理员 token 或公共写权限。
 - 仅 GitHub 发布 job 使用短期 `GITHUB_TOKEN` 的 `contents: write`。Android 签名凭据继续只供构建，不传给两个发布 job。两组凭据不可互换。
-- 选择 [Workers R2 binding](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) 是因为 reader 校验 `R2Object.checksums.sha256`；自定义 metadata、S3 ETag 或 GitHub digest 字段都不能替代原生全包 SHA-256。正式启用前必须使用隔离的真实 Cloudflare 入口，确认上传大小限制允许整包、原生 checksum 可回读、条件冲突不改索引、reader 正确返回整包。此处没有配路由、开桶或发布。
+- 选择 [Workers R2 binding](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) 是因为 reader 校验 `R2Object.checksums.sha256`；自定义 metadata、S3 ETag 或 GitHub digest 字段都不能替代原生全包 SHA-256。首迁已通过正式 Cloudflare 入口保留原生摘要；当前 reader 只流式返回 APK，AAB 留在私有桶。条件冲突与上传恢复仍由本地真实 R2 运行时测试覆盖，新 tag 的线上写入须另行验收。
 
 ## 轮转、故障恢复与撤回
 

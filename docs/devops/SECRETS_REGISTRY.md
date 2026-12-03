@@ -21,9 +21,9 @@
 | `CAUSALLY_ISSUER`（可选） | Worker 验签用的账号服务地址（CausallyID，OIDC issuer） | 非敏感；缺省 `https://id.causally.xyz` | 只在换账号服务时设置 |
 | `LLM_API_BASE/LLM_API_KEY/LLM_MODEL` | 旧版兼容环境变量，非 Jennifer 主配置通道 | CF 变量/密钥（可留空） | 当前 provider/key/model 由 Admin 写入 D1 `admin_config.llm` 并热加载（退役前可用 `/admin/api/config/backfill` 导入旧 `system_config`）；不应在文档或仓库写真值 |
 | Android 签名 keystore 及口令 | 前端 release APK/AAB 签名（v0.1.2 起固定签名，支持覆盖更新） | GitHub Actions Secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`（已存）+ 本机 `~/.android/jnify-release.jks`（**不入库，务必备份**） | `gh secret set` |
-| `JELLIT_PUBLISH_ORIGIN` | 官方 Android 发行窄写 API 的固定 HTTPS origin（非 secret，不含路径） | GitHub environment `jellit-official-release` 的 variable；仓库内无控制面证据，当前按未启用处理 | `gh variable set ... --env jellit-official-release`；只允许同一 `jellit-api` origin |
-| `JELLIT_PUBLISH_TOKEN` / Worker `PUBLISH_TOKEN` | tag 流程把已验签批次写入正式发行 R2；不能撤回 | GitHub environment `jellit-official-release` 的 secret + 目标 Worker secret；仓库内无控制面证据，当前按未启用处理 | 同一随机值分别写两端；不授予 Cloudflare/R2 控制面权限，不回显值 |
-| Worker `WITHDRAW_TOKEN` | 维护者撤回发行槽；不能发布，不给 Actions | 仅目标 Worker secret | 与 `PUBLISH_TOKEN` 独立生成；相同值会让发行 writer 拒绝全部请求 |
+| `JELLIT_PUBLISH_ORIGIN` | 官方 Android 发行窄写 API 的固定 HTTPS origin（非 secret，不含路径） | GitHub environment `jellit-official-release` variable，2026-12-03 已配置为正式 `jellit-api` origin | 只允许 HTTPS origin，不含路径；新 tag 自动双发布尚待真实 run 验收 |
+| `JELLIT_PUBLISH_TOKEN` / Worker `PUBLISH_TOKEN` | tag 流程把已验签批次写入正式发行 R2；不能撤回 | GitHub environment secret + 目标 Worker secret，2026-12-03 已安全轮转同步；受保护 `/state` 用新值读回 generation 2 | 同一随机值分别写两端；不授予 Cloudflare/R2 控制面权限，不回显值 |
+| Worker `WITHDRAW_TOKEN` | 维护者撤回发行槽；不能发布，不给 Actions | 仅目标 Worker secret；2026-12-03 secret 名单确认尚未配置 | 与 `PUBLISH_TOKEN` 独立生成；相同值会让发行 writer 拒绝全部请求；配置前不得声称紧急撤回可用 |
 | App Link 校验指纹（SHA-256） | 原用于邮件确认/重置回调唤起 App；2026-10-07 起 App 不再声明 App Link，文件仍在 `website/public/.well-known/assetlinks.json` | **公开值，非密钥** → 直接入仓库该 JSON（无需 secret）；值=`9d9018a5…369d6b3`（release 证书，轮换签名才需更新） | 证书轮换时更新 JSON |
 | 本地开发配置 | 本地 `wrangler dev` 用本机模拟的 D1 / R2 / DO；旧数据服务只在回填窗口临时启动 | `backend/.dev.vars`（gitignored，模板 `.dev.vars.example`） | 本机维护 |
 

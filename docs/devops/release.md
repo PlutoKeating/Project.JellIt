@@ -30,7 +30,7 @@
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-运行时：`validate` 后 `android` 和 `ios` 并行。`android` 签名、逐包核对、上传一个不可变 artifact；`release`（GitHub）与 `official`（发行 R2）各按同一个 artifact ID 下载，互不等待。iOS 归档仅留作 CI artifact。R2 接入、撤回与复验见[双目标发行手册](official-android.md)。维护者确认正式 R2 两槽已首迁；受保护 GitHub environment/secret 与首迁后未来 tag 的自动双发布仍无控制面和真实 run 证据，当前按**未启用**处理。
+运行时：`validate` 后 `android` 和 `ios` 并行。`android` 签名、逐包核对、上传一个不可变 artifact；`release`（GitHub）与 `official`（发行 R2）各按同一个 artifact ID 下载，互不等待。iOS 归档仅留作 CI artifact。R2 接入、撤回与复验见[双目标发行手册](official-android.md)。正式 R2 两槽已首迁，受保护 GitHub environment/origin/publish secret 已配置并与 Worker 同步；首迁后尚无新 tag 的真实双 job run，**自动双发布仍未验收**。
 
 ## 产物与 Release 资产
 
