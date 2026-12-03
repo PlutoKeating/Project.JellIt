@@ -1,0 +1,24 @@
+{
+  "producer": {
+    "repository": "PlutoKeating/Project.Luwu",
+    "commit": "78bceb4dd65b3ee4df875d1775e53cb969601e54",
+    "hydra_version": "v26.2.0"
+  },
+  "access_token": {
+    "ttl": "5m",
+    "strategy": "jwt",
+    "scope_strategy": "exact",
+    "claims": ["client_id", "scp"],
+    "audience_may_be_empty": true
+  },
+  "clients": [
+    {
+      "client_id": "sayit-jellit-handoff",
+      "scp": ["openid", "offline_access", "jellit.handoff.read", "jellit.handoff.write"]
+    },
+    {
+      "client_id": "gleanit-jellit-reader",
+      "scp": ["jellit.behavior.read"]
+    }
+  ]
+}

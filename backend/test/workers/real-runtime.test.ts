@@ -52,10 +52,11 @@ function bindingEnv(extra: Partial<Env> = {}): Env {
 async function tokenFor(
   sub: string,
   scopes: string[] = ['jellit.items.read', 'jellit.items.write'],
+  clientId = 'jellit-app',
 ): Promise<string> {
   return new SignJWT({
     sub,
-    client_id: 'jellit-app',
+    client_id: clientId,
     scp: scopes,
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'test' })
@@ -503,7 +504,7 @@ describe('真实 R2 + 真实 D1 索引', () => {
 describe('真实 Task 7 行为路由', () => {
   it('真实 DO 上 cursor 过旧 410、游标内 200；只读 scope 足够', async () => {
     const sub = uniqueSub('rt-behavior');
-    const token = await tokenFor(sub, ['jellit.behavior.read']);
+    const token = await tokenFor(sub, ['jellit.behavior.read'], 'gleanit-jellit-reader');
     const stub = bindings.USER_HUB.get(bindings.USER_HUB.idFromName(sub)) as unknown as {
       capture(input: Record<string, unknown>): Promise<{ item: { id: string } }>;
     };
@@ -643,7 +644,8 @@ describe('真实 Task 8 删除消费者与备份恢复', () => {
     const source = uniqueSub('rt-dump-source');
     const target = uniqueSub('rt-dump-target');
     const sourceToken = await tokenFor(source);
-    const targetToken = await tokenFor(target, ['jellit.items.read', 'jellit.behavior.read']);
+    const targetToken = await tokenFor(target, ['jellit.items.read']);
+    const targetBehaviorToken = await tokenFor(target, ['jellit.behavior.read'], 'gleanit-jellit-reader');
     const captured = await call(sourceToken, '/v1/items/capture', {
       method: 'POST',
       body: JSON.stringify({ raw_text: '备份事项', title: '备份标题' }),
@@ -661,7 +663,7 @@ describe('真实 Task 8 删除消费者与备份恢复', () => {
 
     const list = await call(targetToken, '/v1/items');
     expect(((await list.json()) as { title: string }[]).map((row) => row.title)).toEqual(['备份事项']);
-    const snapshot = await call(targetToken, '/v1/behavior/snapshot');
+    const snapshot = await call(targetBehaviorToken, '/v1/behavior/snapshot');
     expect(snapshot.status).toBe(200);
     expect(((await snapshot.json()) as { generation: number }).generation).toBeGreaterThan(0);
   });

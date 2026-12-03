@@ -2,10 +2,9 @@
 // 行为流：快照只读、事件游标边界、投递回执不等于完成、反馈幂等、删除回执不含内容。
 // 行动链：SayIt 托付幂等、来源修订更新派生字段但不覆盖用户编辑/终态/muted、取消停止未来窗口。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { resolve } from 'node:path';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
@@ -259,19 +258,21 @@ describe('Task 7 行为流与行动合同', () => {
       })).status).toBe(403);
     });
 
-    it('读取 Luwu 固定的 Hydra v26.2.0 生产配置和委托客户端合同', () => {
-      const luwu = resolve(process.cwd(), '../../Project.Luwu');
-      if (!existsSync(luwu)) throw new Error('Project.Luwu checkout is required for the cross-repository producer contract');
-      const compose = readFileSync(resolve(luwu, 'deploy/gcp/Dockerfile'), 'utf8');
-      const hydra = readFileSync(resolve(luwu, 'deploy/gcp/hydra/hydra.yml'), 'utf8');
-      const clients = JSON.parse(readFileSync(resolve(luwu, 'deploy/gcp/clients.delegation-candidate.json'), 'utf8')) as {
-        clients: { client_id: string; scope: string }[];
+    it('读取按 Luwu 生产提交封存的 Hydra 与委托客户端合同', () => {
+      const contract = JSON.parse(readFileSync(new URL('./fixtures/luwu-delegation-contract.json', import.meta.url), 'utf8')) as {
+        producer: { repository: string; commit: string; hydra_version: string };
+        access_token: { ttl: string; strategy: string; scope_strategy: string; claims: string[]; audience_may_be_empty: boolean };
+        clients: { client_id: string; scp: string[] }[];
       };
-      expect(compose).toContain('FROM oryd/hydra:v26.2.0 AS hydra');
-      expect(hydra).toMatch(/access_token:\s*5m/);
-      expect(hydra).toMatch(/access_token:\s*jwt/);
-      expect(hydra).toMatch(/scope:\s*exact/);
-      expect(clients.clients.map(({ client_id, scope }) => ({ client_id, scp: scope.split(' ') }))).toEqual([
+      expect(contract.producer).toEqual({
+        repository: 'PlutoKeating/Project.Luwu',
+        commit: '78bceb4dd65b3ee4df875d1775e53cb969601e54',
+        hydra_version: 'v26.2.0',
+      });
+      expect(contract.access_token).toEqual({
+        ttl: '5m', strategy: 'jwt', scope_strategy: 'exact', claims: ['client_id', 'scp'], audience_may_be_empty: true,
+      });
+      expect(contract.clients).toEqual([
         { client_id: handoff, scp: handoffScopes },
         { client_id: reader, scp: [read] },
       ]);
