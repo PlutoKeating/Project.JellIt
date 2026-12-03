@@ -41,7 +41,7 @@ GitHub 留档门：已上传同摘要资产复用，缺件照常自动上传；�
 以下读取命令不显示 secret 值；它们是「environment/secret/自动双发布已接通」的最小证据。须保存命令输出和对应 run ID，不能只保存截图中的绿色勾：
 
 ```bash
-repo=PlutoKeating/Project.J-nify
+repo=PlutoKeating/Project.JellIt
 environment=jellit-official-release
 gh api "repos/$repo/environments/$environment" \
   --jq '{name,protection_rules,deployment_branch_policy}'
@@ -58,7 +58,7 @@ gh run list --repo "$repo" --workflow release-frontend.yml --event push \
 若 environment 尚不存在，仓库所有者先核对 reviewer ID，再用仓库管理权限创建保护和仅允许 `v*` tag 的部署策略；不要用此 PUT 覆盖一个未读过的现有 environment：
 
 ```bash
-repo=PlutoKeating/Project.J-nify
+repo=PlutoKeating/Project.JellIt
 environment=jellit-official-release
 reviewer_id="$(gh api users/PlutoKeating --jq .id)"
 jq -n --argjson id "$reviewer_id" '{wait_timer:0,prevent_self_review:false,
@@ -74,7 +74,7 @@ gh api --method POST "repos/$repo/environments/$environment/deployment-branch-po
 配置发布 origin 与同一份发布 token 需要 GitHub Actions environment-secret 写权限，以及仅目标 `jellit-api` Worker 的 Scripts 写权限；不需要 R2 管理、账号管理或其他 Worker 权限。命令都从隐藏输入读值，不回显秘密。`WITHDRAW_TOKEN` 必须另行生成，只进入 Worker secret，不能进入 GitHub：
 
 ```bash
-repo=PlutoKeating/Project.J-nify
+repo=PlutoKeating/Project.JellIt
 environment=jellit-official-release
 read -r -p 'JELLIT_PUBLISH_ORIGIN (https origin only): ' JELLIT_PUBLISH_ORIGIN
 python3 -c 'import sys,urllib.parse as u; x=u.urlsplit(sys.argv[1]); assert x.scheme=="https" and x.netloc and not x.path.strip("/") and not x.query and not x.fragment' "$JELLIT_PUBLISH_ORIGIN"

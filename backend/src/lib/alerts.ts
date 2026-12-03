@@ -19,7 +19,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
 export async function sendGitHubIssue(env: Env, title: string, body: string): Promise<boolean> {
   const token = env.GH_PAT;
   if (!token) return false;
-  const res = await fetch('https://api.github.com/repos/PlutoKeating/Project.J-nify/issues', {
+  const res = await fetch('https://api.github.com/repos/PlutoKeating/Project.JellIt/issues', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,

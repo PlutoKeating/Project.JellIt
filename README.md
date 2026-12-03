@@ -67,7 +67,7 @@ JellIt 与 SayIt、GleanIt、eWave Core 同属 eWave 产品系列，各自有独
 
 行动链（SayIt → JellIt → SayIt）、结构链（SayIt → GleanIt）与行为链（JellIt → GleanIt）属于已批准的产品系列设计，**尚未实现**。三产品统一使用 CausallyID 的 `issuer` / `sub`；首版由用户显式建立连接映射，不按邮箱或 `sub` 自动合并。
 
-工程标识不随公开品牌改名：`jnify` 的包名、数据库名、旧服务目录与仓库 `PlutoKeating/Project.J-nify` 继续沿用；OIDC scope 与 client ID 用 `jellit.*` / `jellit-app` / `jellit-web`。
+仓库统一命名为 `PlutoKeating/Project.JellIt`；OIDC scope 与 client ID 使用 `jellit.*` / `jellit-app` / `jellit-web`。`jnify` 包名、数据库名、旧服务目录与历史 URL 作为兼容标识继续保留。
 
 ## 工程实现
 

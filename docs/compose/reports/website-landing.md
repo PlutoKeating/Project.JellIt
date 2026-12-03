@@ -49,7 +49,7 @@ website/                          # Vite + React 19 + TS + React Router 7 + Tail
 
 **路由**：`/`（Home，营销）、`/features`（功能详解）、`/download`（下载）。`main.tsx` 以 `BrowserRouter` + `LangProvider` 包裹 `App`。
 
-**数据流**：`useReleases()` 在挂载时 `fetch('https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest')`，返回 `{ status, release, refetch }`；`Download` 页据此渲染版本号、国际化日期（`Intl.DateTimeFormat`）、发布说明（react-markdown + remark-gfm）与资产直链（`browser_download_url`）。错误态含「重试」回退。
+**数据流**：`useReleases()` 在挂载时 `fetch('https://api.github.com/repos/PlutoKeating/Project.JellIt/releases/latest')`，返回 `{ status, release, refetch }`；`Download` 页据此渲染版本号、国际化日期（`Intl.DateTimeFormat`）、发布说明（react-markdown + remark-gfm）与资产直链（`browser_download_url`）。错误态含「重试」回退。
 
 **双语**：`t(id, lang)` 查 flat 字典；`LangProvider` 默认 `zh`（读 `localStorage['jnify-lang']`），`toggle()` 切换并同步 `<html lang>`。
 

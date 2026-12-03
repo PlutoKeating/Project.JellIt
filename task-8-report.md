@@ -2,7 +2,7 @@
 
 ## 状态
 
-完成。工作树 `/home/pluto/Project.J-nify.edge`，分支 `feature/edge`，基线 `0fe3562`；本轮修复 Task 8 REJECT 项。
+完成。工作树 `/home/pluto/Project.JellIt.edge`，分支 `feature/edge`，基线 `0fe3562`；本轮修复 Task 8 REJECT 项。
 
 ## RED
 

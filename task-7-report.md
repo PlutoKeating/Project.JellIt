@@ -2,7 +2,7 @@
 
 ## 状态
 
-完成。工作树 `/home/pluto/Project.J-nify.edge`，分支 `feature/edge`，基线 `3d067ab`，首版 `f06306d`，二轮复审 `e00da02`；本轮修复 re-review blockers。
+完成。工作树 `/home/pluto/Project.JellIt.edge`，分支 `feature/edge`，基线 `3d067ab`，首版 `f06306d`，二轮复审 `e00da02`；本轮修复 re-review blockers。
 
 ## RED
 

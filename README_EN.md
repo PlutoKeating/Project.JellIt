@@ -67,7 +67,7 @@ JellIt, SayIt, GleanIt and eWave Core belong to the eWave product family, each w
 
 The action link (SayIt → JellIt → SayIt), structural link (SayIt → GleanIt) and behavior link (JellIt → GleanIt) are approved product-family designs, **not yet implemented**. All three products use CausallyID's `issuer` / `sub`; the first version requires an explicit user mapping and never merges accounts by email or `sub`.
 
-Engineering identifiers do not change with the public brand: the `jnify` package name, database name, legacy service directory and the `PlutoKeating/Project.J-nify` repository stay as they are; OIDC scopes and client IDs use `jellit.*` / `jellit-app` / `jellit-web`.
+The repository is named `PlutoKeating/Project.JellIt`; OIDC scopes and client IDs use `jellit.*` / `jellit-app` / `jellit-web`. The `jnify` package name, database name, legacy service directory and historical URLs remain compatibility identifiers.
 
 ## Engineering implementation
 

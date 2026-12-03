@@ -1,4 +1,4 @@
-# AGENTS.md — JellIt（仓库 Project.J-nify）
+# AGENTS.md — JellIt（仓库 Project.JellIt）
 
 > 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
 
@@ -8,7 +8,7 @@ JellIt（旧名 J-nify）是 eWave 产品系列的行动端：用户把「不急
 
 Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker + 每用户 Durable Object）、D1 与 R2 保存事项、窗口、触达与决定；旧 jnify-data 数据服务冻结只读。
 
-公开名与工程名分层：OIDC scope 与 client ID 用 `jellit.*` / `jellit-app` / `jellit-web`；`jnify-data`、包名、数据库名、仓库 `PlutoKeating/Project.J-nify` 与历史 URL 是兼容标识，不随公开品牌改名。
+公开名与工程名分层：仓库使用 `PlutoKeating/Project.JellIt`；OIDC scope 与 client ID 用 `jellit.*` / `jellit-app` / `jellit-web`。`jnify-data`、包名、数据库名与历史 URL 仍是兼容标识。
 
 ## 产品系列与依赖方向
 

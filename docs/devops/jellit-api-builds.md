@@ -20,7 +20,7 @@ npm run test:jellit-api
 
 | Workers Builds 设置 | 授权切换后的值 |
 |---|---|
-| Worker / 仓库 | `jellit-api` / `PlutoKeating/Project.J-nify` |
+| Worker / 仓库 | `jellit-api` / `PlutoKeating/Project.JellIt` |
 | Production branch | `main`；关闭非生产分支构建、预览部署和版本上传；不监听 `feature/edge` |
 | Root / 安装 | `backend`；构建变量 `NODE_VERSION=24`、`SKIP_DEPENDENCY_INSTALL=1`，使用 npm 11 和已提交的 lockfile |
 | Build command | `npm ci --include=dev && npm run test:jellit-api`（禁用重复自动安装） |

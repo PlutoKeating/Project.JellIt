@@ -411,7 +411,7 @@ A
 - **备注**：
 
 ### E6 · 品牌名落地 【P1 · 方案】
-- **现状**：Android 桌面名 = `jnify_app`（[AndroidManifest.xml](/home/pluto/Project.J-nify/frontend/android/app/src/main/AndroidManifest.xml) 直接写 label，无 strings.xml），iOS = `Jnify App`；启动图标疑似 Flutter 默认图标。
+- **现状**：Android 桌面名 = `jnify_app`（[AndroidManifest.xml](/home/pluto/Project.JellIt/frontend/android/app/src/main/AndroidManifest.xml) 直接写 label，无 strings.xml），iOS = `Jnify App`；启动图标疑似 Flutter 默认图标。
 - **决策点**：桌面名统一与图标品牌化。
 - **建议**：A（推荐）Android/iOS 显示名统一为 **J-nify**；图标用品牌色 #FF5A4E + 简单符号（可在本仓库产出设计稿/资源后再定）。B：只改名，图标沿用。
 - **你的决定**：

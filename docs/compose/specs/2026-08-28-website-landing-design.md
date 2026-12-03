@@ -76,7 +76,7 @@
 ## [S7] 下载页 /download
 
 - 只放最新版 + 发布说明，**全部前端实时抓取**（无硬编码）。
-- React 组件 `fetch('https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest')`，渲染：版本号 / 发布日期 / 发布说明（Markdown）/ 资产直链按钮（`browser_download_url`，直接下载、不跳转 GitHub）。
+- React 组件 `fetch('https://api.github.com/repos/PlutoKeating/Project.JellIt/releases/latest')`，渲染：版本号 / 发布日期 / 发布说明（Markdown）/ 资产直链按钮（`browser_download_url`，直接下载、不跳转 GitHub）。
 - 区分 APK（Android 直装）/ AAB（Play 上架）/ iOS 未签名提示。
 - 加载态 / 错误态均已设计；API 失败时优雅降级。需 CORS 可用（GitHub API 公开 CORS）。
 

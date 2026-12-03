@@ -12,11 +12,11 @@
 | 项目 | 状态 | 可复核证据 |
 | --- | --- | --- |
 | 代码同步 | ✅ | 2026-08-30 已完成 `main` 与受影响 tags 的历史清洗和强制同步；当前 SHA 以 `git rev-parse HEAD origin/main` 实时复核 |
-| CI | ✅ | [run 33297116059](https://github.com/PlutoKeating/Project.J-nify/actions/runs/33297116059)：后端单测+类型、本地 Supabase 5/5 集成、Flutter analyze+16 tests、官网 21 tests+lint+build 全绿 |
-| 生产冒烟 | ✅ | [run 33297145574](https://github.com/PlutoKeating/Project.J-nify/actions/runs/33297145574)：官网/Worker 公开端点、Admin 登录+会话+只读 docs/costs、Android API 31 安装启动全绿 |
-| 后端/官网部署 | ✅ | [Backend run 33295560193](https://github.com/PlutoKeating/Project.J-nify/actions/runs/33295560193) / [Website run 33295560180](https://github.com/PlutoKeating/Project.J-nify/actions/runs/33295560180) |
-| Admin 凭据 | ✅ | `ADMIN_USERNAME` / `ADMIN_PASSWORD` 已由管理员更新到 GH Secrets，并经 [Configure Worker Secrets run 33296295275](https://github.com/PlutoKeating/Project.J-nify/actions/runs/33296295275) 同步到 Worker；随后只读生产冒烟通过 |
-| 最新 Release | ✅ | [`v0.3.0`](https://github.com/PlutoKeating/Project.J-nify/releases/tag/v0.3.0)（2026-08-29）；APK + AAB，versionCode=6 |
+| CI | ✅ | [run 33297116059](https://github.com/PlutoKeating/Project.JellIt/actions/runs/33297116059)：后端单测+类型、本地 Supabase 5/5 集成、Flutter analyze+16 tests、官网 21 tests+lint+build 全绿 |
+| 生产冒烟 | ✅ | [run 33297145574](https://github.com/PlutoKeating/Project.JellIt/actions/runs/33297145574)：官网/Worker 公开端点、Admin 登录+会话+只读 docs/costs、Android API 31 安装启动全绿 |
+| 后端/官网部署 | ✅ | [Backend run 33295560193](https://github.com/PlutoKeating/Project.JellIt/actions/runs/33295560193) / [Website run 33295560180](https://github.com/PlutoKeating/Project.JellIt/actions/runs/33295560180) |
+| Admin 凭据 | ✅ | `ADMIN_USERNAME` / `ADMIN_PASSWORD` 已由管理员更新到 GH Secrets，并经 [Configure Worker Secrets run 33296295275](https://github.com/PlutoKeating/Project.JellIt/actions/runs/33296295275) 同步到 Worker；随后只读生产冒烟通过 |
+| 最新 Release | ✅ | [`v0.3.0`](https://github.com/PlutoKeating/Project.JellIt/releases/tag/v0.3.0)（2026-08-29）；APK + AAB，versionCode=6 |
 | 凭据安全 | ⚠️ 需轮换 | 历史版 `DECISION_REGISTER.md` 曾误写 `TIANDITU_KEY` 真值；2026-08-30 已重写 `main`、`v0.2.0`、`v0.3.0`，并验证 168 个可达提交中剩余匹配为 0。旧 clone/fork/平台缓存仍可能保留已曝光值，仍需在天地图控制台轮换，更新 GH Secret 后同步 Worker 并冒烟验证 |
 
 **当前无等待中的部署或 CI 人工输入；但 `TIANDITU_KEY` 轮换是待运维者执行的安全项。** 另一非阻断项：GitHub 托管 Action `actions/checkout@v4` / `actions/setup-node@v4` 仍会产生 Node.js 20 runtime 弃用警告（GitHub 当前强制转用 Node.js 24），不影响现有作业结论，待官方 Action 主版升级时跟进。
@@ -51,7 +51,7 @@
 ## 1. 项目定位与技术栈（定案版）
 
 - **产品**：J-nify ——「低打扰行动秘书」Jennifer。P 人友好：录入一句话 → 低电量漂浮 → 顺手窗口出现 → 四选项（现在做/晚点/算了/帮我兜底）。不催、不羞辱、每次给理由、永远有体面退路。
-- **仓库**：`PlutoKeating/Project.J-nify`（GitHub，**public**，AGPL-3.0）。分支 `main`（本地=远端）。
+- **仓库**：`PlutoKeating/Project.JellIt`（GitHub，**public**，AGPL-3.0）。分支 `main`（本地=远端）。
 
 | 层 | 技术 | 备注 |
 |---|---|---|
@@ -121,7 +121,7 @@
 
 **GH Secrets（已设）**：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`、`SMTP_AUTH_PROD`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`OPENWEATHER_API_KEY`、`SESSION_SECRET`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`、`LLM_API_KEY`；CausallyID issuer/client id 是 vars，不是 secret。
 **CF Worker secrets**：SMTP 四项、`SESSION_SECRET`、`ADMIN_USERNAME/ADMIN_PASSWORD`、`GH_PAT`、`TIANDITU_KEY`、`LLM_API_KEY`；“仅回填旧配置”的 `JNIFY_DATA_URL/JNIFY_DATA_KEY` 在退役后删除。**App Link 校验指纹**（`assetlinks.json` 的 SHA-256）是**公开值非密钥**，直接入仓库 `website/public/.well-known/assetlinks.json`。
-- 推送提示：本机 remote 为 SSH（github-personal）可用；Clash 开启时 SSH 不通则临时用 HTTPS：`TOKEN=$(gh auth token); git push "https://x-access-token:${TOKEN}@github.com/PlutoKeating/Project.J-nify.git" <ref>`（不改配置）。
+- 推送提示：本机 remote 为 SSH（github-personal）可用；Clash 开启时 SSH 不通则临时用 HTTPS：`TOKEN=$(gh auth token); git push "https://x-access-token:${TOKEN}@github.com/PlutoKeating/Project.JellIt.git" <ref>`（不改配置）。
 
 ---
 
@@ -218,7 +218,7 @@ git tag v<pubspec 版本> && git push origin v<tag>   # 触发 Release 工作流
 
 - **不要在构建中 kill Gradle 守护进程**（曾致 assembleRelease 失败）；`/tmp FileAlreadyExistsException` 是良性警告。
 - 子代理环境多次崩溃/挂死：判定卡死先看进程级证据（ps 里 gradle/java/dart 是否在跑），再 cancel+重派；任务树记得清理重复项（曾有 T5/T8 重复）。
-- Clash 开启时 SSH（ssh.github.com:443）不通：一律用 HTTPS 推送（已配 workflow scope）。本机 remote 仍为 SSH，可用 `TOKEN=$(gh auth token); git push "https://x-access-token:${TOKEN}@github.com/PlutoKeating/Project.J-nify.git" <ref>` 临时走 HTTPS（不改配置）。
+- Clash 开启时 SSH（ssh.github.com:443）不通：一律用 HTTPS 推送（已配 workflow scope）。本机 remote 仍为 SSH，可用 `TOKEN=$(gh auth token); git push "https://x-access-token:${TOKEN}@github.com/PlutoKeating/Project.JellIt.git" <ref>` 临时走 HTTPS（不改配置）。
 - 本机 Clash fake-ip 劫持全部 UDP:53（任意 DNS 服务器都返回 198.18.0.0/15 段）：「域名能否解析」诊断必须走 **DoH**（`https://cloudflare-dns.com/dns-query?name=X&type=A` / `https://dns.google/resolve?name=X` / `https://223.5.5.5/resolve?name=X`），本机 nslookup/dig/原生 UDP 查询结果不可信。
 - 排查移动端 DNS 类报错（`Failed host lookup, errno=7`）先排除 app 侧再谈网络：从 APK 提取 `lib/<abi>/libapp.so` → `strings | rg "supabase\.co"` 字节级确认注入 URL 无隐藏字符（尾随换行等）；再 DoH 公网解析 + 服务端 `curl -w "%{http_code}"` 健康检查。注意「同一 WiFi 电脑能访问 ≠ 手机能访问」：电脑可能走代理，需确认对比环境一致。
 - 沙箱直连 Supabase :5432 被黑洞：用 pooler `:6543`；本地 node postgres.js 正常。

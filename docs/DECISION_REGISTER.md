@@ -181,7 +181,7 @@
 
 ### 5.2 GitHub 告警 Token（最小权限）
 1. GitHub → Settings → Developer settings → **Fine-grained personal access tokens** → Generate new token。
-2. Repository access：**Only select repositories** → 只选 `PlutoKeating/Project.J-nify`。
+2. Repository access：**Only select repositories** → 只选 `PlutoKeating/Project.JellIt`。
 3. Permissions：只开 **Issues → Read and write**（不要授 repo contents/admin 等其他权限）。
 4. 当前已配置。轮换时将新 token 存为 GH Actions Secret `GH_PAT`，再运行 `configure-worker-secrets` 工作流（main，`confirm=YES`）同步到 CF Worker。
 

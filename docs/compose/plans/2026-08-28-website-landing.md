@@ -22,7 +22,7 @@
 - Tailwind 唯一强调色是 `accent`，只用它做「当前窗口 / Jennifer 状态点 / 主 CTA」；绿色只表完成/可用窗口；红不做逾期惩罚。
 - 移动优先：≤420px 全屏布局；触控目标 ≥44px；正文对比度 ≥4.5:1；大标题 ≥3:1。
 - 无障碍（Web Interface Guidelines）：语义化 HTML、`focus-visible`、`prefers-reduced-motion`、图标按钮 `aria-label`、图片 `width/height`+`alt`、不用 `transition: all`、不用 `outline:none`（无替换）、不用 `user-scalable=no`。
-- 下载页：**版本信息禁止硬编码**，实时 `fetch https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest`；点资产用 `browser_download_url` 直接下载，不跳转 `html_url`。
+- 下载页：**版本信息禁止硬编码**，实时 `fetch https://api.github.com/repos/PlutoKeating/Project.JellIt/releases/latest`；点资产用 `browser_download_url` 直接下载，不跳转 `html_url`。
 - 发布说明 body 为 Markdown，用 react-markdown + remark-gfm 渲染；`translate="no"` 包裹正文防自动翻译错乱。
 - every task: `npm run lint` + `npm run test` + `npm run build`（在 `website/`）通过后再提交。
 
@@ -1703,7 +1703,7 @@ git commit -m "feat(website): 功能详解页（五大支柱/怎么用/用例/�
 - Test: `website/__tests__/useReleases.test.ts`, `website/__tests__/download.test.tsx`
 
 **Interfaces:**
-- Repo: `PlutoKeating/Project.J-nify`
+- Repo: `PlutoKeating/Project.JellIt`
 - `useReleases(): { status: 'loading'|'error'|'ready'; release?: Release; refetch(): void }`
 - `Release = { tag_name: string; name: string; published_at: string; body: string; html_url: string; assets: { name: string; size: number; content_type: string; browser_download_url: string }[] }`
 
@@ -1712,7 +1712,7 @@ git commit -m "feat(website): 功能详解页（五大支柱/怎么用/用例/�
 ```ts
 import { useCallback, useEffect, useState } from 'react';
 
-const REPO = 'PlutoKeating/Project.J-nify';
+const REPO = 'PlutoKeating/Project.JellIt';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 
 export interface ReleaseAsset {
@@ -1778,7 +1778,7 @@ const release = {
   name: 'J-nify v0.1.2',
   published_at: '2026-08-28T01:23:57Z',
   body: '## v0.1.2\n\n- fix: 网络权限',
-  html_url: 'https://github.com/PlutoKeating/Project.J-nify/releases/tag/v0.1.2',
+  html_url: 'https://github.com/PlutoKeating/Project.JellIt/releases/tag/v0.1.2',
   assets: [
     { name: 'app-release.apk', size: 52921126, content_type: 'application/vnd.android.package-archive', browser_download_url: 'https://.../download/v0.1.2/app-release.apk' },
   ],
@@ -1796,7 +1796,7 @@ describe('useReleases', () => {
     const { result } = renderHook(() => useReleases());
     expect(result.current.status).toBe('loading');
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(spy).toHaveBeenCalledWith('https://api.github.com/repos/PlutoKeating/Project.J-nify/releases/latest');
+    expect(spy).toHaveBeenCalledWith('https://api.github.com/repos/PlutoKeating/Project.JellIt/releases/latest');
     expect(result.current.release?.tag_name).toBe('v0.1.2');
   });
 
@@ -1955,9 +1955,9 @@ const release = {
   name: 'J-nify v0.1.2',
   published_at: '2026-08-28T01:23:57Z',
   body: '## 变更\n\n- 修复网络权限',
-  html_url: 'https://github.com/PlutoKeating/Project.J-nify/releases/tag/v0.1.2',
+  html_url: 'https://github.com/PlutoKeating/Project.JellIt/releases/tag/v0.1.2',
   assets: [
-    { name: 'app-release.apk', size: 52921126, content_type: 'application/vnd.android.package-archive', browser_download_url: 'https://github.com/PlutoKeating/Project.J-nify/releases/download/v0.1.2/app-release.apk' },
+    { name: 'app-release.apk', size: 52921126, content_type: 'application/vnd.android.package-archive', browser_download_url: 'https://github.com/PlutoKeating/Project.JellIt/releases/download/v0.1.2/app-release.apk' },
   ],
 };
 
@@ -1979,7 +1979,7 @@ describe('Download page', () => {
     );
     await waitFor(() => expect(screen.getByText('v0.1.2')).toBeInTheDocument());
     const link = screen.getByRole('link', { name: /app-release\.apk/ });
-    expect(link).toHaveAttribute('href', 'https://github.com/PlutoKeating/Project.J-nify/releases/download/v0.1.2/app-release.apk');
+    expect(link).toHaveAttribute('href', 'https://github.com/PlutoKeating/Project.JellIt/releases/download/v0.1.2/app-release.apk');
     // 不出现跳转到 release 页面 html_url
     expect(document.body.textContent).not.toContain('+ In this section');
   });
@@ -2070,7 +2070,7 @@ git commit -m "feat(website): 下载页从 GitHub Release 实时取版本/直链
 ## 一、创建 Cloudflare Pages 项目并连接 GitHub
 
 1. 打开 Cloudflare Dashboard → `Workers & Pages` → `Create application` → 选 `Pages` → `Connect to Git`。
-2. 授权 Cloudflare 访问你的 GitHub 账号，选择仓库 `PlutoKeating/Project.J-nify`。
+2. 授权 Cloudflare 访问你的 GitHub 账号，选择仓库 `PlutoKeating/Project.JellIt`。
 3. 配置：
    - Production branch：`main`
    - Root directory：`/website`
@@ -2128,7 +2128,7 @@ Run: 检查 `README.md` 与 `docs/devops/website-deploy.md` 中域名一致为 `
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/pluto/Project.J-nify && git add README.md docs/devops/website-deploy.md docs/QUICK_START.md
+cd /home/pluto/Project.JellIt && git add README.md docs/devops/website-deploy.md docs/QUICK_START.md
 git commit -m "docs(website): 官网部署指引 + 生产域名 j-nify.arr2018.dpdns.org 写入 README/QUICK_START"
 ```
 
@@ -2154,7 +2154,7 @@ Run: `cd website && npm run preview` 后浏览器打开，或 playwright 截图 
 
 - [ ] **Step 3: 确认无未跟踪文件**
 
-Run: `cd /home/pluto/Project.J-nify && git status --short`
+Run: `cd /home/pluto/Project.JellIt && git status --short`
 Expected: 无 untracked/非预期文件；`website/node_modules`、`website/dist` 被 ignore（确保加入 `website/.gitignore`）。
 
 > 需在 Task 1 补一个 `website/.gitignore`：
@@ -2168,7 +2168,7 @@ dist
 - [ ] **Step 4: Commit 收尾**
 
 ```bash
-cd /home/pluto/Project.J-nify && git add website/.gitignore && git commit -m "chore(website): 忽略 node_modules/dist 构建产物"
+cd /home/pluto/Project.JellIt && git add website/.gitignore && git commit -m "chore(website): 忽略 node_modules/dist 构建产物"
 ```
 
 - [ ] **Step 5: 汇总交付说明**
