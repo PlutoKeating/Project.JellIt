@@ -229,7 +229,7 @@
 
 | 编号 | 定案 | 备注 |
 | --- | --- | --- |
-| PF1 | **公开产品名为 JellIt**：`jell` 表示事情与计划逐渐清晰、成形，`J` 保留「P 人一点一点变 J」的意思，`It` 与 SayIt / GleanIt 构成 eWave 产品系列；**J-nify 是旧名**，只保留在仓库名、工程标识与历史档案里。**Jennifer 的人格、对话方式与私有记忆留在 JellIt**，不随连接迁出。JellIt 是已托付事项的唯一行动写者与唯一主动提醒者。SayIt → JellIt 行动链、SayIt → GleanIt 结构链、JellIt → GleanIt 行为链属于已批准的产品系列设计，**尚未实现**。Causally（SayIt）与 PlutoKeating（JellIt）两个 issuer 的账号映射，以及每条 GleanIt 连接显式绑定一个 `agent_id` 的路由，以 eWave ADR-017 与产品系列架构 v1 为准；首版由用户显式建立 `(sayit_sub, jellit_sub)` 映射，不按邮箱或 `sub` 自动合并。`jnify.*` scope、client ID、`jnify-data`、包名、数据库名、现有 URL 与仓库名仍是兼容工程标识，不在品牌迁移中替换。 | 修改 E6；公开文案迁移与工程标识迁移分开验收 |
+| PF1 | **公开产品名与仓库名为 JellIt / Project.JellIt**：`jell` 表示事情与计划逐渐清晰、成形，`J` 保留「P 人一点一点变 J」的意思，`It` 与 SayIt / GleanIt 构成 eWave 产品系列；**J-nify 是旧名**，只保留在兼容工程标识与历史档案里。**Jennifer 的人格、对话方式与私有记忆留在 JellIt**，不随连接迁出。JellIt 是已托付事项的唯一行动写者与唯一主动提醒者。SayIt → JellIt 行动链、SayIt → GleanIt 结构链、JellIt → GleanIt 行为链属于已批准的产品系列设计，完整生产验收仍在推进。三产品统一使用 CausallyID 的 issuer/sub；每条 GleanIt 连接显式绑定一个 `agent_id`。`jnify-data`、包名、数据库名与历史 URL 仍是兼容工程标识。 | 修改 E6；仓库和公开名统一，运行时兼容标识单独迁移 |
 
 ---
 

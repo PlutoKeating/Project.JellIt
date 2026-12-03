@@ -4,7 +4,7 @@
 
 ## 这个仓库是什么
 
-JellIt（旧名 J-nify）是 eWave 产品系列的行动端：用户把「不急但会忘」的小事交给品牌人格 Jennifer，她在真正顺手的时机带着理由回来触达，并把完成、延期、放弃与兜底结果回采。`jell` 表示事情与计划逐渐清晰、成形；`J` 保留「P 人一点一点变 J」的意思；`It` 与 SayIt / GleanIt 构成系列。**J-nify 是旧名**，只保留在仓库名、工程标识与历史档案里。
+JellIt（旧名 J-nify）是 eWave 产品系列的行动端：用户把「不急但会忘」的小事交给品牌人格 Jennifer，她在真正顺手的时机带着理由回来触达，并把完成、延期、放弃与兜底结果回采。`jell` 表示事情与计划逐渐清晰、成形；`J` 保留「P 人一点一点变 J」的意思；`It` 与 SayIt / GleanIt 构成系列。**J-nify 是旧名**，只保留在兼容工程标识与历史档案里；仓库使用 `Project.JellIt`。
 
 Flutter 客户端把小事交给智能体 Jennifer，后端（Cloudflare Worker + 每用户 Durable Object）、D1 与 R2 保存事项、窗口、触达与决定；旧 jnify-data 数据服务冻结只读。
 
