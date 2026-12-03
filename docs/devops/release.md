@@ -30,7 +30,7 @@
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-运行时：`validate` 后 `android` 和 `ios` 并行。`android` 签名、逐包核对、上传一个不可变 artifact；`release`（GitHub）与 `official`（发行 R2）各按同一个 artifact ID 下载，互不等待。iOS 归档仅留作 CI artifact。R2 接入、撤回与复验见[双目标发行手册](official-android.md)。生产配置未经本地演练验证。
+运行时：`validate` 后 `android` 和 `ios` 并行。`android` 签名、逐包核对、上传一个不可变 artifact；`release`（GitHub）与 `official`（发行 R2）各按同一个 artifact ID 下载，互不等待。iOS 归档仅留作 CI artifact。R2 接入、撤回与复验见[双目标发行手册](official-android.md)。维护者确认正式 R2 两槽已首迁；受保护 GitHub environment/secret 与首迁后未来 tag 的自动双发布仍无控制面和真实 run 证据，当前按**未启用**处理。
 
 ## 产物与 Release 资产
 
@@ -41,6 +41,7 @@ git tag v0.1.0 && git push origin v0.1.0
 | `Runner.xcarchive` | iOS 归档（CI 运行内 Artifacts，**不挂 Release**；需 Apple 签名后分发） | — |
 
 > Artifact 内固定为 `app-release.apk`、`app-release.aab`、`release.json`；两个发布 job 均下载到 `android/`。只在构建 job 内解析 Flutter 输出目录。
+> GitHub Release 保留 APK/AAB；官方直接安装只认 APK。当前 R2 读取合同仍可直接取得 AAB，此缺口和修复边界见双目标发行手册，不能把现状写成已满足。
 
 ## 已踩的坑（记录，防重踩）
 

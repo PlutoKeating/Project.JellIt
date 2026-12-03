@@ -1,6 +1,10 @@
-# Android 双目标发行（未部署候选）
+# Android 双目标发行
 
-入口是 [release-frontend.yml](../../.github/workflows/release-frontend.yml)。直接安装只用 APK；AAB 只给商店。构建运行一次，签名后核对实际包名、versionName、versionCode 和唯一叶证书 SHA-256。APK 调 `apksigner` 和 `aapt`，AAB 用 JDK `JarFile` 读完每个 payload 并核对签名者，用固定摘要的 bundletool 解析 base manifest。AAB 的自签证书用发布者公钥指纹认定；没有验证 Play 审核或真机升级。
+> 状态边界（2026-12-03）：维护者确认正式 `RELEASES` 已完成两槽首迁；本地仓库无法证明 GitHub environment、environment secret、tag 保护或首迁后的自动双发布。在取得下文控制面输出和真实 tag run 前，这条自动发布链按**未启用**处理，不把首迁等同于未来 tag 已自动接通。
+
+入口是 [release-frontend.yml](../../.github/workflows/release-frontend.yml)。直接安装只用 APK；AAB 只给商店与 GitHub 归档。构建运行一次，签名后核对实际包名、versionName、versionCode 和唯一叶证书 SHA-256。APK 调 `apksigner` 和 `aapt`，AAB 用 JDK `JarFile` 读完每个 payload 并核对签名者，用固定摘要的 bundletool 解析 base manifest。AAB 的自签证书用发布者公钥指纹认定；没有验证 Play 审核或真机升级。
+
+当前读取合同仍把两种文件都列入 `channels.json`，`GET /api/releases/files/<version>/app-release.aab` 也会返回 AAB；因此「AAB 不作直接下载」尚未满足。修复需要改变后端读取合同和既有正式索引，超出本轮“不改后端源码、不发布”的边界。在完成该变更前，官网不得增加 AAB 直链，也不得把 AAB 描述为可安装包。
 
 `android-artifacts` 的 ID 同时交给两个 job，保留 30 天。GitHub 先建 draft，已有同名资产须摘要相同，缺哪件传哪件，确认两件摘要再公开；不带 `--clobber`。另一 job 只请求指定的 HTTPS writer，不跟随重定向，不下载 GitHub Release。任一目标失败：在**原 workflow run** 只重跑失败的发布 job。不要 re-run all、删除 tag 或覆盖旧 asset。Artifact 已过期时停止；只能人工从已留存、可复验的原签名字节恢复，不能重建后冒充同批。
 
@@ -30,7 +34,61 @@ GitHub 留档门：已上传同摘要资产复用，缺件照常自动上传；�
 
 可选真实包路径：准备含 `v0.1.5/`、`v0.2.0/`、`v0.3.0/` 的目录，每个子目录内放原 GitHub Release 的两个文件。checkout 须包含三个历史 tag；准备 JDK 17、Python 3.11+、Android build-tools 36.0.0（`aapt`/`apksigner` 在 PATH）及 `bundletool-all-1.18.3.jar`。设置 `JELLIT_SIGNED_SAMPLES`、`BUNDLETOOL_JAR` 的绝对路径，再运行同一 `npm test`。测试执行真实验签、runner HTTP、R2 HEAD 与逐字节 GET，并验证最终只有 0.2.0/0.3.0 四个文件。为临时 R2 文件提供足够的 `TMPDIR` 空间。没有样包时此项明确 skip。
 
-生产验收仍需：受保护 tag 的真实 Actions 两端独立失败/重试、Cloudflare 入口/权限/条件写、两版首迁、正式域与缓存撤回。模拟器的成功不能替代这些检查。
+生产验收仍需：受保护 tag 的真实 Actions 两端独立失败/重试、Cloudflare 入口/权限/条件写、首迁数据回读、正式域与缓存撤回。模拟器的成功不能替代这些检查。
+
+### GitHub 控制面取证与配置（仅维护者授权后执行）
+
+以下读取命令不显示 secret 值；它们是「environment/secret/自动双发布已接通」的最小证据。须保存命令输出和对应 run ID，不能只保存截图中的绿色勾：
+
+```bash
+repo=PlutoKeating/Project.J-nify
+environment=jellit-official-release
+gh api "repos/$repo/environments/$environment" \
+  --jq '{name,protection_rules,deployment_branch_policy}'
+gh api "repos/$repo/environments/$environment/deployment-branch-policies" \
+  --jq '.branch_policies[] | {name,type}'
+gh secret list --repo "$repo" --env "$environment" --json name,updatedAt \
+  --jq '.[] | select(.name=="JELLIT_PUBLISH_TOKEN")'
+gh variable list --repo "$repo" --env "$environment" --json name,value,updatedAt \
+  --jq '.[] | select(.name=="JELLIT_PUBLISH_ORIGIN")'
+gh run list --repo "$repo" --workflow release-frontend.yml --event push \
+  --json databaseId,headBranch,headSha,status,conclusion,url
+```
+
+若 environment 尚不存在，仓库所有者先核对 reviewer ID，再用仓库管理权限创建保护和仅允许 `v*` tag 的部署策略；不要用此 PUT 覆盖一个未读过的现有 environment：
+
+```bash
+repo=PlutoKeating/Project.J-nify
+environment=jellit-official-release
+reviewer_id="$(gh api users/PlutoKeating --jq .id)"
+jq -n --argjson id "$reviewer_id" '{wait_timer:0,prevent_self_review:false,
+  reviewers:[{type:"User",id:$id}],
+  deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' \
+  > /tmp/opencode/jellit-official-release.json
+gh api --method PUT "repos/$repo/environments/$environment" \
+  --input /tmp/opencode/jellit-official-release.json
+gh api --method POST "repos/$repo/environments/$environment/deployment-branch-policies" \
+  -f name='v*' -f type='tag'
+```
+
+配置发布 origin 与同一份发布 token 需要 GitHub Actions environment-secret 写权限，以及仅目标 `jellit-api` Worker 的 Scripts 写权限；不需要 R2 管理、账号管理或其他 Worker 权限。命令都从隐藏输入读值，不回显秘密。`WITHDRAW_TOKEN` 必须另行生成，只进入 Worker secret，不能进入 GitHub：
+
+```bash
+repo=PlutoKeating/Project.J-nify
+environment=jellit-official-release
+read -r -p 'JELLIT_PUBLISH_ORIGIN (https origin only): ' JELLIT_PUBLISH_ORIGIN
+python3 -c 'import sys,urllib.parse as u; x=u.urlsplit(sys.argv[1]); assert x.scheme=="https" and x.netloc and not x.path.strip("/") and not x.query and not x.fragment' "$JELLIT_PUBLISH_ORIGIN"
+gh variable set JELLIT_PUBLISH_ORIGIN --repo "$repo" --env "$environment" --body "$JELLIT_PUBLISH_ORIGIN"
+read -r -s -p 'JELLIT_PUBLISH_TOKEN: ' JELLIT_PUBLISH_TOKEN; printf '\n'
+printf '%s' "$JELLIT_PUBLISH_TOKEN" | gh secret set JELLIT_PUBLISH_TOKEN --repo "$repo" --env "$environment"
+printf '%s' "$JELLIT_PUBLISH_TOKEN" | (cd backend && npx wrangler secret put PUBLISH_TOKEN --config wrangler.jellit-api.jsonc)
+unset JELLIT_PUBLISH_TOKEN
+read -r -s -p 'independent WITHDRAW_TOKEN: ' WITHDRAW_TOKEN; printf '\n'
+printf '%s' "$WITHDRAW_TOKEN" | (cd backend && npx wrangler secret put WITHDRAW_TOKEN --config wrangler.jellit-api.jsonc)
+unset WITHDRAW_TOKEN
+```
+
+最后推一个版本号和 versionCode 都递增的新 tag；只有同一 run 的 `Create GitHub Release` 与 `Publish official channels` 都成功，且前者资产摘要等于 `release.json`、后者日志同时出现 `channels committed` 与 `cleanup confirmed`，才构成未来 tag 自动双发布证据。不要为取证重切旧 tag。
 
 Git Builds 的 `npm run test:jellit-api` 还会从候选 Wrangler 配置打包，启动本地预构建 Worker，用 CI 的同一个入口将三批上传到真实本地 R2。未提供签名包时使用测试字节。设置上面的样包变量即可走真实验签；若同时提供 `PLAYWRIGHT_MODULE` 且已 `website npm run build:pages`，会用 Chromium 点击默认稳定版、自选预览版、撤回后原页刷新的预览版，校验每次实际下载的字节。`RELEASE_CHANNELS_EVIDENCE` 可指定写出本轮公开清单以校验 JSON Schema。所有测试写入仅限本地临时绑定。
 
