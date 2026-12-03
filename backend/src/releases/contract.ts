@@ -1,4 +1,4 @@
-// Public v1 contract, shared with the download page. Never accept object keys or URLs from JSON.
+// Stored v1 contract. The public reader projects install-purpose files before the download page sees it.
 export const releaseBase = '/api/releases';
 export const releasePublishBase = '/api/internal/releases';
 export type Channel = 'stable' | 'preview';

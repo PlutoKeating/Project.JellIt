@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "JellIt official channels v1 (channels.json and GET /api/releases/channels)",
+  "title": "JellIt stored channels v1 and public install-only projection",
   "type": "object", "additionalProperties": false,
   "required": ["schemaVersion", "product", "generation", "stable", "preview"],
   "properties": {
