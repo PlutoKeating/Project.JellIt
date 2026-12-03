@@ -18,6 +18,7 @@
 ## 生产接收端部署与回滚
 
 - 2026-12-03 修改前的正式 `jellit-api` 部署为 Cloudflare version `4872d3bd-9fb4-41df-876e-b8362d1f4a2d`（上一份代码上传 `f644798f-8b56-453f-bd33-eef160d9ef6b`），`APP_VERSION=0.3.0`，`CAUSALLY_CLIENT_IDS=jellit-app,jellit-web`，删除消费者保持 `0`。两个候选客户端不加入该变量，账号删除 audience 因而不变。
+- 本接收约束已从提交 `3dd3a06` 部署为 Cloudflare version `4c0dc499-a346-4aed-b4bc-078658f2fc2e`，100% 流量；绑定、vars 与上述正式配置一致。部署后正式域 `/health` 为 200，行为快照和 handoff 回执无 bearer 均为 401。未使用真实用户令牌，错误 aud/scope 的正式域 403 与授权 E2E 仍未验收。
 - 接收约束可在候选客户端登记前先发布：没有 issuer 签发的专用客户端令牌时新分支不可达；现有 app/web 事项 API、公开发行 API、删除事件 audience 与数据绑定不变。发布仍使用 `backend/wrangler.jellit-api.jsonc`，不执行迁移、不启用 cron、不修改 route 或 Pages。
 - 发布后只做无凭据和无真实用户令牌的冒烟：`/health` 为 200、委托路由无 bearer 为 401。错误 aud/scope 的 403 先由本地签名 HTTP 测试证明；没有隔离 issuer 的真实候选 token 时不得把正式域写成该项已验收。
 - 回滚先停止 Luwu 候选登记/入口，确认没有新的委托写入，再用 Cloudflare Versions 将流量恢复到上述修改前 version；随后复验 `/health` 200、匿名 401 和普通 app/web 主路径。不要回滚 D1/R2/DO、删除 secrets 或重放迁移，因为本变更不改 schema 与数据。
