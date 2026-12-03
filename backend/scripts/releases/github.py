@@ -74,6 +74,8 @@ def main(folder):
         if not missing:
             if draft: gh('release','edit',tag,'--draft=false')
             return
+        if not draft:
+            stop('published release is missing an immutable asset')
         p = missing[0]
         if attempts[p] == 2: stop('upload not confirmed: '+p.name)
         attempts[p] += 1

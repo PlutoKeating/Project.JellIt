@@ -29,6 +29,9 @@ class ReleaseGraph(unittest.TestCase):
             new = variant=='new'
             if new: release['assets']=[]
             if variant=='public': release['draft']=False
+            if variant=='public-missing':
+                release['draft']=False
+                release['assets'].remove(stub)
             if variant=='nonzero': stub['size']=1
             if variant=='unknown': stub.pop('state')
             if variant=='no-id': stub.pop('id')
@@ -105,7 +108,7 @@ class ReleaseGraph(unittest.TestCase):
             with self.subTest(variant=variant): self.exercise_draft(variant)
 
     def test_github_refuses_ambiguous_or_non_draft_repairs(self):
-        for variant in ('public','nonzero','unknown','no-id','wrong-tag','uploaded','other-conflicts','other-conflicts-between','published-between','replaced-between','uploaded-between','unknown-between','different-release'):
+        for variant in ('public','public-missing','nonzero','unknown','no-id','wrong-tag','uploaded','other-conflicts','other-conflicts-between','published-between','replaced-between','uploaded-between','unknown-between','different-release'):
             with self.subTest(variant=variant): self.exercise_draft(variant)
 
     def test_migration_refuses_signed_but_different_historical_build(self):
@@ -132,6 +135,13 @@ class ReleaseGraph(unittest.TestCase):
             self.assertNotIn('flutter build', json.dumps(jobs[dest]))
         self.assertNotIn('JELLIT_PUBLISH_TOKEN', json.dumps(jobs['release']))
         self.assertNotIn('ANDROID_KEYSTORE', json.dumps(jobs['official']))
+        self.assertEqual(jobs['official']['environment'], 'jellit-official-release')
+        self.assertEqual(jobs['official']['steps'][-1]['env'], {
+            'JELLIT_PUBLISH_ORIGIN': '${{ vars.JELLIT_PUBLISH_ORIGIN }}',
+            'JELLIT_PUBLISH_TOKEN': '${{ secrets.JELLIT_PUBLISH_TOKEN }}',
+        })
+        self.assertEqual(jobs['release']['permissions'], {'contents': 'write'})
+        self.assertNotIn('permissions', jobs['official'])
         self.assertFalse(jobs['official']['concurrency']['cancel-in-progress'])
         self.assertEqual(jobs['official']['concurrency']['queue'], 'max')
 

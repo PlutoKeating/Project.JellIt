@@ -122,6 +122,12 @@ async function handle(req: Request, b: R2Bucket) {
 }
 
 export default {async fetch(req:Request,env:Env) {
+  // A shared value would let the CI publisher exercise maintainer-only
+  // withdrawal authority. Reject every writer route until the credentials
+  // are separated rather than silently collapsing the privilege boundary.
+  if (!env.PUBLISH_TOKEN || (env.WITHDRAW_TOKEN && env.WITHDRAW_TOKEN === env.PUBLISH_TOKEN)) {
+    return new Response(null,{status:403});
+  }
   const enc = new TextEncoder();
   const header = req.headers.get('authorization') ?? '';
   const actual = enc.encode(header);

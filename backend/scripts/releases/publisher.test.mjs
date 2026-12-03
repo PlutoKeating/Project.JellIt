@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fixture from '../../test/fixtures/release-channels.json' with {type:'json'};
 
-async function runtime(t, park) {
+async function runtime(t, park, tokens={publish:'local-test-only',withdraw:'local-withdraw'}) {
   const bundle=await build({stdin:{contents:`import writer from './writer.ts'; import reader from '../../src/index.ts';
     export default {async fetch(r,e,c){${park ? `if(r.headers.has('x-test-park')){
       const b=e.RELEASES;return writer.fetch(r,{...e, RELEASES:{get:(...a)=>b.get(...a),head:(...a)=>b.head(...a),delete:(...a)=>b.delete(...a),
@@ -17,11 +17,20 @@ async function runtime(t, park) {
     return new URL(r.url).pathname.startsWith('/api/releases/') ? reader.fetch(r,e,c) : writer.fetch(r,e,c)}}`,
     resolveDir:fileURLToPath(new URL('.',import.meta.url))},bundle:true,write:false,format:'esm',external:['node:*','cloudflare:*']});
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-08-01',
-    compatibilityFlags:['nodejs_compat'],bindings:{PUBLISH_TOKEN:'local-test-only',WITHDRAW_TOKEN:'local-withdraw'},serviceBindings:park ? {GATE:park} : {},r2Buckets:['RELEASES'],outboundService(){throw Error('unexpected outbound')}}));
+    compatibilityFlags:['nodejs_compat'],bindings:{PUBLISH_TOKEN:tokens.publish,WITHDRAW_TOKEN:tokens.withdraw},serviceBindings:park ? {GATE:park} : {},r2Buckets:['RELEASES'],outboundService(){throw Error('unexpected outbound')}}));
   t.onTestFinished(()=>mf.dispose());
   const {origin}=await mf.ready;
   return {mf,origin,bucket:await mf.getR2Bucket('RELEASES'),send:(p,init={})=>fetch(origin+p,{...init,redirect:'error',headers:{authorization:'Bearer local-test-only',...init.headers}})};
 }
+
+test('writer fails closed when publish and withdrawal credentials are the same', async t => {
+  const {mf,origin,bucket}=await runtime(t,undefined,{publish:'same-token',withdraw:'same-token'});
+  await bucket.put('channels.json',JSON.stringify(fixture));
+  for (const [path,method] of [['/state','GET'],['/begin','POST'],['/withdraw','POST'],['/gc','POST']]) {
+    const response=await mf.dispatchFetch(origin+path,{method,headers:{authorization:'Bearer same-token'},body:method==='POST'?'{}':undefined});
+    assert.equal(response.status,403,path);
+  }
+});
 
 test('runner to isolated writer: CAS, interrupted uploads, lost commit reply, late retry and fenced collection', async t => {
   const { publish } = await import('./runner.mjs');
