@@ -14,7 +14,9 @@ JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 
 | `sayit-jellit-handoff` | `GET /v1/handoffs/{source_product}/{source_item_id}` | `jellit.handoff.read` |
 | `gleanit-jellit-reader` | `GET /v1/behavior/snapshot`、`/v1/behavior/events` | `jellit.behavior.read` |
 
-Worker 从配置的 `CAUSALLY_ISSUER` 取得 discovery 与 JWKS，核验 RS256、issuer、有效期与 scope。上表路由要求已验签的 `client_id`；`aud` 可省略，出现时必须包含该客户端 ID。空数组、错误受众或客户端不能互相兜底。账号只取已验证的 `sub`，用 `USER_HUB.idFromName(sub)` 寻址。连接发起端另须确认当前登录与委托为同一 issuer/sub；资源端只收到一份 bearer，不能证明两次交互同人。两个专用客户端均不能读取普通事项、写投递或反馈，即使异常获授同名 scope。完整隔离验收见[委托用例](devops/delegation-acceptance.md)。
+Worker 从配置的 `CAUSALLY_ISSUER` 取得 discovery 与 JWKS，按当前 Hydra JWT 访问令牌形状核验 RS256、`iss`、`exp`、`sub`、`client_id`（兼容等值 `azp`）与 scope。`sayit-jellit-handoff` 的令牌 scope 集合必须精确等于 `openid offline_access jellit.handoff.read jellit.handoff.write`；`gleanit-jellit-reader` 必须精确等于 `jellit.behavior.read`。`aud` 可省略；出现时必须是非空且每一项都精确等于签发客户端，不能用错误/额外受众与客户端互相兜底。普通 `jellit-web` 即使异常拿到同名 scope 也不能使用委托路由；两个专用客户端均不能读取普通事项、写投递或反馈。账号只取已验证的 `sub`，用 `USER_HUB.idFromName(sub)` 寻址，不能由请求参数切换 owner。项目选择仍由 SayIt 按同一 `sub` 保管，并在触达前经私有核验合同重新确认；JellIt 不把 bearer 自行解释为项目清单。完整隔离验收见[委托用例](devops/delegation-acceptance.md)。
+
+缺 bearer、签名/issuer/有效期无效返回 `401`；签名有效但客户端、`aud` 或 scope 不符合上述接收合同返回 `403`；账号墓碑仍返回 `410`。自包含访问令牌在过期前不能只靠本地 JWKS 校验感知 issuer 端刚发生的撤销；当前 Hydra 访问令牌有效期为 5 分钟，发起端撤销后必须停止刷新与发送，触达前另做在线授权核验。不能把本地路由测试记为撤销 E2E。
 
 `GET /v1/behavior/deletion/{sub_hash}` 仍是公开的只读删除 capability。凭据缺失、无效或缺 scope → `401`；已删除账号 → `410`；生产缺 D1 或墓碑查询失败 → `503`。D1 通常只存 `sub_hash`；`pending_deletions` 为定位 DO 暂存原始 `sub`，消费者处理后删除整行。Host 只接受 `ALLOWED_HOSTS`，开发环境另允许 `localhost` / `127.0.0.1`；错误统一 `{"detail":"<msg>"}`。
 
