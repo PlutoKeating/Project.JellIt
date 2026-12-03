@@ -3,7 +3,6 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LangProvider } from '../src/i18n';
 import App from '../src/App';
-import { PUBLIC_SITE_URL } from '../src/config/site';
 
 function renderApp(path = '/') {
   return render(
@@ -29,7 +28,7 @@ describe('App routing', () => {
 
   it('uses the JellIt public name and English tagline in English', () => {
     localStorage.setItem('jnify-lang', 'en');
-    renderApp('/');
+    renderApp('/about');
     expect(screen.getByRole('link', { name: 'JellIt Jennifer' })).toBeInTheDocument();
     expect(screen.getByText('Let things jell. A little more J.')).toBeInTheDocument();
   });
@@ -77,14 +76,15 @@ describe('App routing', () => {
   it('gives mobile footer links and the language toggle 44px touch targets', () => {
     renderApp('/');
     const footer = screen.getByRole('contentinfo');
-    for (const name of ['首页', '功能详解', '下载', '隐私政策', '官网']) {
+    expect(within(footer).getAllByRole('link').map(a => a.textContent)).toEqual(['About Us', 'Terms & Conditions', 'Privacy Policy']);
+    for (const name of ['About Us', 'Terms & Conditions', 'Privacy Policy']) {
       expect(within(footer).getByRole('link', { name })).toHaveClass('min-h-11');
     }
     expect(screen.getByRole('button', { name: /当前语言/ })).toHaveClass('min-h-11');
   });
 
   it('exposes exactly one h1 on every route', async () => {
-    for (const path of ['/', '/features', '/download']) {
+    for (const path of ['/', '/features', '/download', '/about', '/terms', '/privacy']) {
       const { unmount } = renderApp(path);
       expect(await screen.findAllByRole('heading', { level: 1 })).toHaveLength(1);
       if (path === '/download') await screen.findByText(/无法获取版本信息/);
@@ -92,12 +92,18 @@ describe('App routing', () => {
     }
   });
 
-  it('labels the primary navigation and the website link accessibly', () => {
+  it('labels the public navigation and home link accessibly', () => {
     renderApp('/');
-    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
-    const site = screen.getByRole('link', { name: '官网' });
-    expect(site).toHaveAttribute('href', PUBLIC_SITE_URL);
-    expect(screen.queryByRole('link', { name: PUBLIC_SITE_URL })).not.toBeInTheDocument();
+    const nav = within(screen.getByRole('navigation', { name: '主导航' }));
+    expect(nav.getAllByRole('link').map(a => [a.textContent, a.getAttribute('href')])).toEqual([['亮点','/features'], ['下载','/download']]);
+    expect(nav.getAllByRole('button')).toHaveLength(2);
+    expect(nav.getByRole('button', { name: '切换到晨光' })).toHaveTextContent('');
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'JellIt Jennifer' })).toHaveAttribute('href', '/');
+  });
+
+  it.each([['/about','关于 JellIt'], ['/terms','条款与条件'], ['/privacy','隐私政策']])('opens %s as distinct content', (path, name) => {
+    renderApp(path);
+    expect(screen.getByRole('heading', { level: 1, name })).toBeInTheDocument();
   });
 
   it('resolves the features route', () => {

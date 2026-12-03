@@ -14,7 +14,9 @@ git diff --exit-code -- backend/src/routes/admin-theme.generated.json frontend/l
 
 ## 官网排版
 
-官网用随库固定版本的 `.qz-nav`、`.qz-container`、`.qz-display`、`.qz-lead`、`.qz-section` 和 `.qz-rail`。Tailwind reset 在 family 层之前，避免取消标题字号、容器内边距和段间距。导航高 80px；桌面根字号 17.5px，≤720px 为 16px；深色首页标题在 390 / 1440px 视口为 48 / 86.4px、字重 500。演示横向两栏，在 ≤900px 堆叠。首页唯一实心主入口通往 `/app`，次链接进入功能说明；导航与页脚保留下载入口。
+官网用随库固定版本的 `.qz-nav`、`.qz-container`、`.qz-display`、`.qz-lead`、`.qz-section` 和 `.qz-rail`。Tailwind reset 在 family 层之前，避免取消标题字号、容器内边距和段间距。单行导航高 80px；桌面根字号 17.5px，≤720px 为 16px；深色首页标题在 390 / 1440px 视口为 48 / 86.4px、字重 500。演示横向两栏，在 ≤900px 堆叠。首页唯一实心主入口通往 `/app`，次链接进入功能说明；导航保留下载入口。
+
+公开页面共享 1320px 导航与页脚容器。导航依次为亮点、下载、语言切换、明暗切换；320px 宽时整组移至品牌下方。页脚的三个英文链接分别指向 `/about`、`/terms` 和 `/privacy`。条款页引用仓库 `LICENSE`，链接到固定版本的 AGPL-3.0 原文。`/app` 使用独立外壳。
 
 ## 集中验收（本地，不发布）
 

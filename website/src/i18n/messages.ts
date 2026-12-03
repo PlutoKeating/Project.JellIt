@@ -21,9 +21,9 @@ export const messages: Messages = {
 
   // 导航
   'nav.home': { zh: '首页', en: 'Home' },
-  'nav.features': { zh: '功能详解', en: 'Features' },
+  'nav.features': { zh: '亮点', en: 'Highlights' },
   'nav.download': { zh: '下载', en: 'Download' },
-  'nav.lang': { zh: 'EN', en: '中' },
+  'nav.lang': { zh: 'EN', en: '中文' },
   'nav.langLabel': {
     zh: '当前语言：中文。切换为 English',
     en: 'Current language: English. Switch to 中文',
