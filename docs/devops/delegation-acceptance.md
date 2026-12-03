@@ -6,7 +6,7 @@
 - SayIt 提供[私有 `POST /v1/action/verify` 合同](../contracts/sayit-action-verify-v1.md)，通过 `SAYIT_ACTION_VERIFY` service binding 仅授权 JellIt 调用。缺 handler 或 binding 时保持停止托付事项触达，不用回执或缓存放行。
 - 核对隔离环境登记的精确回调由各产品实际接收并完成换码。按正式 route 的路径分工接线：`/app/auth` 到 Pages，`/v1/*` 与删除事件 `/api/auth/events` 直达 JellIt Worker；不能用 SPA 回退或重定向转发 bearer。见[接收端路由表](../API.md)。本地合并不配置生产登记、binding 或 route。
 
-1. **回归。** A 用原 app/web 登录，按已授 scope 读写事项。仅有事项 scope 的令牌读行为、读写 handoff 均为 403；缺 bearer 为 401。原生 `jellit-app` 持对应内部业务 scope 时仍能读写各自路由，普通 `jellit-web` 即使异常获授委托 scope 也为 403。第一方登录不索取第二份授权。
+1. **回归。** A 用原 app/web 登录，按已授 scope 读写普通事项。第一方 `jellit-app` / `jellit-web` 即使异常获授 behavior/handoff scope，也不能读取行为流或读写 handoff；缺 bearer 为 401。投递与反馈继续只接受原生 app 的对应内部业务 scope。第一方登录不索取第二份授权。
 2. **同一账号。** 发起端先验证 A 登录，再单独申请委托。A 的会话与 B 的授权不建立连接，不覆盖旧绑定。A 托付一个项目的事项、读回执；A 的第一方事项列表与行为快照可见同一事项 ID；B 读同一来源回执为 404，事件与快照均无该 ID。请求参数不能切换目标 sub。
 3. **客户端及方法。** 走完路由表各行；handoff 缺 read 或 write 任一项均为 403。reader 即使带额外 scope，读事项、写 handoff、feedback、delivery 均为 403；事项、投递记录与事件数不变。handoff 令牌不得读行为或事项、写 feedback 或 delivery。未登记的新路径不得继承专用客户端权利。
 4. **签发形状。** Luwu 固定的 `oryd/hydra:v26.2.0` 隔离实例按生产 `access_token: jwt`、`scope: exact`、5 分钟有效期完成授权码 + S256 换码后，access token 形状为 `client_id` + `scp`，且未请求 audience 时实际带 `aud: []`；JellIt 的跨仓测试同时读取 Luwu 镜像、Hydra 配置与候选清单。委托路由只接受该形状：缺 `aud` 或空数组可用；非空时每项必须精确等于 `client_id`。handoff `scp` 集合须精确为 `openid offline_access jellit.handoff.read jellit.handoff.write`，reader 须精确为 `jellit.behavior.read`。`azp`、字符串 `scope`、额外/重复 scope、错误或额外受众、只有受众而无专用 `client_id`、普通 app/web client、错 issuer/签名、过期、缺 sub、`nonce`/`at_hash`/`c_hash` 或非 access `token_use` 均拒绝。ID token 不作访问令牌。签名/issuer/过期失败预期 401；签名有效但 aud/client/scope/令牌种类不符预期 403。只记录状态与脱敏结果。真实形状不兼容即暂停。

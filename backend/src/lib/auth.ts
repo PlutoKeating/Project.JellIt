@@ -107,8 +107,8 @@ export function requireScope(
         clientIds,
         scope: needed,
         delegatedClient: delegation,
-        // 跨产品接口保留原生 app 的内部业务能力；普通 web 登录不能凭额外 scope 越权。
-        routeClientIds: clientIds.filter((clientId) => clientId === 'jellit-app'),
+        // 已批准的委托方法只接受其专用客户端；其他 scope 路由仍保留原生 app 的内部业务能力。
+        routeClientIds: delegation ? [] : clientIds.filter((clientId) => clientId === 'jellit-app'),
       });
       sub = String(payload.sub);
     } catch (error) {

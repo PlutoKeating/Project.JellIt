@@ -89,12 +89,15 @@ describe('Task 7 行为流与行动合同', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    behaviorToken = await tokenFor(['jellit.behavior.read']);
+    behaviorToken = await tokenFor(['jellit.behavior.read'], { client_id: 'gleanit-jellit-reader' });
     behaviorWriteToken = await tokenFor(['jellit.behavior.write']);
     feedbackWriteToken = await tokenFor(['jellit.feedback.write']);
     itemsToken = await tokenFor(['jellit.items.read', 'jellit.items.write']);
-    handoffReadToken = await tokenFor(['jellit.handoff.read']);
-    handoffWriteToken = await tokenFor(['jellit.handoff.write']);
+    handoffReadToken = await tokenFor(
+      ['openid', 'offline_access', 'jellit.handoff.read', 'jellit.handoff.write'],
+      { client_id: 'sayit-jellit-handoff' },
+    );
+    handoffWriteToken = handoffReadToken;
   });
 
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -240,12 +243,14 @@ describe('Task 7 行为流与行动合同', () => {
 
     it('普通 jellit-web 与非精确 scope 不能使用委托路由', async () => {
       const path = '/v1/behavior/snapshot';
-      const web = await tokenFor([
-        read, 'jellit.behavior.write', 'jellit.feedback.write', 'jellit.handoff.read', 'jellit.handoff.write',
-      ], { client_id: 'jellit-web' });
-      for (const [method, route] of [
-        ['GET', path], ['POST', '/v1/behavior/delivery'], ['POST', '/v1/feedback'], ['POST', '/v1/handoffs'],
-      ]) expect((await call(route, web, { method })).status).toBe(403);
+      for (const client_id of ['jellit-app', 'jellit-web']) {
+        const ordinary = await tokenFor([
+          read, 'jellit.handoff.read', 'jellit.handoff.write',
+        ], { client_id });
+        for (const [method, route] of [
+          ['GET', path], ['GET', '/v1/behavior/events?after=0'], ['GET', '/v1/handoffs/sayit/record-42'], ['POST', '/v1/handoffs'],
+        ]) expect((await call(route, ordinary, { method })).status).toBe(403);
+      }
       expect((await call(path, await tokenFor([read, 'jellit.behavior.write'], { client_id: reader }))).status).toBe(403);
       expect((await call(path, await tokenFor([read, read], { client_id: reader }))).status).toBe(403);
       expect((await call(path, await tokenFor([read], { client_id: reader, scope: `${read} jellit.behavior.write` }))).status).toBe(403);
@@ -295,11 +300,11 @@ describe('Task 7 行为流与行动合同', () => {
       ).toBe(200);
     });
 
-    it('行动接口按方法要求 handoff.read / handoff.write', async () => {
+    it('行动接口只接受同时含 handoff.read / handoff.write 的精确委托令牌', async () => {
       expect((await call('/v1/handoffs/sayit/record-42', behaviorToken)).status).toBe(403);
       expect((await call('/v1/handoffs/sayit/record-42', handoffReadToken)).status).toBe(404);
       const write = await call('/v1/handoffs', handoffReadToken, { method: 'POST', body: JSON.stringify(handoffBody()) });
-      expect(write.status).toBe(403);
+      expect(write.status).toBe(200);
     });
   });
 
