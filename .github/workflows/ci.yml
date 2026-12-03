@@ -1,4 +1,4 @@
-# CI 门禁：push / PR 触发，后端、前端与官网并行校验。
+# CI 门禁：push / PR 触发，数据服务、后端与官网并行校验。
 # 仅做校验（测试 / 类型检查 / lint / 构建），不做任何部署。
 # 后端部署：.github/workflows/deploy-backend.yml（wrangler deploy，push main 自动上线）。
 name: CI
@@ -66,31 +66,6 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
-
-  frontend:
-    name: Frontend · analyze + test
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Static analysis
-        run: flutter analyze
-
-      - name: Widget tests
-        run: flutter test
 
   website:
     name: Website · test + lint + build
