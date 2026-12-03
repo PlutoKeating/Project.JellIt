@@ -9,7 +9,7 @@
 1. **回归。** A 用原 app/web 登录，按已授 scope 读写事项。仅有事项 scope 的令牌读行为、读写 handoff 均为 403；缺 bearer 为 401。原生 `jellit-app` 持对应内部业务 scope 时仍能读写各自路由，普通 `jellit-web` 即使异常获授委托 scope 也为 403。第一方登录不索取第二份授权。
 2. **同一账号。** 发起端先验证 A 登录，再单独申请委托。A 的会话与 B 的授权不建立连接，不覆盖旧绑定。A 托付一个项目的事项、读回执；A 的第一方事项列表与行为快照可见同一事项 ID；B 读同一来源回执为 404，事件与快照均无该 ID。请求参数不能切换目标 sub。
 3. **客户端及方法。** 走完路由表各行；handoff 缺 read 或 write 任一项均为 403。reader 即使带额外 scope，读事项、写 handoff、feedback、delivery 均为 403；事项、投递记录与事件数不变。handoff 令牌不得读行为或事项、写 feedback 或 delivery。未登记的新路径不得继承专用客户端权利。
-4. **签发形状。** 检查隔离 issuer 实际签发的 access token：签发客户端来自 `client_id` 或等值 `azp`；缺 `aud` 可用，存在时必须是仅含该客户端的非空值。handoff scope 集合须精确为 `openid offline_access jellit.handoff.read jellit.handoff.write`，reader 须精确为 `jellit.behavior.read`。额外 scope、`client_id`/`azp` 冲突、错误或额外受众（含空数组）、只有受众而无专用客户端、错 issuer/签名、过期、缺 sub 均拒绝。ID token 不作访问令牌。签名/issuer/过期失败预期 401；签名有效但 aud/client/scope 不符预期 403。只记录状态与脱敏结果。真实形状不兼容即暂停。
+4. **签发形状。** Luwu 固定的 `oryd/hydra:v26.2.0` 隔离实例按生产 `access_token: jwt`、`scope: exact`、5 分钟有效期完成授权码 + S256 换码后，access token 形状为 `client_id` + `scp`，且未请求 audience 时实际带 `aud: []`；JellIt 的跨仓测试同时读取 Luwu 镜像、Hydra 配置与候选清单。委托路由只接受该形状：缺 `aud` 或空数组可用；非空时每项必须精确等于 `client_id`。handoff `scp` 集合须精确为 `openid offline_access jellit.handoff.read jellit.handoff.write`，reader 须精确为 `jellit.behavior.read`。`azp`、字符串 `scope`、额外/重复 scope、错误或额外受众、只有受众而无专用 `client_id`、普通 app/web client、错 issuer/签名、过期、缺 sub、`nonce`/`at_hash`/`c_hash` 或非 access `token_use` 均拒绝。ID token 不作访问令牌。签名/issuer/过期失败预期 401；签名有效但 aud/client/scope/令牌种类不符预期 403。只记录状态与脱敏结果。真实形状不兼容即暂停。
 5. **删除隔离。** 在合成环境给两个专用受众分别签发合法格式的删除事件，期待 400、无墓碑/任务；普通 bearer 同样不能触发清除。第一方事件仍走原验证与持久化路径。A 已有墓碑时委托访问 410，B 不受影响。
 6. **发送前核验。** 用持 `jellit.items.write` 的第一方令牌申请 `POST /v1/now/claim`，对已授权且满足窗口条件的托付事项核对真实 SayIt 核验与单次放行。断开连接、撤销授权或核验不可用后申请新窗口，应返回 `delivery:null` 且无本机通知。缺凭据为 401；只读第一方、handoff 或 reader 令牌申请 claim 均应为 403。不能用委托授权替代投递或反馈身份。
 
@@ -19,6 +19,6 @@
 
 - 2026-12-03 修改前的正式 `jellit-api` 部署为 Cloudflare version `4872d3bd-9fb4-41df-876e-b8362d1f4a2d`（上一份代码上传 `f644798f-8b56-453f-bd33-eef160d9ef6b`），`APP_VERSION=0.3.0`，`CAUSALLY_CLIENT_IDS=jellit-app,jellit-web`，删除消费者保持 `0`。两个候选客户端不加入该变量，账号删除 audience 因而不变。
 - 本接收约束已从提交 `3dd3a06` 部署为 Cloudflare version `4c0dc499-a346-4aed-b4bc-078658f2fc2e`，100% 流量；绑定、vars 与上述正式配置一致。部署后正式域 `/health` 为 200，行为快照和 handoff 回执无 bearer 均为 401。未使用真实用户令牌，错误 aud/scope 的正式域 403 与授权 E2E 仍未验收。
-- 接收约束可在候选客户端登记前先发布：没有 issuer 签发的专用客户端令牌时新分支不可达；现有 app/web 事项 API、公开发行 API、删除事件 audience 与数据绑定不变。发布仍使用 `backend/wrangler.jellit-api.jsonc`，不执行迁移、不启用 cron、不修改 route 或 Pages。
+- 接收约束可在候选客户端登记前先发布：没有 issuer 签发的专用客户端令牌时新分支不可达；现有 app/web 事项 API、公开发行 API、删除事件 audience 与数据绑定不变。发布仍使用 `backend/wrangler.jellit-api.jsonc`，其中 `SAYIT_ACTION_VERIFY` 固定指向 service `sayit-api` 的 named entrypoint `SayItActionVerify`；不执行迁移、不启用 cron、不修改 route 或 Pages。缺 binding、上游非 200、超时或响应字段不完全匹配时，触达前核验失败并返回 `delivery:null`。
 - 发布后只做无凭据和无真实用户令牌的冒烟：`/health` 为 200、委托路由无 bearer 为 401。错误 aud/scope 的 403 先由本地签名 HTTP 测试证明；没有隔离 issuer 的真实候选 token 时不得把正式域写成该项已验收。
 - 回滚先停止 Luwu 候选登记/入口，确认没有新的委托写入，再用 Cloudflare Versions 将流量恢复到上述修改前 version；随后复验 `/health` 200、匿名 401 和普通 app/web 主路径。不要回滚 D1/R2/DO、删除 secrets 或重放迁移，因为本变更不改 schema 与数据。

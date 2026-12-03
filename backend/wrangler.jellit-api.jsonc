@@ -18,6 +18,9 @@
     { "binding": "JELLIT_OBJECTS", "bucket_name": "jellit-objects" },
     { "binding": "RELEASES", "bucket_name": "jellit-releases" }
   ],
+  "services": [
+    { "binding": "SAYIT_ACTION_VERIFY", "service": "sayit-api", "entrypoint": "SayItActionVerify" }
+  ],
   "triggers": { "crons": [] },
   "vars": {
     "APP_ENV": "production",

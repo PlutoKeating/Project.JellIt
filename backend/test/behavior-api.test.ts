@@ -2,8 +2,10 @@
 // 行为流：快照只读、事件游标边界、投递回执不等于完成、反馈幂等、删除回执不含内容。
 // 行动链：SayIt 托付幂等、来源修订更新派生字段但不覆盖用户编辑/终态/muted、取消停止未来窗口。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { resolve } from 'node:path';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeApp } from '../src/app';
 import type { Env } from '../src/config';
@@ -204,23 +206,30 @@ describe('Task 7 行为流与行动合同', () => {
       expect(headCursor()).toBe(0);
     });
 
-    it('按 Hydra 访问令牌形状接受 client_id 或 azp；aud 若存在必须精确匹配', async () => {
+    it('只接受 Hydra access token 的 client_id + scp 生产形状；aud 缺省或空数组可用', async () => {
       const path = '/v1/behavior/snapshot';
+      // 由 Luwu 固定的 oryd/hydra:v26.2.0 隔离实例完成授权码 + S256 换码后脱敏所得。
+      const isolatedHydraAccess = { client_id: reader, aud: [], ext: {} };
       for (const claims of [
         { client_id: reader },
+        isolatedHydraAccess,
         { client_id: reader, aud: reader },
-        { azp: reader, client_id: undefined, aud: [reader] },
+        { client_id: reader, aud: [reader] },
       ]) {
         expect((await call(path, await tokenFor([read], claims))).status).toBe(200);
       }
       for (const claims of [
         { client_id: reader, aud: 'jellit-app' }, { client_id: 'jellit-app', aud: reader },
-        { client_id: undefined, aud: reader }, { client_id: handoff, aud: reader },
-        { client_id: reader, azp: handoff }, { client_id: reader, aud: [reader, 'other-api'] },
-        ...[[], null, 42, ''].map(aud => ({ client_id: reader, aud })),
+        { client_id: undefined, azp: reader }, { client_id: undefined, aud: reader }, { client_id: handoff, aud: reader },
+        { client_id: reader, azp: reader }, { client_id: reader, azp: handoff }, { client_id: reader, aud: [reader, 'other-api'] },
+        ...[null, 42, ''].map(aud => ({ client_id: reader, aud })),
       ]) expect((await call(path, await tokenFor([read], claims))).status).toBe(403);
       expect((await call(path, await tokenFor([read], { client_id: reader, sub: '' }))).status).toBe(401);
       expect((await call(path, await tokenFor(['openid'], { client_id: reader }))).status).toBe(403);
+      expect((await call(path, await tokenFor([], { client_id: reader, scp: undefined, scope: read }))).status).toBe(403);
+      for (const marker of [{ token_use: 'id' }, { nonce: 'n' }, { at_hash: 'h' }, { c_hash: 'h' }]) {
+        expect((await call(path, await tokenFor([read], { client_id: reader, ...marker }))).status).toBe(403);
+      }
       expect((await call(path, await tokenFor([read], { client_id: reader }, 'https://other.invalid/'))).status).toBe(401);
       const signed = (key: CryptoKey, exp: number) => new SignJWT({ sub: SUB, client_id: reader, scp: [read] })
         .setProtectedHeader({ alg: 'RS256', kid: 'access' }).setIssuer(`${issuer}/`).setExpirationTime(exp).sign(key);
@@ -238,9 +247,29 @@ describe('Task 7 行为流与行动合同', () => {
         ['GET', path], ['POST', '/v1/behavior/delivery'], ['POST', '/v1/feedback'], ['POST', '/v1/handoffs'],
       ]) expect((await call(route, web, { method })).status).toBe(403);
       expect((await call(path, await tokenFor([read, 'jellit.behavior.write'], { client_id: reader }))).status).toBe(403);
+      expect((await call(path, await tokenFor([read, read], { client_id: reader }))).status).toBe(403);
+      expect((await call(path, await tokenFor([read], { client_id: reader, scope: `${read} jellit.behavior.write` }))).status).toBe(403);
       expect((await call('/v1/handoffs', await tokenFor(['jellit.handoff.write'], { client_id: handoff }), {
         method: 'POST', body: JSON.stringify(handoffBody()),
       })).status).toBe(403);
+    });
+
+    it('读取 Luwu 固定的 Hydra v26.2.0 生产配置和委托客户端合同', () => {
+      const luwu = resolve(process.cwd(), '../../Project.Luwu');
+      if (!existsSync(luwu)) throw new Error('Project.Luwu checkout is required for the cross-repository producer contract');
+      const compose = readFileSync(resolve(luwu, 'deploy/gcp/Dockerfile'), 'utf8');
+      const hydra = readFileSync(resolve(luwu, 'deploy/gcp/hydra/hydra.yml'), 'utf8');
+      const clients = JSON.parse(readFileSync(resolve(luwu, 'deploy/gcp/clients.delegation-candidate.json'), 'utf8')) as {
+        clients: { client_id: string; scope: string }[];
+      };
+      expect(compose).toContain('FROM oryd/hydra:v26.2.0 AS hydra');
+      expect(hydra).toMatch(/access_token:\s*5m/);
+      expect(hydra).toMatch(/access_token:\s*jwt/);
+      expect(hydra).toMatch(/scope:\s*exact/);
+      expect(clients.clients.map(({ client_id, scope }) => ({ client_id, scp: scope.split(' ') }))).toEqual([
+        { client_id: handoff, scp: handoffScopes },
+        { client_id: reader, scp: [read] },
+      ]);
     });
 
     it('快照/事件只认 jellit.behavior.read；items scope 或缺失令牌 401', async () => {

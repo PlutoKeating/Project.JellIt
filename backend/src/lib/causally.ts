@@ -148,14 +148,14 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
   if (clientClaim && authorizedParty && clientClaim !== authorizedParty) throw new TokenError('令牌客户端不一致', 403);
   const clientId = (clientClaim || authorizedParty) as string | undefined;
   if (!clientId) throw new TokenError('令牌缺少客户端', 403);
-  const delegated = options.delegatedClient?.clientId === clientId;
+  const delegated = options.delegatedClient?.clientId === clientClaim;
   const routeClients = new Set(options.routeClientIds ?? options.clientIds);
   if (!delegated && !routeClients.has(clientId)) throw new TokenError('令牌客户端未知', 403);
   if (payload.aud === undefined) {
     // Hydra 未请求 audience 时不签发 aud；签发客户端仍由 client_id/azp 绑定。
   } else {
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (aud.length === 0 || !aud.every((value) => typeof value === 'string' && value === clientId)) {
+    if (!aud.every((value) => typeof value === 'string' && value === clientId)) {
       throw new TokenError('令牌受众未知', 403);
     }
   }
@@ -165,10 +165,13 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
   if (delegated) {
     const policy = options.delegatedClient!;
     if (
-      representations.length === 0 ||
-      !representations.every((scopes) => exactScopes(scopes, policy.exactScopes))
+      authorizedParty !== undefined ||
+      payload.scope !== undefined ||
+      !Array.isArray(payload.scp) ||
+      !payload.scp.every((scope) => typeof scope === 'string') ||
+      !exactScopes(payload.scp, policy.exactScopes)
     ) {
-      throw new TokenError('委托令牌权限不是登记的精确集合', 403);
+      throw new TokenError('委托令牌不是登记的 Hydra client_id + scp 精确形状', 403);
     }
   } else if (options.scope && (representations.length === 0 || !representations.every((scopes) => scopes.includes(options.scope!)))) {
     throw new TokenError(`令牌缺少权限：${options.scope}`, 403);
