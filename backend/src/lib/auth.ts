@@ -9,7 +9,7 @@ export { verifyJwt } from './causally';
 // 再用 JWKS 自己验签，不回头问账号服务。
 //   - sub：CausallyID 账号编号；每用户 DO = idFromName(sub)，D1 只存 sub_hash，没有 users 表；
 //   - 权限按 scope：读接口要 jellit.items.read，改动要 jellit.items.write；
-//   - 受众/客户端只认 CAUSALLY_CLIENT_IDS（jellit-app、jellit-web）。
+//   - 普通登录只认 CAUSALLY_CLIENT_IDS；委托授权另按下列方法及路径限制。
 // 账号删除后 deleted_subs 有该 sub 的墓碑，后续请求返回 410。
 type ScopedPrefix = '/v1/behavior' | '/v1/feedback' | '/v1/handoffs';
 const SELF_SCOPED: ScopedPrefix[] = ['/v1/behavior', '/v1/feedback', '/v1/handoffs'];
@@ -21,6 +21,17 @@ function selfScoped(path: string): boolean {
 /** 删除 capability 是公开的 sub_hash 凭证，不能要求已失效的访问令牌。 */
 function deletionCapability(path: string): boolean {
   return /^\/v1\/behavior\/deletion\/[^/]+$/.test(path);
+}
+
+// 精确列出已批准的操作；新增同前缀接口不会自动向外部客户端开放。
+function delegatedClient(path: string, method: string) {
+  if (method === 'GET') {
+    if (path === '/v1/behavior/snapshot' || path === '/v1/behavior/events') return 'gleanit-jellit-reader';
+    if (/^\/v1\/handoffs\/[^/]+\/[^/]+$/.test(path)) return 'sayit-jellit-handoff';
+  }
+  if (method === 'POST' && ['/v1/handoffs', '/v1/handoffs/cancel', '/v1/handoffs/delete'].includes(path)) {
+    return 'sayit-jellit-handoff';
+  }
 }
 
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -77,7 +88,9 @@ export function requireScope(
 
     let sub: string;
     try {
-      const payload = await verifyAccessToken(header.slice(7), { issuer, clientIds, scope: needed });
+      const payload = await verifyAccessToken(header.slice(7), {
+        issuer, clientIds, scope: needed, delegatedClient: delegatedClient(c.req.path, c.req.method),
+      });
       sub = String(payload.sub);
     } catch {
       return c.json({ detail: 'unauthorized' }, 401);

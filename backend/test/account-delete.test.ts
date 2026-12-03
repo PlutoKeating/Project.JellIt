@@ -233,8 +233,8 @@ describe('POST /auth/events（CausallyID 账号删除）', () => {
     expect(db.statements).toEqual([]);
   });
 
-  it('受众不是登记过的客户端：400，零删除', async () => {
-    const res = await post(env, await signEvent(eventClaims('user-1'), { aud: 'jellit-other' }));
+  it.each(['jellit-other', 'sayit-jellit-handoff', 'gleanit-jellit-reader'])('非第一方受众 %s：400，零删除', async (aud) => {
+    const res = await post(env, await signEvent(eventClaims('user-1'), { aud }));
     expect(res.status).toBe(400);
     expect(db.statements).toEqual([]);
   });

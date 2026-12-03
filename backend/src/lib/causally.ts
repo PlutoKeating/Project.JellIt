@@ -1,7 +1,7 @@
 // CausallyID（三产品统一账号服务）的令牌与账号删除事件校验。
 //
 // - 访问令牌：issuer 由运行时配置（CAUSALLY_ISSUER），先读发现文档拿到 issuer 与 jwks_uri，再验签（RS256）。
-//   受众/客户端必须落在 CAUSALLY_CLIENT_IDS（jellit-app、jellit-web）；权限按 scope 判断。
+//   普通客户端来自 CAUSALLY_CLIENT_IDS；专用路由可另指定一个委托客户端。两者分别核对受众。
 // - 账号删除：CausallyID 的 RISC 推送，请求体是 secevent+jwt。typ 必须是 secevent+jwt、算法 ES256，
 //   公钥固定在 <issuer>/security-events/jwks.json（与访问令牌的 JWKS 不同）。
 //   校验失败抛 TokenError，调用方必须返回 4xx 且不删除任何数据。
@@ -60,6 +60,7 @@ export function discoveryFor(issuer: string): Promise<Discovery> {
       if (typeof meta.issuer !== 'string' || typeof meta.jwks_uri !== 'string') {
         throw new TokenError('发现文档缺少 issuer 或 jwks_uri');
       }
+      if (trimSlash(meta.issuer) !== base) throw new TokenError('发现文档 issuer 不匹配');
       return { issuer: meta.issuer, jwksUri: meta.jwks_uri };
     })();
     discoveryCache.set(base, pending);
@@ -79,7 +80,7 @@ function jwksFor(url: string) {
 }
 
 function grantedScopes(payload: JWTPayload): Set<string> {
-  if (Array.isArray(payload.scp)) return new Set(payload.scp.map(String));
+  if (Array.isArray(payload.scp)) return new Set(payload.scp.filter((s): s is string => typeof s === 'string'));
   if (typeof payload.scope === 'string') return new Set(payload.scope.split(' ').filter(Boolean));
   return new Set();
 }
@@ -89,6 +90,8 @@ export interface AccessTokenOptions {
   issuer: string;
   /** 允许的客户端/受众：jellit-app、jellit-web。 */
   clientIds: string[];
+  /** 当前方法及路由额外接受的客户端，必须有签名的 client_id。 */
+  delegatedClient?: 'sayit-jellit-handoff' | 'gleanit-jellit-reader';
   /** 需要的 JellIt scope。 */
   scope?: string;
 }
@@ -104,6 +107,7 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
   try {
     ({ payload } = await jwtVerify(token, jwksFor(jwksUri), {
       issuer,
+      requiredClaims: ['exp'],
       algorithms: [ACCESS_TOKEN_ALG],
       clockTolerance: 5,
     }));
@@ -111,15 +115,20 @@ export async function verifyAccessToken(token: string, options: AccessTokenOptio
     throw new TokenError(`令牌无效：${(err as Error).message}`, { cause: err });
   }
 
-  const audience = Array.isArray(payload.aud)
-    ? payload.aud.map(String)
-    : typeof payload.aud === 'string'
-      ? [payload.aud]
-      : [];
-  const clientId = typeof payload.client_id === 'string' ? payload.client_id : undefined;
-  if (audience.length > 0 && !audience.some((a) => allowed.has(a))) throw new TokenError('令牌受众未知');
-  if (audience.length === 0 && !clientId) throw new TokenError('令牌缺少受众');
-  if (clientId && !allowed.has(clientId)) throw new TokenError('令牌客户端未知');
+  const clientId = payload.client_id;
+  if (options.delegatedClient && !clientId) throw new TokenError('委托路由缺少客户端');
+  const delegated = options.delegatedClient !== undefined && clientId === options.delegatedClient;
+  if (clientId !== undefined && !delegated && (typeof clientId !== 'string' || !allowed.has(clientId))) {
+    throw new TokenError('令牌客户端未知');
+  }
+  if (payload.aud === undefined) {
+    if (!clientId) throw new TokenError('令牌缺少受众');
+  } else {
+    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!aud.every(a => typeof a === 'string') || !aud.some(a => options.delegatedClient ? a === clientId : allowed.has(a))) {
+      throw new TokenError('令牌受众未知');
+    }
+  }
 
   if (typeof payload.sub !== 'string' || !payload.sub) throw new TokenError('令牌缺少 sub');
   if (options.scope && !grantedScopes(payload).has(options.scope)) {

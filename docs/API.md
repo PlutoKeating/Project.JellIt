@@ -4,7 +4,19 @@
 
 JellIt（旧名 J-nify；工程标识保持 `jnify`）的 API 基于 SPEC §7.2 的 API 草案实现于 Cloudflare Worker 后端。当前线上 Base URL：**`https://jnify.plutokeating.beer`**；切流目标是 `https://jellit.plutokeating.beer`，DNS/Worker Route 就绪后切换（见 `docs/devops/cutover.md`）。与官网同一个域名；本地开发 `http://localhost:8787`，`wrangler dev`。
 
-业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。**业务接口鉴权**：`Authorization: Bearer <CausallyID 访问令牌>`。issuer 由 `CAUSALLY_ISSUER` 运行时配置（生产 `https://id.causally.xyz`），客户端只接受 `CAUSALLY_CLIENT_IDS` 里的 `jellit-app`、`jellit-web`；App 用 OIDC 授权码 + PKCE 登录后取得。`sub` 是 CausallyID 账号编号（UUID）；每用户数据在 `USER_HUB.idFromName(sub)` 的 Durable Object 中，D1 只存 `sub_hash`（sub 的 sha256），不再有 `users` 表。事项接口读（`GET`）要求 scope `jellit.items.read`，改动要求 `jellit.items.write`：JellIt App（client `jellit-app`）两项都有，`jellit-web` 只有读。行为流读接口（`GET /v1/behavior/*`）要求 `jellit.behavior.read`；投递写 `jellit.behavior.write`，反馈写 `jellit.feedback.write`，读消费者不能伪造两者。行动合同（`/v1/handoffs*`）`GET` 要求 `jellit.handoff.read`，`POST` 要求 `jellit.handoff.write`。三组 scope 互不继承，行为/行动接口不要求也不接受 `items.*` 代替。**例外**：`GET /v1/behavior/deletion/{sub_hash}` 是公开的删除 capability，不需要访问令牌，见下表。令牌缺失 / 无效 / 过期 / 缺 scope → `401 {"detail":"unauthorized"}`；账号已删除（`deleted_subs` 有墓碑）→ `410 {"detail":"account deleted"}`；生产缺 D1、或 `deleted_subs` 表不可用（未迁移/查询失败）时鉴权请求 `503`，不静默跳过墓碑。Host 只接受 `ALLOWED_HOSTS`（过渡期含 `jellit` 与 `jnify`）；`localhost` / `127.0.0.1` 仅在非生产放行。错误统一 `{"detail":"<msg>"}`。D1 通常只存 `sub_hash`；`pending_deletions` 为定位 `idFromName(sub)` 暂时保留原始 `sub`，消费者完成后删除整行。
+业务接口 base path 为 `/v1`。`/health`、`/admin` / `/admin/api/*` 与 CausallyID 的 `/api/auth/events` 不在 `/v1` 下。业务请求带 `Authorization: Bearer <CausallyID 访问令牌>`。普通登录与 RISC 删除事件的 `CAUSALLY_CLIENT_IDS` 保持 `jellit-app,jellit-web`。第一方按本次授权的 scope 访问对应接口；事项读写分别要求 `jellit.items.read`、`jellit.items.write`。行为和行动 scope 不继承事项权限。
+
+**路由委托（本地候选，未登记）**：以下方法和路径额外接受一个专用客户端。不扩大全局白名单，不下发存储权限。
+
+| 专用 `client_id` | 方法与路径 | 必需 scope |
+| --- | --- | --- |
+| `sayit-jellit-handoff` | `POST /v1/handoffs`、`/v1/handoffs/cancel`、`/v1/handoffs/delete` | `jellit.handoff.write` |
+| `sayit-jellit-handoff` | `GET /v1/handoffs/{source_product}/{source_item_id}` | `jellit.handoff.read` |
+| `gleanit-jellit-reader` | `GET /v1/behavior/snapshot`、`/v1/behavior/events` | `jellit.behavior.read` |
+
+Worker 从配置的 `CAUSALLY_ISSUER` 取得 discovery 与 JWKS，核验 RS256、issuer、有效期与 scope。上表路由要求已验签的 `client_id`；`aud` 可省略，出现时必须包含该客户端 ID。空数组、错误受众或客户端不能互相兜底。账号只取已验证的 `sub`，用 `USER_HUB.idFromName(sub)` 寻址。连接发起端另须确认当前登录与委托为同一 issuer/sub；资源端只收到一份 bearer，不能证明两次交互同人。两个专用客户端均不能读取普通事项、写投递或反馈，即使异常获授同名 scope。完整隔离验收见[委托用例](devops/delegation-acceptance.md)。
+
+`GET /v1/behavior/deletion/{sub_hash}` 仍是公开的只读删除 capability。凭据缺失、无效或缺 scope → `401`；已删除账号 → `410`；生产缺 D1 或墓碑查询失败 → `503`。D1 通常只存 `sub_hash`；`pending_deletions` 为定位 DO 暂存原始 `sub`，消费者处理后删除整行。Host 只接受 `ALLOWED_HOSTS`，开发环境另允许 `localhost` / `127.0.0.1`；错误统一 `{"detail":"<msg>"}`。
 
 行为流与行动合同的公开字段冻结在 `docs/contracts/jellit.behavior.v1.json` 与 `docs/contracts/jellit.action.v1.json`；生产者与消费者用同一份夹具测试。行为事件默认不含标题、正文、聊天文本、评论或 Jennifer 私有记忆，`item.updated` 只带字段名与安全状态，墓碑只含 ID/类型/时间。删除 capability 回执存 D1 `deletion_receipts`，在账号/数据清理前写入，`deleted_subs` 与 DO/R2 清除后仍保留；`sub_hash` 本身就是凭证，接口不需要也不会接受已失效的访问令牌。
 
