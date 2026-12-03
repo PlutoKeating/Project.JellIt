@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
-const tokens = (file: string) => readFileSync(resolve(process.cwd(), `public/design/bee7e7b/tokens/${file}.css`), 'utf8');
+const tokens = (file: string) => readFileSync(resolve(process.cwd(), `design/bee7e7b/tokens/${file}.css`), 'utf8');
 
 function familyValue(sheet: string, role: string): string {
   const value = sheet.match(new RegExp(`--qz-${role}:\\s*([^;]+);`))?.[1];
@@ -27,8 +27,8 @@ function contrast(a: string, b: string) {
 }
 
 describe('theme contrast', () => {
-  it.each(['colors', 'morning'])('keeps normal text and focus rings above WCAG AA in %s', (file) => {
-    const sheet = tokens(file);
+  it.each(['colors', 'light'])('keeps normal text and focus rings above WCAG AA in %s', (file) => {
+    const sheet = file === 'light' ? readFileSync('src/light.css', 'utf8') : tokens(file);
     const token = (name: string) => {
       const role = css.match(new RegExp(`--color-${name}: var\\(--qz-([\\w-]+)\\)`))?.[1];
       if (!role) throw new Error(`missing --color-${name}`);

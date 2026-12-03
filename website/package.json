@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build:pages": "npm run build -- --base=/",
-    "deploy:pages": "npm run build:pages && npx wrangler pages deploy dist --project-name jellit-web"
+    "deploy:pages": "npm run build:pages && npx wrangler pages deploy dist --project-name jellit-web",
+    "test:theme": "node browser/theme.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -23,8 +24,8 @@
     "remark-gfm": "^4.0.0"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
     "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.0.0",
     "@testing-library/user-event": "^14.0.0",
@@ -34,6 +35,7 @@
     "eslint": "^10.0.0",
     "eslint-plugin-react-hooks": "^7.0.0",
     "jsdom": "^30.0.0",
+    "playwright": "1.65.2",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.0.0",

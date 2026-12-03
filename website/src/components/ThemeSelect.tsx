@@ -5,6 +5,6 @@ export default function ThemeSelect({ lang }: { lang: Lang }) {
     className="min-h-11 rounded-md border border-line bg-card px-1 text-xs text-sub"
     defaultValue={document.documentElement.dataset.theme ?? 'dark'}>
     <option value="dark">{lang === 'zh' ? '深色' : 'Dark'}</option>
-    <option value="morning">{lang === 'zh' ? '晨光' : 'Morning'}</option>
+    <option value="light">{lang === 'zh' ? '浅色' : 'Light'}</option>
   </select>;
 }

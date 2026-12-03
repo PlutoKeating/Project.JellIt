@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 
-const script = readFileSync('public/design/theme.js', 'utf8');
-const shell = `<script>${script}</script><select data-jellit-theme><option value="dark">Dark</option><option value="morning">Morning</option></select>`;
+const script = readFileSync('public/design/appearance-v2.js', 'utf8');
+const shell = `<script>${script}</script><select data-jellit-theme><option value="dark">Dark</option><option value="light">Light</option></select>`;
 
 function open(stored: string | null, blocked = false) {
   return new JSDOM(shell, { url: 'https://example.test/auth/verify', runScripts: 'dangerously', beforeParse(win) {
@@ -13,15 +13,16 @@ function open(stored: string | null, blocked = false) {
 }
 
 describe('first paint and local appearance preference', () => {
-  it.each([null, 'system', 'morning', 'dark'])('restores %s before mount', (stored) => {
+  it.each([null, 'system', 'light', 'morning', 'dark'])('restores %s before mount', (stored) => {
     const win = open(stored);
-    expect(win.document.documentElement.dataset.theme).toBe(stored === 'morning' ? 'morning' : 'dark');
+    expect(win.document.documentElement.dataset.theme).toBe(stored === 'morning' || stored === 'light' ? 'light' : 'dark');
+    if (stored === 'morning') expect(win.localStorage.getItem('jellit.theme.v1')).toBe('light');
     win.close();
   });
   it.each([false, true])('switches with storage blocked=%s', (blocked) => {
     const win = open(null, blocked);
     const select = win.document.querySelector('select')!;
-    for (const mode of ['morning', 'dark']) {
+    for (const mode of ['light', 'dark']) {
       select.value = mode;
       select.dispatchEvent(new win.Event('change', { bubbles: true }));
       expect(win.document.documentElement.dataset.theme).toBe(mode);

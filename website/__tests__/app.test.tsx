@@ -97,7 +97,7 @@ describe('App routing', () => {
     const nav = within(screen.getByRole('navigation', { name: '主导航' }));
     expect(nav.getAllByRole('link').map(a => [a.textContent, a.getAttribute('href')])).toEqual([['亮点','/features'], ['下载','/download']]);
     expect(nav.getAllByRole('button')).toHaveLength(2);
-    expect(nav.getByRole('button', { name: '切换到晨光' })).toHaveTextContent('');
+    expect(nav.getByRole('button', { name: '切换到浅色' })).toHaveTextContent('');
     expect(within(screen.getByRole('banner')).getByRole('link', { name: 'JellIt Jennifer' })).toHaveAttribute('href', '/');
   });
 

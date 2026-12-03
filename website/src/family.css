@@ -1,0 +1,26 @@
+@import "../design/bee7e7b/tokens/fonts.css" layer(family);
+@import "../design/bee7e7b/tokens/colors.css" layer(family);
+@import "../design/bee7e7b/tokens/typography.css" layer(family);
+@import "../design/bee7e7b/tokens/scale.css" layer(family);
+@import "../design/bee7e7b/tokens/optics.css" layer(family);
+@import "../design/bee7e7b/tokens/base.css" layer(family);
+@import "../design/bee7e7b/components/components.css" layer(family);
+@import "../design/bee7e7b/tokens/dusk.css" layer(family);
+@import "./light.css" layer(family);
+
+/* Replace hard-coded vendor inks without changing its typography or optics. */
+@layer family {
+  /* The vendor horizon has literal colors. Both palettes share its original stops and masks. */
+  .qz-dusk {
+    --qz-optical-horizon:
+      conic-gradient(from 195deg at 11% 35%, transparent 0 3deg, var(--site-flare, #da8d55) 3.3deg, var(--site-glow, #8a5446) 6deg, var(--site-haze, #3d2934) 18deg, var(--site-mist, #171320) 45deg, transparent 71deg),
+      conic-gradient(from 202deg at 87% 26%, transparent 0 43deg, var(--site-violet, #251c29) 43.3deg, var(--site-lilac, #100e17) 76deg, transparent 118deg);
+  }
+  .qz-stage { background-image: linear-gradient(180deg, var(--site-stage-top, rgba(12,12,12,.86)) 0%, var(--site-stage-middle, rgba(6,6,6,.94)) 65%, transparent 100%); }
+  .qz-display, .qz-title, .qz-cell h3, .qz-link-arrow:hover,
+  .qz-footer-links a:hover, .qz-nav-links > a:hover { color: var(--qz-ink); }
+  .qz-btn-white { background-color: var(--qz-ink); color: var(--qz-ink-invert); }
+}
+
+html[data-switching-theme] *, html[data-switching-theme] *::before,
+html[data-switching-theme] *::after { transition-duration: 0s !important; }

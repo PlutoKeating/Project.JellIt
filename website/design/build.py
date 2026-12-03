@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-kit = root / 'website/public/design/bee7e7b'
+kit = root / 'website/design/bee7e7b'
 
 
 def bundled_css(path):
@@ -15,7 +15,7 @@ def bundled_css(path):
                   base64.b64encode((path.parent / m[1]).read_bytes()).decode() + '")', css)
 
 
-admin = {'css': bundled_css(kit / 'styles.css'), 'script': (kit.parent / 'theme.js').read_text()}
+admin = {'css': bundled_css(kit / 'styles.css'), 'script': (kit.parent / 'admin-theme.js').read_text()}
 (root / 'backend/src/routes/admin-theme.generated.json').write_text(json.dumps(admin, ensure_ascii=False) + '\n')
 
 roles = {'canvas': 'void', 'surface': 'surface', 'well': 'well', 'ink': 'ink', 'inverse': 'ink-invert',

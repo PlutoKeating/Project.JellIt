@@ -3,8 +3,8 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'public/design/bee7e7b/**'] },
-  { files: ['public/design/theme.js'], languageOptions: { globals: { document: 'readonly', window: 'readonly', localStorage: 'readonly' } } },
+  { ignores: ['dist', 'node_modules', 'design/bee7e7b/**', 'design/admin-theme.js'] },
+  { files: ['public/design/appearance-v2.js'], languageOptions: { globals: { document: 'readonly', window: 'readonly', localStorage: 'readonly' } } },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
